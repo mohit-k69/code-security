@@ -55,7 +55,7 @@ async function runAllTests() {
   await runTest('2. GitLab OAuth callback establishes/restores the session (Server-side)', () => {
     assert(appCode.includes("targetWorkflow === 'gitlab'"), 'App.tsx handles targetWorkflow gitlab');
     assert(appCode.includes("setActiveWorkflow('gitlab')"), 'App.tsx sets active workflow to gitlab');
-    assert(gitlabCallbackCode.includes("workflow\", \"gitlab\""), 'Vercel backend correctly restores gitlab workflow param');
+    assert(gitlabCallbackCode.includes("provider: \"gitlab\"") && fs.readFileSync(path.resolve('api/_lib/oauth.ts'), 'utf8').includes("buildSyncUrl(origin, provider"), 'Vercel backend correctly restores gitlab workflow param');
   });
 
   // 3. Bitbucket OAuth callback establishes/restores the session

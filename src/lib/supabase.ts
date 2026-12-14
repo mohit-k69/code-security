@@ -63,6 +63,11 @@ async function fallbackInvoke(functionName: string, options?: any) {
       'Content-Type': 'application/json',
       ...(options?.headers || {}),
     };
+    // supabase.functions.invoke attaches the session token itself; the fallback must too.
+    if (!Object.keys(headers).some((key) => key.toLowerCase() === 'authorization')) {
+      const { data } = await supabase.auth.getSession();
+      if (data.session?.access_token) headers.Authorization = `Bearer ${data.session.access_token}`;
+    }
     const response = await fetch(`/api/functions/${functionName}`, {
       method: options?.method || 'POST',
       headers,

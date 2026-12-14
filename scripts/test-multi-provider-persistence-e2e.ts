@@ -35,7 +35,13 @@ async function runAllTests() {
   const useAuthCode = fs.readFileSync(useAuthPath, 'utf8');
 
   const serverPath = path.resolve('server.ts');
-  const serverCode = fs.readFileSync(serverPath, 'utf8');
+  // Server-side provider logic: server.ts mounts the same handlers that Vercel deploys.
+  const serverCode = [
+    'server.ts',
+    'api/functions/[name].ts',
+    'api/_lib/providers.ts',
+    'api/_lib/oauth.ts',
+  ].map((p) => fs.readFileSync(path.resolve(p), 'utf8')).join('\n');
 
   const supabaseLibPath = path.resolve('src/lib/supabase.ts');
   const supabaseLibCode = fs.readFileSync(supabaseLibPath, 'utf8');
@@ -78,9 +84,9 @@ async function runAllTests() {
 
   // Stage 12 & 13: store-provider-token validated and handled on server & edge
   await runTest('12 & 13. store-provider-token handles gitlab, bitbucket, azure, and github with proper token validation', () => {
-    assert(serverCode.includes("provider === 'gitlab'"), 'Server validates GitLab token');
-    assert(serverCode.includes("provider === 'bitbucket'"), 'Server validates Bitbucket token');
-    assert(serverCode.includes("provider === 'azure'"), 'Server validates Azure token');
+    assert(serverCode.includes('gitlab: "https://gitlab.com/api/v4/user"'), 'Server validates GitLab token');
+    assert(serverCode.includes('bitbucket: "https://api.bitbucket.org/2.0/user"'), 'Server validates Bitbucket token');
+    assert(serverCode.includes('azure: "https://app.vssps.visualstudio.com/_apis/profile/profiles/me'), 'Server validates Azure token');
     assert(serverCode.includes("https://gitlab.com/api/v4/user"), 'GitLab endpoint is api/v4/user');
     assert(serverCode.includes("https://api.bitbucket.org/2.0/user"), 'Bitbucket endpoint is 2.0/user');
     assert(storeTokenEdgeCode.includes("https://gitlab.com/api/v4/user"), 'Edge function validates GitLab');
@@ -89,16 +95,16 @@ async function runAllTests() {
 
   // Stage 14: oauth_connections unique upsert
   await runTest('14. oauth_connections receives upserted row with onConflict user_id,provider', () => {
-    assert(serverCode.includes("onConflict: 'user_id,provider'"), 'Server upserts with onConflict user_id,provider');
+    assert(serverCode.includes('onConflict: "user_id,provider"'), 'Server upserts with onConflict user_id,provider');
     assert(storeTokenEdgeCode.includes("onConflict: 'user_id,provider'"), 'Edge upserts with onConflict user_id,provider');
   });
 
   // Stage 16, 17, 18: Repository functions query the exact provider
   await runTest('16, 17, 18. fetch functions query the exact provider and return repos', () => {
-    assert(serverCode.includes("handleAuthAndConnection(req, res, 'gitlab')"), 'GitLab projects queries provider=gitlab');
-    assert(serverCode.includes("handleAuthAndConnection(req, res, 'bitbucket')"), 'Bitbucket repos queries provider=bitbucket');
-    assert(serverCode.includes("handleAuthAndConnection(req, res, 'azure')"), 'Azure repos queries provider=azure');
-    assert(serverCode.includes("handleAuthAndConnection(req, res, 'github')"), 'GitHub repos queries provider=github');
+    assert(serverCode.includes('requireToken(ctx, "gitlab")'), 'GitLab projects queries provider=gitlab');
+    assert(serverCode.includes('requireToken(ctx, "bitbucket")'), 'Bitbucket repos queries provider=bitbucket');
+    assert(serverCode.includes('requireToken(ctx, "azure")'), 'Azure repos queries provider=azure');
+    assert(serverCode.includes('requireToken(ctx, "github")'), 'GitHub repos queries provider=github');
   });
 
   // Connected event listeners in UI hooks

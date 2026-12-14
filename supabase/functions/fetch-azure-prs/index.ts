@@ -64,7 +64,7 @@ Deno.serve(async (req) => {
 
     const azureToken = connection.access_token;
     const org = organization || 'default';
-    const projScope = project ? `${org}/${project}` : org;
+    const projScope = project ? `${encodeURIComponent(org)}/${encodeURIComponent(project)}` : encodeURIComponent(org);
 
     const prsRes = await fetch(`https://dev.azure.com/${projScope}/_apis/git/repositories/${encodeURIComponent(repositoryId)}/pullrequests?searchCriteria.status=active&$top=30&api-version=7.1-preview.1`, {
       headers: {

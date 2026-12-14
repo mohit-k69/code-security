@@ -82,7 +82,7 @@ Deno.serve(async (req) => {
 
     for (const org of orgNames) {
       try {
-        const reposRes = await fetch(`https://dev.azure.com/${org}/_apis/git/repositories?api-version=7.1-preview.1`, {
+        const reposRes = await fetch(`https://dev.azure.com/${encodeURIComponent(org)}/_apis/git/repositories?api-version=7.1-preview.1`, {
           headers: {
             'Authorization': `Bearer ${azureToken}`,
             'Accept': 'application/json',

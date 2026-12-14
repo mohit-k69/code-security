@@ -127,8 +127,13 @@ async function runAll() {
 
   // TEST 4: Live store-provider-token rejects invalid/missing provider without defaulting to github
   await runTest('TEST 4 — store-provider-token endpoint strictly validates provider', async () => {
-    const serverCode = fs.readFileSync(path.resolve('server.ts'), 'utf8');
-    assert(serverCode.includes("validProviders = ['github', 'gitlab', 'bitbucket', 'azure']"));
+    const serverCode = [
+    'server.ts',
+    'api/functions/[name].ts',
+    'api/_lib/providers.ts',
+    'api/_lib/oauth.ts',
+  ].map((p) => fs.readFileSync(path.resolve(p), 'utf8')).join('\n');
+    assert(serverCode.includes('VALID_PROVIDERS: readonly ProviderId[] = ["github", "gitlab", "bitbucket", "azure"]'));
     assert(serverCode.includes("Missing or invalid provider"));
     assert(!serverCode.includes("provider = validProviders.includes(requestedProvider) ? requestedProvider : 'github'"));
   });

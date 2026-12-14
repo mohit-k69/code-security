@@ -301,10 +301,11 @@ export default async function handler(req: any, res: any) {
         });
       }
 
-      const passwordValid = await verifyCurrentPassword(
-        user.email,
-        currentPassword
-      );
+      // Accounts without an email (e.g. some OAuth identities) cannot reauthenticate by password.
+      const passwordValid =
+        typeof user.email === "string" &&
+        user.email.length > 0 &&
+        (await verifyCurrentPassword(user.email, currentPassword));
 
       if (!passwordValid) {
         return res.status(401).json({

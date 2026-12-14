@@ -25,6 +25,21 @@ export interface OcrResult {
 export const MIN_OCR_CONFIDENCE_THRESHOLD = 0.4;
 
 /**
+ * The OCR endpoint spends model quota, so it only serves signed-in users.
+ * Supabase is loaded lazily to keep this module usable outside the browser.
+ */
+async function getAuthHeader(): Promise<Record<string, string>> {
+  try {
+    const { supabase } = await import('../supabase');
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
  * Extracts readable code from an image that passed Phase 1 preflight.
  */
 export async function extractCodeFromImage(
@@ -65,7 +80,7 @@ export async function extractCodeFromImage(
   try {
     const response = await fetch('/api/functions/upload-ocr', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(await getAuthHeader()) },
       body: JSON.stringify({
         filename,
         mimeType: metadata.mimeType || 'image/png',

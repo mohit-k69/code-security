@@ -63,7 +63,9 @@ Deno.serve(async (req) => {
     }
 
     const bbToken = connection.access_token;
-    const prsRes = await fetch(`https://api.bitbucket.org/2.0/repositories/${repoFullName}/pullrequests?state=OPEN&pagelen=30`, {
+    // "workspace/repo_slug" is two path segments; encode each so the value cannot alter the path or query.
+    const repoPath = String(repoFullName).split('/').map(encodeURIComponent).join('/');
+    const prsRes = await fetch(`https://api.bitbucket.org/2.0/repositories/${repoPath}/pullrequests?state=OPEN&pagelen=30`, {
       headers: {
         'Authorization': `Bearer ${bbToken}`,
         'Accept': 'application/json',

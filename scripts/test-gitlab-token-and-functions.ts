@@ -53,7 +53,13 @@ async function runAllTests() {
   const storeTokenCode = fs.readFileSync(storeTokenPath, 'utf8');
 
   const serverPath = path.resolve('server.ts');
-  const serverCode = fs.readFileSync(serverPath, 'utf8');
+  // Server-side provider logic: server.ts mounts the same handlers that Vercel deploys.
+  const serverCode = [
+    'server.ts',
+    'api/functions/[name].ts',
+    'api/_lib/providers.ts',
+    'api/_lib/oauth.ts',
+  ].map((p) => fs.readFileSync(path.resolve(p), 'utf8')).join('\n');
 
   const supabaseLibPath = path.resolve('src/lib/supabase.ts');
   const supabaseLibCode = fs.readFileSync(supabaseLibPath, 'utf8');
@@ -95,20 +101,20 @@ async function runAllTests() {
 
   // 6. fetch-gitlab-projects endpoint availability
   await runTest('6. fetch-gitlab-projects is served with full auth, db check, and GitLab API call', () => {
-    assert(serverCode.includes("/api/functions/fetch-gitlab-projects"), 'Server defines fetch-gitlab-projects endpoint');
+    assert(serverCode.includes('"fetch-gitlab-projects": fetchGitlabProjects'), 'Server defines fetch-gitlab-projects endpoint');
     assert(serverCode.includes("https://gitlab.com/api/v4/projects"), 'fetch-gitlab-projects queries GitLab projects API');
     assert(supabaseLibCode.includes("fallbackInvoke"), 'supabase.ts has resilient fallback invocation');
   });
 
   // 7. fetch-gitlab-merge-requests endpoint availability
   await runTest('7. fetch-gitlab-merge-requests is served with projectId parameter parsing', () => {
-    assert(serverCode.includes("/api/functions/fetch-gitlab-merge-requests"), 'Server defines fetch-gitlab-merge-requests endpoint');
+    assert(serverCode.includes('"fetch-gitlab-merge-requests": fetchGitlabMergeRequests'), 'Server defines fetch-gitlab-merge-requests endpoint');
     assert(serverCode.includes("/merge_requests?state=all"), 'fetch-gitlab-merge-requests queries GitLab merge requests API');
   });
 
   // 8. Missing GitLab connection returns 404 connection not found
   await runTest('8. Missing GitLab connection returns proper error message without crash', () => {
-    assert(serverCode.includes("GitLab connection not found. Please connect your account."), 'Returns user-friendly 404 connection error');
+    assert(serverCode.includes("connection not found. Please connect your account.") && serverCode.includes('gitlab: "GitLab"'), 'Returns user-friendly 404 connection error');
   });
 
   // 9. Multi-provider isolation & Security invariants

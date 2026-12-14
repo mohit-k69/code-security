@@ -37,7 +37,13 @@ async function runAllTests() {
   const useAuthCode = fs.readFileSync(useAuthPath, 'utf8');
 
   const serverPath = path.resolve('server.ts');
-  const serverCode = fs.readFileSync(serverPath, 'utf8');
+  // Server-side provider logic: server.ts mounts the same handlers that Vercel deploys.
+  const serverCode = [
+    'server.ts',
+    'api/functions/[name].ts',
+    'api/_lib/providers.ts',
+    'api/_lib/oauth.ts',
+  ].map((p) => fs.readFileSync(path.resolve(p), 'utf8')).join('\n');
 
   const storeTokenPath = path.resolve('supabase/functions/store-provider-token/index.ts');
   const storeTokenCode = fs.readFileSync(storeTokenPath, 'utf8');
@@ -64,7 +70,7 @@ async function runAllTests() {
 
   // 3. store-provider-token strictly rejects missing or invalid provider
   await runTest('3. store-provider-token rejects missing/invalid provider without defaulting to github', () => {
-    assert(serverCode.includes("validProviders = ['github', 'gitlab', 'bitbucket', 'azure']"), 'Server validates against valid providers list');
+    assert(serverCode.includes('VALID_PROVIDERS: readonly ProviderId[] = ["github", "gitlab", "bitbucket", "azure"]'), 'Server validates against valid providers list');
     assert(serverCode.includes("Missing or invalid provider"), 'Server rejects invalid or missing provider with error');
     assert(storeTokenCode.includes("validProviders = ['github', 'gitlab', 'bitbucket', 'azure']"), 'Edge function validates provider');
     assert(storeTokenCode.includes("Missing or invalid provider"), 'Edge function rejects missing provider');
@@ -207,11 +213,11 @@ async function runAllTests() {
 
   // 7. fetch-{provider} functions isolate lookups strictly by provider
   await runTest('7. Each fetch endpoint queries its designated provider row', () => {
-    assert(serverCode.includes(".eq('provider', provider)"), 'queries oauth_connections by provider');
-    assert(serverCode.includes("handleAuthAndConnection(req, res, 'gitlab')"), 'fetch-gitlab-projects queries provider=gitlab');
-    assert(serverCode.includes("handleAuthAndConnection(req, res, 'bitbucket')"), 'fetch-bitbucket-repos queries provider=bitbucket');
-    assert(serverCode.includes("handleAuthAndConnection(req, res, 'azure')"), 'fetch-azure-repos queries provider=azure');
-    assert(serverCode.includes("handleAuthAndConnection(req, res, 'github')"), 'fetch-github-repositories queries provider=github');
+    assert(serverCode.includes('.eq("provider", provider)'), 'queries oauth_connections by provider');
+    assert(serverCode.includes('requireToken(ctx, "gitlab")'), 'fetch-gitlab-projects queries provider=gitlab');
+    assert(serverCode.includes('requireToken(ctx, "bitbucket")'), 'fetch-bitbucket-repos queries provider=bitbucket');
+    assert(serverCode.includes('requireToken(ctx, "azure")'), 'fetch-azure-repos queries provider=azure');
+    assert(serverCode.includes('requireToken(ctx, "github")'), 'fetch-github-repositories queries provider=github');
   });
 
   // 8. Safe logging verification: Zero credentials, tokens, or JWTs logged
