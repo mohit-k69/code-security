@@ -38,6 +38,8 @@ interface PullRequestPickerProps {
   /** What is being scanned right now: a PR number, the whole project, or nothing. */
   scanning: number | 'project' | null;
   isLimitReached: boolean;
+  /** Off when the page header already shows the repository name, back and refresh. */
+  showHeader?: boolean;
 }
 
 function ProjectCard({
@@ -179,6 +181,7 @@ export function PullRequestPicker({
   onOpenReport,
   scanning,
   isLimitReached,
+  showHeader = true,
 }: PullRequestPickerProps) {
   const [tab, setTab] = useState<PrTab>('needs_review');
   const groups = useMemo(() => groupPullRequests(list), [list]);
@@ -208,6 +211,7 @@ export function PullRequestPicker({
   return (
     <div className="w-full flex flex-col gap-4 pb-12">
       {/* Repository header */}
+      {showHeader && (
       <div className="flex items-center gap-2 min-w-0">
         <button
           type="button"
@@ -233,6 +237,7 @@ export function PullRequestPicker({
           <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
         </button>
       </div>
+      )}
 
       {project && !error && (
         <ProjectCard

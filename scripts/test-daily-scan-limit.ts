@@ -53,6 +53,8 @@ async function main() {
     assert(formatTimeUntil(new Date('2026-01-01T10:45:00Z'), now) === '45m', '45m');
     assert(formatTimeUntil(new Date('2026-01-01T13:20:00Z'), now) === '3h 20m', '3h 20m');
     assert(formatTimeUntil(new Date('2026-01-01T12:00:00Z'), now) === '2h', '2h');
+    // A device clock a couple of minutes behind the server never shows more than 24h.
+    assert(formatTimeUntil(new Date('2026-01-02T10:02:00Z'), now) === '24h', 'capped at 24h');
   });
 
   await runTest('3. dailyLimitMessage names the limit and wait time', () => {

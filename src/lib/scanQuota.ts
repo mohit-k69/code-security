@@ -48,7 +48,8 @@ export async function fetchScanQuota(): Promise<ScanQuota | null> {
 /** "3h 20m", "45m", "under a minute": time until the next scan is available. */
 export function formatTimeUntil(target: Date | null, now: Date = new Date()): string | null {
   if (!target) return null;
-  const ms = target.getTime() - now.getTime();
+  // Never more than the 24-hour window, even if this device's clock is behind the server's.
+  const ms = Math.min(target.getTime() - now.getTime(), 24 * 60 * 60_000);
   if (!Number.isFinite(ms)) return null;
   if (ms <= 60_000) return 'under a minute';
   const totalMinutes = Math.ceil(ms / 60_000);

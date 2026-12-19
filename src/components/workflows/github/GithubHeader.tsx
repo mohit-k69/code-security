@@ -16,6 +16,11 @@ interface GithubHeaderProps {
   isConnectingGithub?: boolean;
   disconnectGithub?: () => void;
   isDisconnecting?: boolean;
+  /**
+   * The open repository, when one is: the header then shows its name, the back arrow
+   * returns to the repository list and refresh reloads its pull requests.
+   */
+  openRepo?: { name: string; subtitle: string; onBack: () => void; onRefresh: () => void; isRefreshing?: boolean } | null;
 }
 
 export function GithubHeader({
@@ -31,7 +36,8 @@ export function GithubHeader({
   githubUsername,
   isConnectingGithub = false,
   disconnectGithub,
-  isDisconnecting = false
+  isDisconnecting = false,
+  openRepo = null
 }: GithubHeaderProps) {
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -64,14 +70,23 @@ export function GithubHeader({
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: -10 }}
             transition={{ duration: 0.2 }}
-            className="flex items-center gap-3 absolute left-0 top-1/2 -translate-y-1/2"
+            className={`flex items-center gap-3 absolute left-0 top-1/2 -translate-y-1/2 ${openRepo ? 'right-12 min-w-0' : ''}`}
           >
-            <button onClick={() => setActiveWorkflow('none')} className="p-1 rounded-lg hover:bg-gray-100 text-gray-500 transition-colors">
+            <button
+              onClick={() => (openRepo ? openRepo.onBack() : setActiveWorkflow('none'))}
+              className="p-1 rounded-lg hover:bg-gray-100 text-gray-500 transition-colors"
+              title={openRepo ? 'Back to repositories' : 'Back'}
+              aria-label={openRepo ? 'Back to repositories' : 'Back'}
+            >
               <ChevronLeft className="w-6 h-6" />
             </button>
-            <div className="flex flex-col">
-              <h2 className="text-[18px] font-semibold text-gray-900 leading-tight">GitHub Repository</h2>
-              {githubUsername && (
+            <div className="flex flex-col min-w-0">
+              <h2 className="text-[18px] font-semibold text-gray-900 leading-tight truncate" title={openRepo?.name}>
+                {openRepo ? openRepo.name : 'GitHub Repository'}
+              </h2>
+              {openRepo ? (
+                <span className="text-[12px] text-gray-500 font-normal truncate" title={openRepo.subtitle}>{openRepo.subtitle}</span>
+              ) : githubUsername && (
                 <span className="text-[12px] text-gray-500 font-normal">
                   Connected as <span className="font-medium text-gray-700">@{githubUsername}</span>
                 </span>
@@ -89,11 +104,13 @@ export function GithubHeader({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
-              onClick={onRefresh}
-              className="p-2 rounded-full hover:bg-gray-100 text-gray-500 transition-colors h-10 w-10 flex items-center justify-center"
-              title="Refresh repositories"
+              onClick={openRepo ? openRepo.onRefresh : onRefresh}
+              disabled={openRepo?.isRefreshing}
+              className="p-2 rounded-full hover:bg-gray-100 text-gray-500 transition-colors h-10 w-10 flex items-center justify-center disabled:opacity-50"
+              title={openRepo ? 'Refresh' : 'Refresh repositories'}
+              aria-label={openRepo ? 'Refresh' : 'Refresh repositories'}
             >
-              <RefreshCw className="w-5 h-5" />
+              <RefreshCw className={`w-5 h-5 ${openRepo?.isRefreshing ? 'animate-spin' : ''}`} />
             </motion.button>
           </div>
         ) : (

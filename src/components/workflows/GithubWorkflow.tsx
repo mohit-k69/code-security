@@ -305,6 +305,7 @@ export function GithubWorkflow({
         onOpenReport={openReport}
         scanning={scanning}
         isLimitReached={isLimitReached}
+        showHeader={false}
       />
     </div>
   ) : (
@@ -336,6 +337,13 @@ export function GithubWorkflow({
         isConnectingGithub={isConnectingGithub}
         disconnectGithub={disconnectGithub}
         isDisconnecting={isDisconnecting}
+        openRepo={selectedRepo ? {
+          name: selectedRepo.full_name || `${selectedRepo.owner.login}/${selectedRepo.name}`,
+          subtitle: 'Scan the whole project or one pull request. Each scan uses 1 of your daily scans.',
+          onBack: closeRepo,
+          onRefresh: () => loadPrList(selectedRepo),
+          isRefreshing: isLoadingPrs,
+        } : null}
       />
       
       <div className={`flex-1 flex flex-col ${selectedRepoId !== null ? 'max-w-full' : 'max-w-6xl'} mx-auto w-full pt-4 h-[calc(100vh-200px)]`}>

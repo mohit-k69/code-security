@@ -110,6 +110,15 @@ async function main() {
     assert(read('src/components/analysis/HistoricalReportView.tsx').includes('isProjectScan'), 'report label');
   });
 
+  await runTest('9. One header: the open repository replaces "GitHub Repository" instead of a second row', () => {
+    const wf = read('src/components/workflows/GithubWorkflow.tsx');
+    assert(wf.includes('openRepo={selectedRepo ?'), 'header told about the open repository');
+    assert(wf.includes('showHeader={false}'), 'picker header hidden on GitHub');
+    const header = read('src/components/workflows/github/GithubHeader.tsx');
+    assert(header.includes("openRepo ? openRepo.onBack() : setActiveWorkflow('none')"), 'back returns to the repository list');
+    assert(header.includes('openRepo ? openRepo.onRefresh : onRefresh'), 'refresh reloads the pull requests');
+  });
+
   console.log('');
   if (failures > 0) {
     console.error(`   ${failures} PR PICKER TEST(S) FAILED`);
