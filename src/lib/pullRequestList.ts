@@ -23,9 +23,22 @@ export interface PullRequestListItem {
   lastVerdict: string | null;
 }
 
+/** The live code on the default branch, for the "Whole project" card. */
+export interface ProjectStatus {
+  branch: string;
+  headSha: string;
+  url: string | null;
+  /** new: never scanned · updated: new commits since the last scan · scanned: up to date. */
+  status: 'new' | 'updated' | 'scanned';
+  lastReviewId: string | null;
+  lastScannedAt: string | null;
+  lastVerdict: string | null;
+}
+
 export interface PullRequestList {
   pullRequests: PullRequestListItem[];
   recommended: number | null;
+  project?: ProjectStatus | null;
 }
 
 export type PrTab = 'needs_review' | 'scanned' | 'all';
@@ -62,7 +75,20 @@ export function parsePullRequestList(raw: any): PullRequestList | null {
     (item: any) => item && typeof item.number === 'number' && typeof item.headSha === 'string',
   ) as PullRequestListItem[];
   const recommended = typeof raw.recommended === 'number' ? raw.recommended : null;
-  return { pullRequests, recommended };
+  const p = raw.project;
+  const project: ProjectStatus | null =
+    p && typeof p.branch === 'string' && typeof p.headSha === 'string' && ['new', 'updated', 'scanned'].includes(p.status)
+      ? {
+          branch: p.branch,
+          headSha: p.headSha,
+          url: typeof p.url === 'string' && /^https:\/\//i.test(p.url) ? p.url : null,
+          status: p.status,
+          lastReviewId: typeof p.lastReviewId === 'string' ? p.lastReviewId : null,
+          lastScannedAt: typeof p.lastScannedAt === 'string' ? p.lastScannedAt : null,
+          lastVerdict: typeof p.lastVerdict === 'string' ? p.lastVerdict : null,
+        }
+      : null;
+  return { pullRequests, recommended, project };
 }
 
 /** Body fields that identify the repository, as each provider's scan request sends them. */

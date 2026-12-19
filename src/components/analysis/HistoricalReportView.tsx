@@ -190,12 +190,26 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
     </>
   );
 
+  // Whole-project scan: the live code on the default branch, not one PR.
+  const isProjectScan = isRepoReview && (report?.scope === 'project' || report?.pullRequest?.scope === 'project');
+
   // Category 2 Label & Content
-  const category2Label = isRepoReview
+  const category2Label = isProjectScan
+    ? 'Scanned'
+    : isRepoReview
     ? 'PR'
     : (isPasteReview ? 'Code Reviewed' : 'File Reviewed');
 
   const renderCategory2Value = () => {
+    if (isProjectScan) {
+      const label = `Whole project${prBranch ? ` · ${prBranch}` : ''}`;
+      return (
+        <span className="truncate block font-medium text-gray-800" title={label}>
+          {label}
+          {commitSha && <span className="text-gray-500 font-normal"> · {String(commitSha).slice(0, 7)}</span>}
+        </span>
+      );
+    }
     if (isRepoReview) {
       if (storedPrTitle && prNumber !== null && prNumber !== undefined) {
         return (

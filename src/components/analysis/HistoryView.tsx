@@ -255,8 +255,9 @@ export function HistoryView({
               ? (item.verdict === 'FAIL' || count > 0 ? 'FAIL' : 'PASS')
               : (item.verdict === 'NOT_VERIFIED' ? 'NOT VERIFIED' : item.verdict || 'PASS');
 
-            const prDisplay = item.pr ? `PR #${item.pr}` : 'PR —';
-            const desktopPrDisplay = item.pr ? `PR #${item.pr}` : '—';
+            const isProjectScan = item.result?.scope === 'project' || item.result?.pullRequest?.scope === 'project';
+            const prDisplay = isProjectScan ? 'Whole project' : item.pr ? `PR #${item.pr}` : 'PR —';
+            const desktopPrDisplay = isProjectScan ? 'Whole project' : item.pr ? `PR #${item.pr}` : '—';
             // "Add login page · feature/login": which PR this scan was for.
             const prDetail = [item.prTitle?.trim(), item.prBranch?.trim()].filter(Boolean).join(' · ');
 

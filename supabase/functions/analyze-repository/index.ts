@@ -7,7 +7,7 @@ import { BitbucketService } from "./services/BitbucketService.ts";
 import { AzureDevOpsService } from "./services/AzureDevOpsService.ts";
 import { PRSelector } from "./services/PRSelector.ts";
 import { listPullRequests, recordNoCodeScan } from "./services/PRStatus.ts";
-import type { PullRequest } from "./services/ProviderService.ts";
+import type { ProviderService, PullRequest } from "./services/ProviderService.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -78,7 +78,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: `${label} is not connected. Please connect your account.` }, 404);
     }
 
-    let providerService;
+    let providerService: ProviderService;
     if (provider === 'gitlab') {
       providerService = new GitlabService(connection.access_token);
     } else if (provider === 'bitbucket') {
@@ -92,8 +92,15 @@ Deno.serve(async (req) => {
     // List open PRs with this user's scan status (Needs review / Scanned). Uses no scan.
     if (reqBody.action === 'list_prs') {
       try {
-        const prs = await providerService.getOpenPullRequests(owner, repo);
-        const list = await listPullRequests(supabaseAdmin, prs, { userId: user.id, provider, owner, repo });
+        const [prs, head] = await Promise.all([
+          providerService.getOpenPullRequests(owner, repo),
+          // The live code on the default branch, for the "Whole project" card. An empty
+          // repository, or a provider without it, simply shows no card.
+          providerService.getDefaultBranchHead
+            ? providerService.getDefaultBranchHead(owner, repo).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        const list = await listPullRequests(supabaseAdmin, prs, { userId: user.id, provider, owner, repo }, head);
         return jsonResponse({ status: 'pr_list', ...list });
       } catch (err: any) {
         return jsonResponse({ error: `Could not load pull requests: ${err.message}` }, 502);
@@ -113,11 +120,27 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Internal error: LLM_MODEL or STANDARD_MODEL not configured.' }, 500);
     }
 
-    let prNumberToReview = typeof prNumber === 'number' ? prNumber : null;
+    // "project": scan the code that is live on the default branch, not one PR.
+    const scope: 'pr' | 'project' = reqBody.scope === 'project' ? 'project' : 'pr';
+    let prNumberToReview = scope === 'pr' && typeof prNumber === 'number' ? prNumber : null;
     let commitShaToReview = null;
     let pullRequest: PullRequest | null = null;
+    let projectBranch: string | null = null;
+    let projectUrl: string | null = null;
 
-    if (prNumberToReview) {
+    if (scope === 'project') {
+      if (!providerService.getDefaultBranchHead) {
+        return jsonResponse({ error: 'Whole-project scans are available for GitHub repositories for now.' }, 400);
+      }
+      try {
+        const head = await providerService.getDefaultBranchHead(owner, repo);
+        commitShaToReview = head.sha;
+        projectBranch = head.branch;
+        projectUrl = head.url;
+      } catch (err: any) {
+        return jsonResponse({ error: `Could not read the project's main branch: ${err.message}` }, 400);
+      }
+    } else if (prNumberToReview) {
       try {
         const prDetails = await providerService.getPullRequestDetails(owner, repo, prNumberToReview);
         commitShaToReview = prDetails.head.sha;
@@ -139,14 +162,18 @@ Deno.serve(async (req) => {
       pullRequest = sel.pullRequest ?? null;
     }
 
-    // Which PR this scan is for, as shown in history and in the report.
-    const prInfo = {
-      number: prNumberToReview,
-      title: pullRequest?.title || null,
-      branch: pullRequest?.head?.ref || null,
-      url: pullRequest?.html_url && /^https:\/\//.test(pullRequest.html_url) ? pullRequest.html_url : null,
-      commitSha: commitShaToReview,
-    };
+    // What this scan covered, as shown in history and in the report: one PR, or
+    // "Whole project" on the default branch.
+    const prInfo = scope === 'project'
+      ? { number: null, title: 'Whole project', branch: projectBranch, url: projectUrl, commitSha: commitShaToReview, scope }
+      : {
+          number: prNumberToReview,
+          title: pullRequest?.title || null,
+          branch: pullRequest?.head?.ref || null,
+          url: pullRequest?.html_url && /^https:\/\//.test(pullRequest.html_url) ? pullRequest.html_url : null,
+          commitSha: commitShaToReview,
+          scope,
+        };
 
     // Reserve a scan against the daily limit (also blocks re-scanning the same commit).
     const scanInput = {
@@ -177,8 +204,9 @@ Deno.serve(async (req) => {
         repo,
         supabaseAdmin,
         providerService,
-        prNumber: prNumberToReview,
+        prNumber: prNumberToReview ?? 0,
         commitSha: commitShaToReview,
+        scope,
         openRouterKey,
         standardModel,
         majorModel
@@ -193,7 +221,13 @@ Deno.serve(async (req) => {
 
     if (pipelineResult.type === 'success') {
       const reportData: any = pipelineResult.data;
-      if (reportData.report) reportData.report.pullRequest = prInfo;
+      if (reportData.report) {
+        reportData.report.pullRequest = prInfo;
+        if (scope === 'project') {
+          reportData.report.scope = 'project';
+          if (reportData.report.repository) reportData.report.repository.prNumber = null;
+        }
+      }
       const verdict = reportData.report?.verdict || 'NOT_VERIFIED';
       const totalFindings = countFindings(reportData.report);
 
@@ -211,7 +245,8 @@ Deno.serve(async (req) => {
       await recordNoCodeScan(supabaseAdmin, {
         userId: user.id, provider, owner, repo, prNumber: prNumberToReview, commitSha: commitShaToReview,
       });
-      const emptyData: any = { ...pipelineResult.data, pullRequest: prInfo };
+      const emptyData: any = { ...pipelineResult.data, pullRequest: prInfo, ...(scope === 'project' ? { scope } : {}) };
+      if (scope === 'project' && emptyData.repository) emptyData.repository.prNumber = null;
       return isDebug
         ? jsonResponse({ report: emptyData, message: pipelineResult.message, pullRequest: prInfo })
         : jsonResponse({ report: emptyData, pullRequest: prInfo });

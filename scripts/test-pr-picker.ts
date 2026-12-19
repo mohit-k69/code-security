@@ -68,7 +68,7 @@ async function main() {
     const wf = read('src/components/workflows/GithubWorkflow.tsx');
     assert(wf.includes('<PullRequestPicker'), 'picker shown');
     assert(wf.includes('handleAnalyze={openRepo}'), 'Analyze opens the repository list');
-    assert(wf.includes('handleAnalyze = async (repo: GithubRepo, prNumber: number)'), 'scans always name a PR');
+    assert(wf.includes("handleAnalyze = async (repo: GithubRepo, target: number | 'project')"), 'scans always name a PR or the whole project');
     const modals = read('src/components/workflows/github/GithubAnalysisModals.tsx');
     assert(!modals.includes('No Pull Requests'), 'dead-end "No Pull Requests" popup removed');
   });
@@ -84,6 +84,30 @@ async function main() {
     assert(selector.includes(".eq('user_id', this.userId)"), 'auto-picker ignores other users\' scans');
     const sql = read('supabase/migrations/20261219150000_pr_list_status.sql');
     assert(sql.includes('ADD COLUMN IF NOT EXISTS no_code'), 'no_code column');
+  });
+
+  await runTest('7. The whole project card shows when the server sends the live branch', () => {
+    const parsed = parsePullRequestList({
+      status: 'pr_list', pullRequests: [], recommended: null,
+      project: { branch: 'main', headSha: 'abc', url: 'https://github.com/o/r', status: 'updated', lastReviewId: 'r1', lastScannedAt: '2026-12-18T10:00:00Z', lastVerdict: 'FAIL' },
+    });
+    assert(parsed?.project?.branch === 'main' && parsed.project.status === 'updated' && parsed.project.lastReviewId === 'r1', 'project parsed');
+    const bad = parsePullRequestList({ status: 'pr_list', pullRequests: [], project: { branch: 'main', headSha: 'abc', status: 'weird', url: 'javascript:x' } });
+    assert(bad?.project === null, 'unknown status dropped');
+    const noUrl = parsePullRequestList({ status: 'pr_list', pullRequests: [], project: { branch: 'main', headSha: 'abc', status: 'new', url: 'javascript:x' } });
+    assert(noUrl?.project?.url === null, 'unsafe link dropped');
+    const picker = read('src/components/workflows/shared/PullRequestPicker.tsx');
+    assert(picker.includes('Whole project') && picker.includes("'Scan project'"), 'card and button');
+  });
+
+  await runTest('8. A whole-project scan asks the server for scope "project" and is labelled in history', () => {
+    const wf = read('src/components/workflows/GithubWorkflow.tsx');
+    assert(wf.includes("scope: 'project'"), 'request scope');
+    const fn = read('supabase/functions/analyze-repository/index.ts');
+    assert(fn.includes("reqBody.scope === 'project'") && fn.includes('getDefaultBranchHead'), 'server reads the default branch');
+    assert(fn.includes("title: 'Whole project'"), 'history title');
+    assert(read('src/components/analysis/HistoryView.tsx').includes("'Whole project'"), 'history label');
+    assert(read('src/components/analysis/HistoricalReportView.tsx').includes('isProjectScan'), 'report label');
   });
 
   console.log('');

@@ -1,6 +1,7 @@
 import { ProviderService } from "./ProviderService.ts";
 import { DependencyResolver } from "./DependencyResolver.ts";
 import { ContextPackage, ContextFile, DependencyFile, PipelineError } from "./types.ts";
+import { isIgnoredProjectPath, selectProjectFiles } from "./ProjectFiles.ts";
 
 // Re-export for backward compatibility
 export type { ContextPackage } from "./types.ts";
@@ -164,6 +165,41 @@ export class ContextManager {
 
     } catch (err: any) {
       console.error('ContextManager Error:', err.message);
+      return { stage: 'context_manager', message: 'Failed to build context package.', fatal: true };
+    }
+  }
+
+  /**
+   * Whole-project scan: the code on the default branch at commitSha. Every code file
+   * goes to the secret detector; the most security-relevant ones (capped) go to the
+   * AI checks as the files under review.
+   */
+  public async buildProjectContext(owner: string, repo: string, commitSha: string): Promise<ContextPackage | PipelineError> {
+    try {
+      const repoFiles = await this.provider.getRepositoryFiles(
+        owner,
+        repo,
+        commitSha,
+        (path) => this.isSupportedFile(path) && !isIgnoredProjectPath(path),
+      );
+      const { selected, truncated } = selectProjectFiles(repoFiles, { maxFiles: 100, maxChars: this.CONTEXT_MAX_SIZE });
+      if (selected.length === 0) {
+        return { stage: 'context_manager', message: 'No supported source files were available for security analysis.', fatal: false };
+      }
+      const changedFiles: ContextFile[] = selected.map((file) => ({ path: file.path, content: file.content, deleted: false }));
+      const totalChars = selected.reduce((sum, file) => sum + file.content.length, 0);
+      return {
+        repository: `${owner}/${repo}`,
+        prNumber: 0,
+        commitSha,
+        changedFiles,
+        fullRepositoryFiles: repoFiles.map((file) => ({ path: file.path, content: file.content, deleted: false })),
+        dependencies: [],
+        missingDependencies: [],
+        metadata: { totalFiles: changedFiles.length, totalChars, truncated },
+      };
+    } catch (err: any) {
+      console.error('ContextManager project error:', err.message);
       return { stage: 'context_manager', message: 'Failed to build context package.', fatal: true };
     }
   }

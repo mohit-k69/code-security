@@ -20,6 +20,8 @@ export interface PipelineConfig {
   providerService?: ProviderService;
   prNumber: number;
   commitSha: string;
+  /** "project": review the code on the default branch instead of one PR's changes. */
+  scope?: 'pr' | 'project';
   openRouterKey: string;
   standardModel: string;
   majorModel: string;
@@ -44,12 +46,14 @@ export class PipelineRunner {
     const resolver = new DependencyResolver();
     const contextManager = new ContextManager(providerService, resolver);
     
-    const contextPackage = await contextManager.buildContext(
-      owner, 
-      repo, 
-      selectionResult.prNumber!, 
-      selectionResult.commitSha!
-    );
+    const contextPackage = config.scope === 'project'
+      ? await contextManager.buildProjectContext(owner, repo, selectionResult.commitSha!)
+      : await contextManager.buildContext(
+          owner, 
+          repo, 
+          selectionResult.prNumber!, 
+          selectionResult.commitSha!
+        );
 
     if ('stage' in contextPackage) {
       if (

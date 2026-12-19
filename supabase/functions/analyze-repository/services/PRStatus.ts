@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.111.0";
-import type { PullRequest } from "./ProviderService.ts";
+import type { DefaultBranchHead, PullRequest } from "./ProviderService.ts";
 
 /**
  * Where an open pull request stands for ONE user, from that user's own scans:
@@ -46,6 +46,38 @@ export interface PullRequestList {
   pullRequests: PullRequestListItem[];
   /** The PR to scan next: the most recently updated non-draft PR that needs review. */
   recommended: number | null;
+  /** The live code on the default branch ("Whole project"), when it could be read. */
+  project?: ProjectStatus | null;
+}
+
+/**
+ * The whole project on the default branch, from the user's own whole-project scans:
+ * new (never scanned), updated (new commits since the last one) or scanned (up to date).
+ */
+export interface ProjectStatus {
+  branch: string;
+  headSha: string;
+  url: string | null;
+  status: "new" | "updated" | "scanned";
+  lastReviewId: string | null;
+  lastScannedAt: string | null;
+  lastVerdict: string | null;
+}
+
+export function classifyProject(head: DefaultBranchHead, reviews: OwnReviewRow[]): ProjectStatus {
+  let latest: OwnReviewRow | null = null;
+  for (const review of reviews) {
+    if (!latest || time(review.created_at) > time(latest.created_at)) latest = review;
+  }
+  return {
+    branch: head.branch,
+    headSha: head.sha,
+    url: httpsOnly(head.url),
+    status: !latest ? "new" : latest.commit_sha === head.sha ? "scanned" : "updated",
+    lastReviewId: latest?.id ?? null,
+    lastScannedAt: latest?.created_at ?? null,
+    lastVerdict: latest?.verdict ?? null,
+  };
 }
 
 function httpsOnly(url: string | null | undefined): string | null {
@@ -121,9 +153,11 @@ export async function listPullRequests(
   admin: SupabaseClient,
   prs: PullRequest[],
   scope: RepoScope,
+  head: DefaultBranchHead | null = null,
 ): Promise<PullRequestList> {
+  const project = head ? await loadProjectStatus(admin, scope, head) : null;
   const numbers = prs.map((pr) => pr.number);
-  if (numbers.length === 0) return { pullRequests: [], recommended: null };
+  if (numbers.length === 0) return { pullRequests: [], recommended: null, project };
 
   const { data: reviews, error: reviewsError } = await admin
     .from("reviews")
@@ -148,7 +182,27 @@ export async function listPullRequests(
     .in("pr_number", numbers);
   if (noCodeError) console.warn("[PRStatus] no_code lookup failed:", noCodeError.message);
 
-  return classifyPullRequests(prs, (reviews || []) as OwnReviewRow[], noCodeError ? [] : (noCode || []) as NoCodeRow[]);
+  return {
+    ...classifyPullRequests(prs, (reviews || []) as OwnReviewRow[], noCodeError ? [] : (noCode || []) as NoCodeRow[]),
+    project,
+  };
+}
+
+/** Whole-project scans are the user's repository scans with no PR number. */
+async function loadProjectStatus(admin: SupabaseClient, scope: RepoScope, head: DefaultBranchHead): Promise<ProjectStatus> {
+  const { data, error } = await admin
+    .from("reviews")
+    .select("id, pr_number, commit_sha, verdict, created_at")
+    .eq("user_id", scope.userId)
+    .eq("review_type", scope.provider)
+    .eq("repository_owner", scope.owner)
+    .eq("repository_name", scope.repo)
+    .is("pr_number", null)
+    .neq("verdict", "IN_PROGRESS")
+    .order("created_at", { ascending: false })
+    .limit(1);
+  if (error) console.warn("[PRStatus] project lookup failed:", error.message);
+  return classifyProject(head, error ? [] : (data || []) as OwnReviewRow[]);
 }
 
 /**

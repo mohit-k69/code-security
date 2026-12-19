@@ -81,7 +81,7 @@ export function GithubWorkflow({
   const [prList, setPrList] = useState<PullRequestList | null>(null);
   const [isLoadingPrs, setIsLoadingPrs] = useState(false);
   const [prListError, setPrListError] = useState<string | null>(null);
-  const [scanningNumber, setScanningNumber] = useState<number | null>(null);
+  const [scanning, setScanning] = useState<number | 'project' | null>(null);
   // The repository whose list is wanted now; answers for any other one are dropped.
   const listRepoIdRef = useRef<number | null>(null);
 
@@ -198,7 +198,9 @@ export function GithubWorkflow({
     }
   };
 
-  const handleAnalyze = async (repo: GithubRepo, prNumber: number) => {
+  /** Scan one PR (by number), or the whole project: the live code on the default branch. */
+  const handleAnalyze = async (repo: GithubRepo, target: number | 'project') => {
+    const prNumber = target === 'project' ? undefined : target;
     if (isLimitReached) {
       setAnalysisState({
         status: 'limit_reached',
@@ -207,11 +209,11 @@ export function GithubWorkflow({
       return;
     }
 
-    setScanningNumber(prNumber);
+    setScanning(target);
     setIsAnalyzing(true);
     setAnalysisResult(null);
     setAnalysisState({ status: 'loading' });
-    trackEvent('analysis_started', { review_type: 'github' });
+    trackEvent('analysis_started', { review_type: 'github', scope: target === 'project' ? 'project' : 'pr' });
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const headers = session?.access_token
@@ -220,7 +222,9 @@ export function GithubWorkflow({
 
       const { data, error } = await supabase.functions.invoke('analyze-repository', {
         headers,
-        body: { owner: repo.owner.login, repo: repo.name, prNumber }
+        body: target === 'project'
+          ? { owner: repo.owner.login, repo: repo.name, scope: 'project' }
+          : { owner: repo.owner.login, repo: repo.name, prNumber }
       });
       console.log("invoke result", data);
       console.log("JSON", JSON.stringify(data, null, 2));
@@ -271,14 +275,19 @@ export function GithubWorkflow({
       setIsAnalyzing(false);
       setAnalysisState({ status: 'error', message: err.message || 'Failed to start analysis.' });
     } finally {
-      setScanningNumber(null);
-      // The scanned PR moves to "Scanned" (or stays in "Needs review" if the scan failed).
+      setScanning(null);
+      // The scanned PR moves to "Scanned" and the project card to "Up to date" (or they
+      // stay as they were if the scan failed).
       if (listRepoIdRef.current === repo.id) loadPrList(repo);
     }
   };
 
   const handleScanPr = (item: PullRequestListItem) => {
     if (selectedRepo) handleAnalyze(selectedRepo, item.number);
+  };
+
+  const handleScanProject = () => {
+    if (selectedRepo) handleAnalyze(selectedRepo, 'project');
   };
 
   const repoBody = selectedRepo ? (
@@ -292,8 +301,9 @@ export function GithubWorkflow({
         onRetry={() => loadPrList(selectedRepo)}
         onBack={closeRepo}
         onScan={handleScanPr}
+        onScanProject={handleScanProject}
         onOpenReport={openReport}
-        scanningNumber={scanningNumber}
+        scanning={scanning}
         isLimitReached={isLimitReached}
       />
     </div>

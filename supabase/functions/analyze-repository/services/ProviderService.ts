@@ -58,4 +58,17 @@ export interface ProviderService {
    * Fetch all supported repository files at a given commit/ref.
    */
   getRepositoryFiles(owner: string, repo: string, commitSha: string, isSupportedFile: (path: string) => boolean): Promise<{ path: string; content: string }[]>;
+
+  /**
+   * The repository's default branch (usually "main") and its newest commit: the code
+   * that is live. Used by whole-project scans. Providers without it cannot run them yet.
+   */
+  getDefaultBranchHead?(owner: string, repo: string): Promise<DefaultBranchHead>;
+}
+
+export interface DefaultBranchHead {
+  branch: string;
+  sha: string;
+  /** The repository's web page (https), if known. */
+  url: string | null;
 }

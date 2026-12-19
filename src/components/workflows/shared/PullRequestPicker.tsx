@@ -7,12 +7,14 @@ import {
   GitPullRequest,
   Loader2,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
   Star,
 } from 'lucide-react';
 import {
   PR_TABS,
   type PrTab,
+  type ProjectStatus,
   type PullRequestList,
   type PullRequestListItem,
   formatUpdatedAgo,
@@ -30,10 +32,106 @@ interface PullRequestPickerProps {
   onRetry: () => void;
   onBack: () => void;
   onScan: (item: PullRequestListItem) => void;
+  /** Scan the whole project: the live code on the default branch. */
+  onScanProject: () => void;
   onOpenReport: (reviewId: string) => void;
-  /** The PR being scanned right now, if any. */
-  scanningNumber: number | null;
+  /** What is being scanned right now: a PR number, the whole project, or nothing. */
+  scanning: number | 'project' | null;
   isLimitReached: boolean;
+}
+
+function ProjectCard({
+  project,
+  scanning,
+  isLimitReached,
+  onScanProject,
+  onOpenReport,
+}: {
+  project: ProjectStatus;
+  scanning: number | 'project' | null;
+  isLimitReached: boolean;
+  onScanProject: () => void;
+  onOpenReport: (reviewId: string) => void;
+}) {
+  const isBusy = scanning !== null;
+  const isScanning = scanning === 'project';
+  const lastScanned = formatUpdatedAgo(project.lastScannedAt);
+  const canScan = project.status !== 'scanned';
+  const statusLine =
+    project.status === 'new'
+      ? 'Not scanned yet'
+      : project.status === 'updated'
+        ? `Changed since your last scan${lastScanned ? ` (${lastScanned})` : ''}`
+        : `Up to date${lastScanned ? ` · scanned ${lastScanned}` : ''} · ${verdictLabel(project.lastVerdict)}`;
+  return (
+    <section
+      aria-label="Whole project"
+      className={`bg-white rounded-2xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 ${
+        canScan ? 'border-emerald-200 ring-1 ring-emerald-100' : 'border-gray-200'
+      }`}
+    >
+      <div className="flex items-start gap-3 min-w-0 flex-1">
+        <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+          <ShieldCheck className="w-5 h-5" />
+        </div>
+        <div className="min-w-0">
+          <p className="text-[14px] font-semibold text-gray-900">
+            Whole project <span className="font-normal text-gray-500">· {project.branch}</span>
+          </p>
+          <p className="text-[12px] text-gray-500">Checks the code that is live now, not just one change.</p>
+          <p
+            className={`text-[12px] mt-0.5 ${
+              project.status === 'updated'
+                ? 'text-blue-700'
+                : project.status === 'scanned'
+                  ? project.lastVerdict === 'FAIL' ? 'text-red-700' : 'text-emerald-700'
+                  : 'text-gray-600'
+            }`}
+          >
+            {statusLine}
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-2 shrink-0 sm:justify-end">
+        {project.lastReviewId && (
+          <button
+            type="button"
+            onClick={() => onOpenReport(project.lastReviewId!)}
+            disabled={isBusy}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+              canScan ? 'text-gray-600 hover:bg-gray-100' : 'bg-gray-100 text-gray-800 hover:bg-gray-200'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            {canScan ? 'Last report' : 'View report'}
+          </button>
+        )}
+        {canScan && (
+          <button
+            type="button"
+            onClick={onScanProject}
+            disabled={isBusy || isLimitReached}
+            title={isLimitReached ? 'Daily scan limit reached' : 'Scan the whole project'}
+            className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[13px] font-medium transition-colors ${
+              isBusy || isLimitReached ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-[#3f2a24] text-white hover:bg-[#2c1d19]'
+            }`}
+          >
+            {isScanning ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Scanning…
+              </>
+            ) : isLimitReached ? (
+              'Limit reached'
+            ) : project.status === 'updated' ? (
+              'Scan again'
+            ) : (
+              'Scan project'
+            )}
+          </button>
+        )}
+      </div>
+    </section>
+  );
 }
 
 function verdictLabel(verdict: string | null): string {
@@ -77,21 +175,25 @@ export function PullRequestPicker({
   onRetry,
   onBack,
   onScan,
+  onScanProject,
   onOpenReport,
-  scanningNumber,
+  scanning,
   isLimitReached,
 }: PullRequestPickerProps) {
   const [tab, setTab] = useState<PrTab>('needs_review');
   const groups = useMemo(() => groupPullRequests(list), [list]);
   const items = groups[tab];
-  const isBusy = scanningNumber !== null;
+  const isBusy = scanning !== null;
+  const project = list?.project ?? null;
   const total = list?.pullRequests.length ?? 0;
 
   const emptyState = (() => {
     if (total === 0) {
       return {
         title: `No open ${itemLabel}s`,
-        body: `Open a ${itemLabel} in this repository, then come back to scan it.`,
+        body: project
+          ? `To check the code that is live now, scan the whole project above. ${itemLabel[0].toUpperCase()}${itemLabel.slice(1)}s you open will show up here.`
+          : `Open a ${itemLabel} in this repository, then come back to scan it.`,
       };
     }
     if (tab === 'needs_review') {
@@ -118,7 +220,7 @@ export function PullRequestPicker({
         </button>
         <div className="min-w-0 flex-1">
           <h3 className="text-[16px] font-semibold text-gray-900 truncate" title={repoName}>{repoName}</h3>
-          <p className="text-[12px] text-gray-500">Choose a {itemLabel} to scan. Scanning uses 1 of your daily scans.</p>
+          <p className="text-[12px] text-gray-500">Scan the whole project or one {itemLabel}. Each scan uses 1 of your daily scans.</p>
         </div>
         <button
           type="button"
@@ -132,7 +234,20 @@ export function PullRequestPicker({
         </button>
       </div>
 
+      {project && !error && (
+        <ProjectCard
+          project={project}
+          scanning={scanning}
+          isLimitReached={isLimitReached}
+          onScanProject={onScanProject}
+          onOpenReport={onOpenReport}
+        />
+      )}
+
       {/* Segmented tabs */}
+      {project && !error && (
+        <h4 className="text-[13px] font-semibold text-gray-700 -mb-1 capitalize">{itemLabel}s</h4>
+      )}
       <div className="flex justify-center">
         <div role="tablist" aria-label={`Filter ${itemLabel}s`} className="inline-flex p-1 bg-gray-100 rounded-full">
           {PR_TABS.map(({ id, label }) => {
@@ -190,7 +305,7 @@ export function PullRequestPicker({
         <ul className="flex flex-col gap-2.5">
           {items.map((item) => {
             const isRecommended = list?.recommended === item.number;
-            const isScanning = scanningNumber === item.number;
+            const isScanning = scanning === item.number;
             const canScan = item.status === 'new' || item.status === 'updated';
             const updated = formatUpdatedAgo(item.updatedAt);
             return (

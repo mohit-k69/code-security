@@ -1,4 +1,4 @@
-import { PullRequest, PRFile, ProviderService } from './ProviderService.ts';
+import { PullRequest, PRFile, ProviderService, DefaultBranchHead } from './ProviderService.ts';
 
 export class GithubService implements ProviderService {
   private token: string;
@@ -80,6 +80,18 @@ export class GithubService implements ProviderService {
       }
     });
     return await res.text();
+  }
+
+  async getDefaultBranchHead(owner: string, repo: string): Promise<DefaultBranchHead> {
+    const repoRes = await this.fetchGithubApi(`/repos/${owner}/${repo}`);
+    const repoData = await repoRes.json();
+    const branch: string = repoData.default_branch;
+    if (!branch) throw new Error('This repository has no default branch yet.');
+    const commitRes = await this.fetchGithubApi(`/repos/${owner}/${repo}/commits/${encodeURIComponent(branch)}`);
+    const commit = await commitRes.json();
+    if (!commit?.sha) throw new Error('This repository has no commits yet.');
+    const url = typeof repoData.html_url === 'string' && repoData.html_url.startsWith('https://') ? repoData.html_url : null;
+    return { branch, sha: commit.sha, url };
   }
 
   async getFileContent(owner: string, repo: string, path: string, ref: string): Promise<string> {
