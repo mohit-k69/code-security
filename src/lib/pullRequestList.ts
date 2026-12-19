@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { readFunctionError } from './scanQuota';
+import { formatTimeAgo } from './timeAgo';
 
 /**
  * Open pull requests of one repository, with where each stands for the signed-in
@@ -108,17 +109,7 @@ export async function fetchPullRequestList(repoRequest: RepoRequest): Promise<Pu
   return list;
 }
 
-/** "just now", "5 min ago", "3 h ago", "2 days ago", or a date. */
+/** When a PR was last updated, e.g. "2h ago". */
 export function formatUpdatedAgo(value: string | null, now: Date = new Date()): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  const minutes = Math.floor((now.getTime() - date.getTime()) / 60000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return days === 1 ? '1 day ago' : `${days} days ago`;
-  return date.toLocaleDateString();
+  return formatTimeAgo(value, now);
 }

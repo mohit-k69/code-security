@@ -190,7 +190,7 @@ export function PullRequestPicker({
   const project = list?.project ?? null;
   const total = list?.pullRequests.length ?? 0;
 
-  const emptyState = (() => {
+  const emptyState: { title: string; body: string; action?: { label: string; onClick: () => void } } = (() => {
     if (total === 0) {
       return {
         title: `No open ${itemLabel}s`,
@@ -201,8 +201,9 @@ export function PullRequestPicker({
     }
     if (tab === 'needs_review') {
       return {
-        title: "You're all caught up",
+        title: 'All caught up ✓',
         body: `Every open ${itemLabel} has been scanned at its latest commit. New commits will show up here.`,
+        action: { label: `See scanned ${itemLabel}s`, onClick: () => setTab('scanned') },
       };
     }
     return { title: 'Nothing scanned yet', body: `${itemLabel[0].toUpperCase()}${itemLabel.slice(1)}s you scan will show up here.` };
@@ -269,7 +270,7 @@ export function PullRequestPicker({
                 }`}
               >
                 {label}
-                {list && <span className={`ml-1.5 text-[12px] ${active ? 'text-gray-500' : 'text-gray-400'}`}>{groups[id].length}</span>}
+                {list && <span className={`ml-1 text-[12px] ${active ? 'text-gray-500' : 'text-gray-400'}`}>({groups[id].length})</span>}
               </button>
             );
           })}
@@ -305,6 +306,15 @@ export function PullRequestPicker({
           </div>
           <p className="text-[15px] font-semibold text-gray-900 mb-1">{emptyState.title}</p>
           <p className="text-[13px] text-gray-500 max-w-sm">{emptyState.body}</p>
+          {emptyState.action && (
+            <button
+              type="button"
+              onClick={emptyState.action.onClick}
+              className="mt-4 px-4 py-1.5 rounded-full bg-gray-100 text-gray-800 text-[13px] font-medium hover:bg-gray-200 transition-colors"
+            >
+              {emptyState.action.label}
+            </button>
+          )}
         </div>
       ) : (
         <ul className="flex flex-col gap-2.5">
@@ -377,6 +387,8 @@ export function PullRequestPicker({
                         </>
                       ) : isLimitReached ? (
                         'Limit reached'
+                      ) : isRecommended ? (
+                        'Scan this'
                       ) : item.status === 'updated' ? (
                         'Scan again'
                       ) : (

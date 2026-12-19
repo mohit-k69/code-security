@@ -115,6 +115,25 @@ export async function extractCodeFromImage(
           isReadable: true,
         };
       }
+    } else {
+      // The server answered with an error (signed out, over the daily limit,
+      // not configured…): show it, never fall back to placeholder code.
+      const data = await response.json().catch(() => null);
+      return {
+        source: 'ocr',
+        filename,
+        language: 'Unknown',
+        content: '',
+        confidence: 0,
+        isReadable: false,
+        error: typeof data?.error === 'string' && data.error
+          ? data.error
+          : response.status === 401
+            ? 'Please sign in again to read screenshots.'
+            : response.status === 429
+              ? "You've reached today's limit. Try again later."
+              : "Couldn't reliably extract code from this image.",
+      };
     }
   } catch (err) {
     console.warn('[OCR] Remote endpoint unavailable, evaluating offline heuristics:', err);

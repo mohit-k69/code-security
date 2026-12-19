@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Search, ChevronDown, FileText, ChevronRight, AlertTriangle, ArrowLeft, X } from 'lucide-react';
-import type { ReviewedItem } from '../../lib/reviewsService';
+import { Search, ChevronDown, FileText, ChevronRight, AlertTriangle, ArrowLeft, X, ExternalLink } from 'lucide-react';
+import { safePrUrl, type ReviewedItem } from '../../lib/reviewsService';
+import { formatTimeAgo } from '../../lib/timeAgo';
 import { HistoricalReportView } from './HistoricalReportView';
 
 interface HistoryViewProps {
@@ -246,6 +247,8 @@ export function HistoryView({
           {filteredItems.map((item, i) => {
             const itemDate = item.date instanceof Date ? item.date : new Date(item.date || Date.now());
             const formattedDate = formatReviewDate(itemDate);
+            // "2h ago" on the row; the exact date shows on hover.
+            const timeAgo = formatTimeAgo(itemDate) ?? formattedDate;
             const isPaste = item.reviewType === 'paste' || item.result?.reviewType === 'paste' || item.result?.repository?.name === 'paste_snippet';
             const count = (
               (item.result?.totalFindings ?? 0) > 0 ||
@@ -260,6 +263,24 @@ export function HistoryView({
             const desktopPrDisplay = isProjectScan ? 'Whole project' : item.pr ? `PR #${item.pr}` : '—';
             // "Add login page · feature/login": which PR this scan was for.
             const prDetail = [item.prTitle?.trim(), item.prBranch?.trim()].filter(Boolean).join(' · ');
+            const prUrl = isProjectScan ? null : safePrUrl(item.prUrl ?? item.result?.pullRequest?.url);
+            const prLink = (label: string, className: string) =>
+              prUrl ? (
+                <a
+                  href={prUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className={`inline-flex items-center gap-1 hover:text-gray-900 hover:underline ${className}`}
+                  title="Open on the provider's site"
+                  aria-label={`Open ${label} on the provider's site`}
+                >
+                  {label}
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              ) : (
+                <span className={className}>{label}</span>
+              );
 
             return (
               <React.Fragment key={item.id || `${item.name}-${i}`}>
@@ -301,12 +322,10 @@ export function HistoryView({
 
                     {/* Tertiary: PR + Date/Time (Single compact line, no awkward wraps) */}
                     <div className="flex items-center gap-1.5 text-[12px] text-gray-500 whitespace-nowrap overflow-hidden pt-0.5 leading-tight">
-                      <span className="font-medium text-gray-600 shrink-0">
-                        {prDisplay}
-                      </span>
+                      {prLink(prDisplay, 'font-medium text-gray-600 shrink-0')}
                       <span className="text-gray-300 shrink-0">·</span>
-                      <span className="text-gray-500 shrink-0">
-                        {formattedDate}
+                      <span className="text-gray-500 shrink-0" title={formattedDate}>
+                        {timeAgo}
                       </span>
                     </div>
                   </div>
@@ -345,19 +364,12 @@ export function HistoryView({
                   </div>
                   
                   <div className="w-[120px] flex justify-center shrink-0">
-                    <span className="text-[13px] text-gray-600 font-medium">
-                      {desktopPrDisplay}
-                    </span>
+                    {prLink(desktopPrDisplay, 'text-[13px] text-gray-600 font-medium')}
                   </div>
                   
                   <div className="w-[150px] text-right shrink-0">
-                    <span className="text-[13px] text-gray-500">
-                      {itemDate.toLocaleString(undefined, { 
-                        month: 'short', 
-                        day: 'numeric', 
-                        hour: 'numeric', 
-                        minute: '2-digit'
-                      })}
+                    <span className="text-[13px] text-gray-500" title={formattedDate}>
+                      {timeAgo}
                     </span>
                   </div>
                   

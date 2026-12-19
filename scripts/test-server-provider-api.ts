@@ -15,6 +15,7 @@
  *  8. OAuth callback: claims state once, stores the connection, burns state, redirects to the stored origin.
  *  9. Disconnect keeps the stored row when provider revocation fails.
  * 10. Internal errors never leak exception messages to the client.
+ * 11. Screenshot reading (OCR) is checked against the daily limit before the model is called.
  */
 import assert from 'assert';
 import type { ApiRequest } from '../api/_lib/http';
@@ -84,8 +85,12 @@ function query(table: string) {
   return builder;
 }
 
+const rpcCalls: Array<{ fn: string; args: unknown }> = [];
+let rpcResult: { data: unknown; error: { message: string } | null } = { data: { allowed: true }, error: null };
+
 const fakeAdmin: any = {
   from: query,
+  rpc: async (fn: string, args: unknown) => (rpcCalls.push({ fn, args }), rpcResult),
   auth: {
     getUser: async (token: string) =>
       USERS[token] ? { data: { user: USERS[token] }, error: null } : { data: { user: null }, error: { message: 'bad jwt' } },
@@ -140,6 +145,8 @@ function reset() {
   tables.oauth_states = [];
   fetchCalls.length = 0;
   fetchRoutes = [];
+  rpcCalls.length = 0;
+  rpcResult = { data: { allowed: true }, error: null };
 }
 
 function connect(provider: string, extra: Row = {}) {
@@ -321,6 +328,45 @@ async function main() {
     console.error = originalError;
     assert.strictEqual(result.status, 500);
     assert(!JSON.stringify(result.body).includes('secret-internal-detail'));
+  });
+
+  await runTest('11. OCR is checked against the daily limit before the model runs', async () => {
+    const originalError = console.error;
+    const originalWarn = console.warn;
+    console.error = () => {};
+    console.warn = () => {};
+    try {
+      const body = { base64: 'AAAA', mimeType: 'image/png' };
+
+      rpcResult = { data: { allowed: false, reason: 'scan_limit', resets_at: '2026-12-20T10:00:00Z' }, error: null };
+      let result = await call('upload-ocr', { token: 'good-token', body });
+      assert.strictEqual(result.status, 429, 'no scans left');
+      assert.match(result.body.error, /used all your scans/);
+      assert.strictEqual(result.body.resetsAt, '2026-12-20T10:00:00Z');
+      assert.deepStrictEqual(rpcCalls[0], { fn: 'use_ocr_slot', args: { p_user_id: 'user-1' } });
+
+      rpcResult = { data: { allowed: false, reason: 'ocr_limit', resets_at: null }, error: null };
+      result = await call('upload-ocr', { token: 'good-token', body });
+      assert.strictEqual(result.status, 429, 'screenshot limit');
+      assert.match(result.body.error, /screenshots/);
+
+      rpcResult = { data: null, error: { message: 'db down' } };
+      result = await call('upload-ocr', { token: 'good-token', body });
+      assert.strictEqual(result.status, 503, 'fails closed when the check fails');
+      assert(!JSON.stringify(result.body).includes('db down'));
+
+      rpcResult = { data: { allowed: true }, error: null };
+      const savedKey = process.env.GEMINI_API_KEY;
+      delete process.env.GEMINI_API_KEY;
+      result = await call('upload-ocr', { token: 'good-token', body });
+      if (savedKey !== undefined) process.env.GEMINI_API_KEY = savedKey;
+      assert.strictEqual(result.status, 503, 'allowed request reaches the OCR step');
+      assert.strictEqual(result.body.error, 'OCR service not configured');
+      assert.strictEqual(fetchCalls.length, 0);
+    } finally {
+      console.error = originalError;
+      console.warn = originalWarn;
+    }
   });
 
   console.log('\n==================================================================');

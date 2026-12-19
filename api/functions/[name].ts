@@ -436,6 +436,20 @@ const disconnect = (provider: ProviderId): Operation => async (ctx) => {
 
 const uploadOcr: Operation = async (ctx) => {
   if (ctx.req.method !== "POST") return sendJson(ctx.res, 405, { error: "Method not allowed" });
+
+  // Reading a screenshot spends paid model quota, so it sits under the daily limit.
+  const { data: slot, error: slotError } = await ctx.admin.rpc("use_ocr_slot", { p_user_id: ctx.user.id });
+  if (slotError) {
+    console.error(`[upload-ocr] Limit check failed: ${slotError.message}`);
+    return sendJson(ctx.res, 503, { error: "Couldn't check your daily limit. Please try again." });
+  }
+  if (!slot?.allowed) {
+    const error = slot?.reason === "ocr_limit"
+      ? "You've read the most screenshots allowed today. Try again later, or paste the code instead."
+      : "You've used all your scans for today. Try again when one frees up.";
+    return sendJson(ctx.res, 429, { error, reason: slot?.reason ?? "scan_limit", resetsAt: slot?.resets_at ?? null });
+  }
+
   const result = await runOcr(ctx.body);
   return sendJson(ctx.res, result.status, result.body);
 };

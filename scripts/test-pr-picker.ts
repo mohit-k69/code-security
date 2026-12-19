@@ -59,7 +59,7 @@ async function main() {
     const now = new Date('2026-12-19T12:00:00Z');
     assert(formatUpdatedAgo('2026-12-19T11:59:40Z', now) === 'just now', 'seconds');
     assert(formatUpdatedAgo('2026-12-19T11:45:00Z', now) === '15 min ago', 'minutes');
-    assert(formatUpdatedAgo('2026-12-19T09:00:00Z', now) === '3 h ago', 'hours');
+    assert(formatUpdatedAgo('2026-12-19T09:00:00Z', now) === '3h ago', 'hours');
     assert(formatUpdatedAgo('2026-12-18T09:00:00Z', now) === '1 day ago', 'one day');
     assert(formatUpdatedAgo(null, now) === null && formatUpdatedAgo('nope', now) === null, 'missing or bad');
   });
