@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { GithubRepo, GithubConnectionStatus } from '../../hooks/useGithub';
-import { type ReviewedItem } from '../../lib/reviewsService';
+import { type ReviewedItem, reviewedItemFromServerScan } from '../../lib/reviewsService';
 import { DAILY_LIMIT_REACHED_MESSAGE, readFunctionError, isDailyLimitError } from '../../lib/scanQuota';
 import { type User } from '../../hooks/useAuth';
 import { trackEvent } from '../../lib/posthog';
@@ -196,21 +196,15 @@ export function GithubWorkflow({
 
         // The server saves every finished scan to history (see finalize_review), so the
         // browser only mirrors it locally. Scans with nothing to check are not saved.
-        if (typeof data.reviewId === 'string') {
-          const scannedRepo = data.report.repository || {};
-          const localItem: ReviewedItem = {
-            id: data.reviewId,
-            name: `${repo.owner.login}/${repo.name}`,
-            verdict: data.report.verdict || 'NOT_VERIFIED',
-            pr: scannedRepo.prNumber || prNumber || null,
-            date: new Date(),
-            result: data.report,
-            reviewType: 'github',
-            repoOwner: repo.owner.login,
-            repoName: repo.name,
-            commitSha: scannedRepo.commitSha || null
-          };
-          setReviewedItems(prev => [localItem, ...prev.filter(item => item.id !== localItem.id)]);
+        const savedItem = reviewedItemFromServerScan(data, {
+          name: `${repo.owner.login}/${repo.name}`,
+          reviewType: 'github',
+          repoOwner: repo.owner.login,
+          repoName: repo.name,
+          pr: prNumber ?? null,
+        });
+        if (savedItem) {
+          setReviewedItems(prev => [savedItem, ...prev.filter(item => item.id !== savedItem.id)]);
         }
       } else {
         throw new Error('Unknown response from server');

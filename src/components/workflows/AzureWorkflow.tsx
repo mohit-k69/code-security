@@ -6,7 +6,7 @@ import { AzureHeader } from './azure/AzureHeader';
 import { AzureConnectCard } from './azure/AzureConnectCard';
 import { AzureRepoList } from './azure/AzureRepoList';
 import { AzurePRList } from './azure/AzurePRList';
-import { ReviewedItem } from '../../lib/reviewsService';
+import { ReviewedItem, reviewedItemFromServerScan } from '../../lib/reviewsService';
 import { DAILY_LIMIT_REACHED_MESSAGE } from '../../lib/scanQuota';
 import { supabase } from '../../lib/supabase';
 import { trackEvent } from '../../lib/posthog';
@@ -115,25 +115,11 @@ export function AzureWorkflow({
         });
 
         const repoName = repo.full_name;
-        const verdict = data.report.verdict || 'NOT_VERIFIED';
-        const localItem: ReviewedItem = {
-          ...(typeof data.reviewId === 'string' ? { id: data.reviewId } : {}),
-          name: repoName,
-          verdict,
-          pr: pr.id,
-          date: new Date(),
-          result: data.report,
-          reviewType: 'azure',
-          repoOwner: repo.organization,
-          repoName: repo.name,
-        };
-
-        setReviewedItems((prev) => [
-          localItem,
-          ...prev.filter(
-            (p) => !(p.name === repoName && p.pr === pr.id)
-          ),
-        ]);
+        // The server saved this scan; mirror it in the local history list.
+        const savedItem = reviewedItemFromServerScan(data, { name: repoName, reviewType: 'azure', repoOwner: repo.organization, repoName: repo.name, pr: pr.id });
+        if (savedItem) {
+          setReviewedItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+        }
       } else {
         throw new Error('No report was returned from analysis');
       }

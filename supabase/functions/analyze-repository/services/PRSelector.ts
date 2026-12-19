@@ -7,6 +7,7 @@ export interface PRSelectorResult {
   repository?: string;
   prNumber?: number;
   commitSha?: string;
+  pullRequest?: PullRequest;
 }
 
 export class PRSelector {
@@ -107,7 +108,8 @@ export class PRSelector {
         status: 'pr_selected',
         repository: `${owner}/${repo}`,
         prNumber: selectedPr.number,
-        commitSha: selectedPr.head.sha
+        commitSha: selectedPr.head.sha,
+        pullRequest: selectedPr
       };
 
     } catch (err: any) {

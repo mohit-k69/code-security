@@ -48,7 +48,8 @@ export class AzureDevOpsService implements ProviderService {
       draft: Boolean(pr.isDraft),
       created_at: pr.creationDate,
       updated_at: pr.creationDate,
-      html_url: pr.url || '',
+      // pr.url is the REST API address; the page people open is under the repository's webUrl.
+      html_url: pr.repository?.webUrl ? `${pr.repository.webUrl}/pullrequest/${pr.pullRequestId}` : (pr.url || ''),
       user: {
         login: pr.createdBy?.displayName || pr.createdBy?.uniqueName || 'unknown',
         avatar_url: pr.createdBy?._links?.avatar?.href || '',

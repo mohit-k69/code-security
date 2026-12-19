@@ -7,7 +7,7 @@ import { GitlabHeader } from './gitlab/GitlabHeader';
 import { GitlabConnectCard } from './gitlab/GitlabConnectCard';
 import { GitlabProjectList } from './gitlab/GitlabProjectList';
 import { GitlabMergeRequestList } from './gitlab/GitlabMergeRequestList';
-import { ReviewedItem } from '../../lib/reviewsService';
+import { ReviewedItem, reviewedItemFromServerScan } from '../../lib/reviewsService';
 import { DAILY_LIMIT_REACHED_MESSAGE } from '../../lib/scanQuota';
 import { supabase } from '../../lib/supabase';
 import { trackEvent } from '../../lib/posthog';
@@ -118,28 +118,12 @@ export function GitlabWorkflow({
         });
 
         const projectName = project.path_with_namespace || project.name;
-        const verdict = data.report.verdict || 'NOT_VERIFIED';
-        const commitSha = data.commitSha || data.report?.commitSha || null;
         
-        const localItem: ReviewedItem = {
-          ...(typeof data.reviewId === 'string' ? { id: data.reviewId } : {}),
-          name: projectName,
-          verdict,
-          pr: mr.iid,
-          date: new Date(),
-          result: data.report,
-          reviewType: 'gitlab',
-          repoOwner: project.namespace?.path || '',
-          repoName: project.name,
-          commitSha
-        };
-
-        setReviewedItems((prev) => [
-          localItem,
-          ...prev.filter(
-            (p) => !(p.name === projectName && p.pr === mr.iid)
-          ),
-        ]);
+        // The server saved this scan; mirror it in the local history list.
+        const savedItem = reviewedItemFromServerScan(data, { name: projectName, reviewType: 'gitlab', repoOwner: project.namespace?.path || '', repoName: project.name });
+        if (savedItem) {
+          setReviewedItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+        }
       } else {
         throw new Error('No report was returned from analysis');
       }
@@ -207,28 +191,12 @@ export function GitlabWorkflow({
         });
 
         const projectName = project.path_with_namespace || project.name;
-        const verdict = data.report.verdict || 'NOT_VERIFIED';
-        const commitSha = data.commitSha || data.report?.commitSha || null;
         
-        const localItem: ReviewedItem = {
-          ...(typeof data.reviewId === 'string' ? { id: data.reviewId } : {}),
-          name: projectName,
-          verdict,
-          pr: data.report.repository?.prNumber || null,
-          date: new Date(),
-          result: data.report,
-          reviewType: 'gitlab',
-          repoOwner: project.namespace?.path || '',
-          repoName: project.name,
-          commitSha
-        };
-
-        setReviewedItems((prev) => [
-          localItem,
-          ...prev.filter(
-            (p) => !(p.name === projectName && p.pr === localItem.pr)
-          ),
-        ]);
+        // The server saved this scan; mirror it in the local history list.
+        const savedItem = reviewedItemFromServerScan(data, { name: projectName, reviewType: 'gitlab', repoOwner: project.namespace?.path || '', repoName: project.name });
+        if (savedItem) {
+          setReviewedItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+        }
       } else {
         throw new Error('No report was returned from analysis');
       }

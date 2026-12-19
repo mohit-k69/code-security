@@ -21,6 +21,9 @@ export interface ReserveScanInput {
   repositoryName?: string | null;
   prNumber?: number | null;
   commitSha?: string | null;
+  prTitle?: string | null;
+  prBranch?: string | null;
+  prUrl?: string | null;
 }
 
 export type ReserveScanResult =
@@ -57,7 +60,7 @@ export function dailyLimitMessage(quota: ScanQuota | null): string {
 }
 
 export async function reserveScan(admin: SupabaseClient, input: ReserveScanInput): Promise<ReserveScanResult> {
-  const { data, error } = await admin.rpc("reserve_review_slot", {
+  const baseArgs = {
     p_user_id: input.userId,
     p_name: input.name,
     p_review_type: input.reviewType,
@@ -69,7 +72,18 @@ export async function reserveScan(admin: SupabaseClient, input: ReserveScanInput
     // Sent so this code still works against the previous function, which requires it,
     // if the edge functions are deployed before the migration.
     p_limit: LEGACY_LIMIT_HINT,
+  };
+  let { data, error } = await admin.rpc("reserve_review_slot", {
+    ...baseArgs,
+    p_pr_title: input.prTitle ?? null,
+    p_pr_branch: input.prBranch ?? null,
+    p_pr_url: input.prUrl ?? null,
   });
+  // PGRST202: no function with these parameters, i.e. the PR-details migration is
+  // not applied yet. Reserve without the details rather than failing the scan.
+  if (error && (error as { code?: string }).code === "PGRST202") {
+    ({ data, error } = await admin.rpc("reserve_review_slot", baseArgs));
+  }
 
   if (!error && data) {
     return { ok: true, reservationId: data as string };
@@ -133,6 +147,9 @@ export async function finalizeScan(
       repository_name: input.repositoryName ?? null,
       pr_number: input.prNumber ?? null,
       commit_sha: input.commitSha ?? null,
+      pr_title: input.prTitle ?? null,
+      pr_branch: input.prBranch ?? null,
+      pr_url: input.prUrl ?? null,
       verdict,
       total_findings: totalFindings,
       report,

@@ -1,3 +1,4 @@
+import { safePrUrl } from '../../lib/reviewsService';
 import React from 'react';
 import { 
   ArrowLeft, 
@@ -135,14 +136,21 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
     : 'Recently';
 
   // Review type display
+  const REPO_REVIEW_LABELS: Record<string, string> = {
+    github: 'GitHub Review',
+    gitlab: 'GitLab Review',
+    bitbucket: 'Bitbucket Review',
+    azure: 'Azure DevOps Review',
+  };
+  const reviewType = review.reviewType || (isPasteReview ? 'paste' : report?.repository ? 'github' : 'upload');
   const getReviewTypeLabel = () => {
-    const type = review.reviewType || (isPasteReview ? 'paste' : report?.repository ? 'github' : 'upload');
-    if (type === 'github') return 'GitHub Review';
-    if (type === 'paste') return 'Paste Code';
+    if (REPO_REVIEW_LABELS[reviewType]) return REPO_REVIEW_LABELS[reviewType];
+    if (reviewType === 'paste') return 'Paste Code';
     return 'File Upload';
   };
 
-  const isGitHubReview = (review.reviewType || (report?.repository ? 'github' : '')) === 'github';
+  // Every repository provider shows the repository and the pull request it scanned.
+  const isRepoReview = Boolean(REPO_REVIEW_LABELS[reviewType]);
 
   // Primary Title:
   // GitHub: repository name (mohit-k69/repo-name or repo-name)
@@ -153,25 +161,47 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
     ? `${repoOwner}/${repoName}`
     : (repoName || (review.name && review.name.includes('/') ? review.name : review.name || 'Repository'));
   
-  const primaryTitle = isGitHubReview
+  const primaryTitle = isRepoReview
     ? githubRepoTitle
     : (review.name || (isPasteReview ? 'Pasted Code' : 'Uploaded File'));
 
   // Stored PR information for the second category
-  const storedPrTitle = (report?.prTitle || report?.title || report?.pullRequest?.title || review.result?.prTitle || review.result?.title)?.trim();
+  const storedPrTitle = (review.prTitle || report?.prTitle || report?.title || report?.pullRequest?.title || review.result?.prTitle || review.result?.title)?.trim();
+  const prBranch = (review.prBranch || report?.pullRequest?.branch || '').trim() || null;
+  const prUrl = safePrUrl(review.prUrl ?? report?.pullRequest?.url);
+  const prNumberLabel = (
+    <>
+      PR #{prNumber}
+      {prBranch && <span className="text-gray-400"> · {prBranch}</span>}
+      {prUrl && (
+        <>
+          {' · '}
+          <a
+            href={prUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="text-[#3f2a24] underline underline-offset-2 hover:text-black"
+          >
+            Open PR
+          </a>
+        </>
+      )}
+    </>
+  );
 
   // Category 2 Label & Content
-  const category2Label = isGitHubReview
+  const category2Label = isRepoReview
     ? 'PR'
     : (isPasteReview ? 'Code Reviewed' : 'File Reviewed');
 
   const renderCategory2Value = () => {
-    if (isGitHubReview) {
+    if (isRepoReview) {
       if (storedPrTitle && prNumber !== null && prNumber !== undefined) {
         return (
-          <span className="truncate block" title={`${storedPrTitle} / PR #${prNumber}`}>
+          <span className="truncate block" title={`${storedPrTitle} / PR #${prNumber}${prBranch ? ` · ${prBranch}` : ''}`}>
             <span className="block truncate font-medium text-gray-800">{storedPrTitle}</span>
-            <span className="text-gray-500 font-normal">PR #{prNumber}</span>
+            <span className="text-gray-500 font-normal">{prNumberLabel}</span>
           </span>
         );
       }
@@ -185,7 +215,7 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
       if (prNumber !== null && prNumber !== undefined) {
         return (
           <span className="font-medium text-gray-800">
-            PR #{prNumber}
+            {prNumberLabel}
           </span>
         );
       }
@@ -249,7 +279,7 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
             <div className="min-w-0">
               <span className="text-gray-500 block mb-0.5">{category2Label}</span>
               <div className="inline-flex items-center gap-1.5 max-w-full">
-                {isGitHubReview ? (
+                {isRepoReview ? (
                   <GitPullRequest className="w-3.5 h-3.5 text-gray-400 shrink-0 self-start mt-0.5" />
                 ) : (
                   <FileCode2 className="w-3.5 h-3.5 text-gray-400 shrink-0 self-start mt-0.5" />

@@ -12,6 +12,53 @@ export interface ReviewedItem {
   repoOwner?: string;
   repoName?: string;
   commitSha?: string;
+  /** Pull request details for repository scans (null for Paste Code / Upload). */
+  prTitle?: string | null;
+  prBranch?: string | null;
+  prUrl?: string | null;
+}
+
+/** Only https links are shown, so a stored value can never become a javascript: link. */
+export function safePrUrl(url: unknown): string | null {
+  return typeof url === 'string' && /^https:\/\//i.test(url) ? url : null;
+}
+
+/** "#42 · Add login page · feature/login" (parts that are missing are left out). */
+export function formatPrSummary(item: Pick<ReviewedItem, 'pr' | 'prTitle' | 'prBranch'>): string | null {
+  const parts = [
+    item.pr ? `#${item.pr}` : null,
+    item.prTitle?.trim() || null,
+    item.prBranch?.trim() || null,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+/**
+ * History entry for a repository scan the server has saved. Returns null when the
+ * server did not save it (no reviewId), e.g. a PR with nothing to check.
+ */
+export function reviewedItemFromServerScan(
+  data: any,
+  fallback: { name: string; reviewType: string; repoOwner?: string; repoName?: string; pr?: number | null },
+): ReviewedItem | null {
+  if (!data || typeof data.reviewId !== 'string' || !data.report) return null;
+  const pr = data.pullRequest || data.report.pullRequest || {};
+  const repository = data.report.repository || {};
+  return {
+    id: data.reviewId,
+    name: fallback.name,
+    verdict: data.report.verdict || 'NOT_VERIFIED',
+    pr: pr.number ?? repository.prNumber ?? fallback.pr ?? null,
+    date: new Date(),
+    result: data.report,
+    reviewType: fallback.reviewType,
+    repoOwner: fallback.repoOwner,
+    repoName: fallback.repoName,
+    commitSha: pr.commitSha || repository.commitSha || undefined,
+    prTitle: pr.title || null,
+    prBranch: pr.branch || null,
+    prUrl: safePrUrl(pr.url),
+  };
 }
 
 export interface SaveReviewInput {
@@ -99,7 +146,10 @@ export async function fetchUserReviews(userId: string): Promise<ReviewedItem[]> 
         reviewType: row.review_type,
         repoOwner: row.repository_owner,
         repoName: row.repository_name,
-        commitSha: row.commit_sha
+        commitSha: row.commit_sha,
+        prTitle: row.pr_title ?? row.report?.pullRequest?.title ?? null,
+        prBranch: row.pr_branch ?? row.report?.pullRequest?.branch ?? null,
+        prUrl: safePrUrl(row.pr_url ?? row.report?.pullRequest?.url)
       }));
 
       persistReviewsCache(userId, items);

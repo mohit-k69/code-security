@@ -6,6 +6,7 @@ import { GitlabService } from "./services/GitlabService.ts";
 import { BitbucketService } from "./services/BitbucketService.ts";
 import { AzureDevOpsService } from "./services/AzureDevOpsService.ts";
 import { PRSelector } from "./services/PRSelector.ts";
+import type { PullRequest } from "./services/ProviderService.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -102,11 +103,13 @@ Deno.serve(async (req) => {
 
     let prNumberToReview = typeof prNumber === 'number' ? prNumber : null;
     let commitShaToReview = null;
+    let pullRequest: PullRequest | null = null;
 
     if (prNumberToReview) {
       try {
         const prDetails = await providerService.getPullRequestDetails(owner, repo, prNumberToReview);
         commitShaToReview = prDetails.head.sha;
+        pullRequest = prDetails;
       } catch (err: any) {
         return jsonResponse({ error: `Failed to fetch PR details: ${err.message}` }, 400);
       }
@@ -121,7 +124,17 @@ Deno.serve(async (req) => {
       }
       prNumberToReview = sel.prNumber!;
       commitShaToReview = sel.commitSha!;
+      pullRequest = sel.pullRequest ?? null;
     }
+
+    // Which PR this scan is for, as shown in history and in the report.
+    const prInfo = {
+      number: prNumberToReview,
+      title: pullRequest?.title || null,
+      branch: pullRequest?.head?.ref || null,
+      url: pullRequest?.html_url && /^https:\/\//.test(pullRequest.html_url) ? pullRequest.html_url : null,
+      commitSha: commitShaToReview,
+    };
 
     // Reserve a scan against the daily limit (also blocks re-scanning the same commit).
     const scanInput = {
@@ -132,6 +145,9 @@ Deno.serve(async (req) => {
       repositoryName: repo,
       prNumber: prNumberToReview,
       commitSha: commitShaToReview,
+      prTitle: prInfo.title,
+      prBranch: prInfo.branch,
+      prUrl: prInfo.url,
     };
     const reservation = await reserveScan(supabaseAdmin, scanInput);
     if (!reservation.ok) {
@@ -165,24 +181,25 @@ Deno.serve(async (req) => {
 
     if (pipelineResult.type === 'success') {
       const reportData: any = pipelineResult.data;
+      if (reportData.report) reportData.report.pullRequest = prInfo;
       const verdict = reportData.report?.verdict || 'NOT_VERIFIED';
       const totalFindings = countFindings(reportData.report);
 
       const reviewId = await finalizeScan(supabaseAdmin, reservationId, scanInput, verdict, totalFindings, reportData.report || reportData);
 
       return isDebug
-        ? jsonResponse({ ...reportData, reviewId })
-        : jsonResponse({ report: reportData.report, reviewId });
+        ? jsonResponse({ ...reportData, reviewId, pullRequest: prInfo })
+        : jsonResponse({ report: reportData.report, reviewId, pullRequest: prInfo });
     }
 
     // Empty or failed scans do not count toward the daily limit.
     await releaseScan(supabaseAdmin, reservationId, user.id);
 
     if (pipelineResult.type === 'empty') {
-      const emptyData: any = pipelineResult.data;
+      const emptyData: any = { ...pipelineResult.data, pullRequest: prInfo };
       return isDebug
-        ? jsonResponse({ report: emptyData, message: pipelineResult.message })
-        : jsonResponse({ report: emptyData });
+        ? jsonResponse({ report: emptyData, message: pipelineResult.message, pullRequest: prInfo })
+        : jsonResponse({ report: emptyData, pullRequest: prInfo });
     }
     return jsonResponse({ error: pipelineResult.message }, pipelineResult.status || 500);
 

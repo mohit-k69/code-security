@@ -105,3 +105,20 @@ Deno.test("finalizeScan - saves the report as a new row when finalize fails", as
   assertEquals(inserted!.pr_number, 4);
   assertEquals(inserted!.verdict, "FAIL");
 });
+
+Deno.test("reserveScan - sends PR details, and retries without them on an older database", async () => {
+  const calls: Record<string, unknown>[] = [];
+  const admin = {
+    rpc(_fn: string, args: Record<string, unknown>) {
+      calls.push(args);
+      if ("p_pr_title" in args) return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function" } });
+      return Promise.resolve({ data: "res-9", error: null });
+    },
+  };
+  // deno-lint-ignore no-explicit-any
+  const result = await reserveScan(admin as any, { userId: "u", name: "o/r", reviewType: "github", prNumber: 1, commitSha: "s", prTitle: "T", prBranch: "b", prUrl: "https://x" });
+  assertEquals(result, { ok: true, reservationId: "res-9" });
+  assertEquals(calls.length, 2);
+  assertEquals(calls[0].p_pr_title, "T");
+  assert(!("p_pr_title" in calls[1]));
+});

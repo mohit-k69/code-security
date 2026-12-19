@@ -7,7 +7,7 @@ import { BitbucketHeader } from './bitbucket/BitbucketHeader';
 import { BitbucketConnectCard } from './bitbucket/BitbucketConnectCard';
 import { BitbucketRepoList } from './bitbucket/BitbucketRepoList';
 import { BitbucketPRList } from './bitbucket/BitbucketPRList';
-import { ReviewedItem } from '../../lib/reviewsService';
+import { ReviewedItem, reviewedItemFromServerScan } from '../../lib/reviewsService';
 import { DAILY_LIMIT_REACHED_MESSAGE } from '../../lib/scanQuota';
 import { supabase } from '../../lib/supabase';
 import { trackEvent } from '../../lib/posthog';
@@ -119,25 +119,11 @@ export function BitbucketWorkflow({
         });
 
         const repoName = repo.full_name;
-        const verdict = data.report.verdict || 'NOT_VERIFIED';
-        const localItem: ReviewedItem = {
-          ...(typeof data.reviewId === 'string' ? { id: data.reviewId } : {}),
-          name: repoName,
-          verdict,
-          pr: pr.id,
-          date: new Date(),
-          result: data.report,
-          reviewType: 'bitbucket',
-          repoOwner: owner || repo.owner,
-          repoName: repoSlug || repo.name,
-        };
-
-        setReviewedItems((prev) => [
-          localItem,
-          ...prev.filter(
-            (p) => !(p.name === repoName && p.pr === pr.id)
-          ),
-        ]);
+        // The server saved this scan; mirror it in the local history list.
+        const savedItem = reviewedItemFromServerScan(data, { name: repoName, reviewType: 'bitbucket', repoOwner: owner || repo.owner, repoName: repoSlug || repo.name, pr: pr.id });
+        if (savedItem) {
+          setReviewedItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
+        }
       } else {
         throw new Error('No report was returned from analysis');
       }

@@ -138,7 +138,9 @@ export function HistoryView({
     })
     .filter(item => {
       if (!searchQuery.trim()) return true;
-      return item.name.toLowerCase().includes(searchQuery.toLowerCase().trim());
+      const query = searchQuery.toLowerCase().trim();
+      return [item.name, item.prTitle, item.prBranch, item.pr ? `#${item.pr}` : null]
+        .some(value => typeof value === 'string' && value.toLowerCase().includes(query));
     })
     .sort((a, b) => {
       if (filterOption === 'Alphabetically') return a.name.localeCompare(b.name);
@@ -255,6 +257,8 @@ export function HistoryView({
 
             const prDisplay = item.pr ? `PR #${item.pr}` : 'PR —';
             const desktopPrDisplay = item.pr ? `PR #${item.pr}` : '—';
+            // "Add login page · feature/login": which PR this scan was for.
+            const prDetail = [item.prTitle?.trim(), item.prBranch?.trim()].filter(Boolean).join(' · ');
 
             return (
               <React.Fragment key={item.id || `${item.name}-${i}`}>
@@ -277,6 +281,11 @@ export function HistoryView({
                     >
                       {item.name}
                     </span>
+                    {prDetail && (
+                      <span className="text-[12px] text-gray-600 truncate leading-snug" title={prDetail}>
+                        {prDetail}
+                      </span>
+                    )}
 
                     {/* Secondary: Verdict Badge */}
                     <div className="flex items-center pt-0.5">
@@ -316,7 +325,12 @@ export function HistoryView({
                     <div className="w-8 h-8 rounded-lg bg-gray-100 flex items-center justify-center text-gray-400 group-hover:bg-white group-hover:shadow-sm transition-all shrink-0">
                       <FileText className="w-4 h-4" />
                     </div>
-                    <span className="text-[14px] font-medium text-gray-900 truncate pr-4">{item.name}</span>
+                    <div className="min-w-0 flex flex-col pr-4">
+                      <span className="text-[14px] font-medium text-gray-900 truncate">{item.name}</span>
+                      {prDetail && (
+                        <span className="text-[12px] text-gray-500 truncate" title={prDetail}>{prDetail}</span>
+                      )}
+                    </div>
                   </div>
                   
                   <div className="w-[120px] flex justify-center shrink-0">
