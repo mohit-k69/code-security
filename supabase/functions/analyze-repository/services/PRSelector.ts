@@ -14,11 +14,13 @@ export class PRSelector {
   private db: SupabaseClient;
   private provider: ProviderService;
   private providerName: string;
+  private userId: string;
 
-  constructor(db: SupabaseClient, provider: ProviderService, providerName: string) {
+  constructor(db: SupabaseClient, provider: ProviderService, providerName: string, userId: string) {
     this.db = db;
     this.provider = provider;
     this.providerName = providerName;
+    this.userId = userId;
   }
 
   /**
@@ -48,6 +50,8 @@ export class PRSelector {
       const { data: reviews, error } = await this.db
         .from('pr_reviews')
         .select('pr_number, commit_sha')
+        // Only this user's scans: someone else scanning the repo must not hide a PR.
+        .eq('user_id', this.userId)
         .eq('provider', this.providerName)
         .eq('repository_owner', owner)
         .eq('repository_name', repo)

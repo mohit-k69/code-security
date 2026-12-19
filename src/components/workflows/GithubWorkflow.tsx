@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { GithubRepo, GithubConnectionStatus } from '../../hooks/useGithub';
-import { type ReviewedItem, reviewedItemFromServerScan } from '../../lib/reviewsService';
+import { type ReviewedItem, reviewedItemFromServerScan, fetchReviewReport } from '../../lib/reviewsService';
+import { fetchPullRequestList, type PullRequestList, type PullRequestListItem } from '../../lib/pullRequestList';
 import { DAILY_LIMIT_REACHED_MESSAGE, readFunctionError, isDailyLimitError } from '../../lib/scanQuota';
 import { type User } from '../../hooks/useAuth';
 import { trackEvent } from '../../lib/posthog';
@@ -13,6 +14,7 @@ import { GithubHeader } from './github/GithubHeader';
 import { SetupIncompleteError, ConnectionError, GenericError } from './github/GithubErrorStates';
 import { GithubRepoList } from './github/GithubRepoList';
 import { GithubAnalysisModals, AnalysisState } from './github/GithubAnalysisModals';
+import { PullRequestPicker } from './shared/PullRequestPicker';
 
 interface GithubWorkflowProps {
   user?: User | null;
@@ -76,6 +78,65 @@ export function GithubWorkflow({
   const [analysisState, setAnalysisState] = useState<AnalysisState>({ status: 'idle' });
   const [linkError, setLinkError] = useState<string>('');
   const [isConnectingGithub, setIsConnectingGithub] = useState<boolean>(false);
+  const [prList, setPrList] = useState<PullRequestList | null>(null);
+  const [isLoadingPrs, setIsLoadingPrs] = useState(false);
+  const [prListError, setPrListError] = useState<string | null>(null);
+  const [scanningNumber, setScanningNumber] = useState<number | null>(null);
+  // The repository whose list is wanted now; answers for any other one are dropped.
+  const listRepoIdRef = useRef<number | null>(null);
+
+  const selectedRepo = selectedRepoId !== null ? githubRepos.find(r => r.id === selectedRepoId) || null : null;
+
+  const loadPrList = useCallback(async (repo: GithubRepo) => {
+    listRepoIdRef.current = repo.id;
+    setIsLoadingPrs(true);
+    setPrListError(null);
+    try {
+      const list = await fetchPullRequestList({ provider: 'github', owner: repo.owner.login, repo: repo.name });
+      if (listRepoIdRef.current === repo.id) setPrList(list);
+    } catch (err: any) {
+      if (listRepoIdRef.current === repo.id) setPrListError(err.message || 'Could not load pull requests.');
+    } finally {
+      if (listRepoIdRef.current === repo.id) setIsLoadingPrs(false);
+    }
+  }, []);
+
+  // Load the PR list whenever a repository is opened.
+  const selectedRepoKey = selectedRepo?.id ?? null;
+  useEffect(() => {
+    setPrList(null);
+    setPrListError(null);
+    if (selectedRepo) {
+      loadPrList(selectedRepo);
+    } else {
+      listRepoIdRef.current = null;
+      setIsLoadingPrs(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedRepoKey, loadPrList]);
+
+  const openRepo = (repo: GithubRepo) => {
+    setAnalysisResult(null);
+    setAnalysisState({ status: 'idle' });
+    setSelectedRepoId(repo.id);
+  };
+
+  const closeRepo = () => {
+    setAnalysisResult(null);
+    setAnalysisState({ status: 'idle' });
+    setSelectedRepoId(null);
+  };
+
+  const openReport = async (reviewId: string) => {
+    const saved = reviewedItems.find(item => item.id === reviewId)?.result;
+    const report = saved && saved.verdict ? saved : await fetchReviewReport(reviewId);
+    if (report) {
+      setAnalysisState({ status: 'success', report });
+      setAnalysisResult(report);
+    } else {
+      setAnalysisState({ status: 'error', message: 'This report could not be loaded. It may have been deleted from your history.' });
+    }
+  };
 
   React.useEffect(() => {
     const handleOAuthError = (e: any) => {
@@ -137,7 +198,7 @@ export function GithubWorkflow({
     }
   };
 
-  const handleAnalyze = async (repo: GithubRepo, prNumber?: number) => {
+  const handleAnalyze = async (repo: GithubRepo, prNumber: number) => {
     if (isLimitReached) {
       setAnalysisState({
         status: 'limit_reached',
@@ -146,7 +207,7 @@ export function GithubWorkflow({
       return;
     }
 
-    setSelectedRepoId(repo.id);
+    setScanningNumber(prNumber);
     setIsAnalyzing(true);
     setAnalysisResult(null);
     setAnalysisState({ status: 'loading' });
@@ -176,13 +237,7 @@ export function GithubWorkflow({
       }
       if (data?.error) throw new Error(data.error);
 
-      if (data.status === 'no_prs') {
-        setAnalysisState({ status: 'no_prs' });
-        setIsAnalyzing(false);
-      } else if (data.status === 'select_pr') {
-        setAnalysisState({ status: 'select_pr', prs: data.prs });
-        setIsAnalyzing(false);
-      } else if (data.report) {
+      if (data.report) {
         setAnalysisState({ status: 'success', report: data.report });
         setAnalysisResult(data.report);
         setIsAnalyzing(false);
@@ -215,8 +270,42 @@ export function GithubWorkflow({
       trackEvent('analysis_failed', { review_type: 'github' });
       setIsAnalyzing(false);
       setAnalysisState({ status: 'error', message: err.message || 'Failed to start analysis.' });
+    } finally {
+      setScanningNumber(null);
+      // The scanned PR moves to "Scanned" (or stays in "Needs review" if the scan failed).
+      if (listRepoIdRef.current === repo.id) loadPrList(repo);
     }
   };
+
+  const handleScanPr = (item: PullRequestListItem) => {
+    if (selectedRepo) handleAnalyze(selectedRepo, item.number);
+  };
+
+  const repoBody = selectedRepo ? (
+    // Keyed by repository so each one opens on the "Needs review" tab.
+    <div key={selectedRepo.id} className="overflow-y-auto pr-2 pt-3 pl-1 custom-scrollbar">
+      <PullRequestPicker
+        repoName={selectedRepo.full_name || `${selectedRepo.owner.login}/${selectedRepo.name}`}
+        list={prList}
+        isLoading={isLoadingPrs}
+        error={prListError}
+        onRetry={() => loadPrList(selectedRepo)}
+        onBack={closeRepo}
+        onScan={handleScanPr}
+        onOpenReport={openReport}
+        scanningNumber={scanningNumber}
+        isLimitReached={isLimitReached}
+      />
+    </div>
+  ) : (
+    <GithubRepoList 
+      githubRepos={githubRepos}
+      githubSearchQuery={githubSearchQuery}
+      selectedRepoId={selectedRepoId}
+      handleAnalyze={openRepo}
+      viewStyle={viewStyle}
+    />
+  );
 
   return (
     <motion.div 
@@ -260,21 +349,11 @@ export function GithubWorkflow({
           </div>
         ) : githubRepos.length > 0 ? (
           <div className="flex flex-col h-full">
-            <GithubRepoList 
-              githubRepos={githubRepos}
-              githubSearchQuery={githubSearchQuery}
-              selectedRepoId={selectedRepoId}
-              handleAnalyze={handleAnalyze}
-              viewStyle={viewStyle}
-              isLimitReached={isLimitReached}
-            />
+            {repoBody}
 
             <GithubAnalysisModals 
               analysisState={analysisState}
               setAnalysisState={setAnalysisState}
-              githubRepos={githubRepos}
-              selectedRepoId={selectedRepoId}
-              handleAnalyze={handleAnalyze}
             />
           </div>
         ) : providerTokenSetupError ? (
@@ -290,21 +369,11 @@ export function GithubWorkflow({
           />
         ) : (
           <div className="flex flex-col h-full">
-            <GithubRepoList 
-              githubRepos={githubRepos}
-              githubSearchQuery={githubSearchQuery}
-              selectedRepoId={selectedRepoId}
-              handleAnalyze={handleAnalyze}
-              viewStyle={viewStyle}
-              isLimitReached={isLimitReached}
-            />
+            {repoBody}
 
             <GithubAnalysisModals 
               analysisState={analysisState}
               setAnalysisState={setAnalysisState}
-              githubRepos={githubRepos}
-              selectedRepoId={selectedRepoId}
-              handleAnalyze={handleAnalyze}
             />
           </div>
         )}

@@ -6,6 +6,7 @@ import { GitlabService } from "./services/GitlabService.ts";
 import { BitbucketService } from "./services/BitbucketService.ts";
 import { AzureDevOpsService } from "./services/AzureDevOpsService.ts";
 import { PRSelector } from "./services/PRSelector.ts";
+import { listPullRequests, recordNoCodeScan } from "./services/PRStatus.ts";
 import type { PullRequest } from "./services/ProviderService.ts";
 
 const corsHeaders = {
@@ -77,6 +78,28 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: `${label} is not connected. Please connect your account.` }, 404);
     }
 
+    let providerService;
+    if (provider === 'gitlab') {
+      providerService = new GitlabService(connection.access_token);
+    } else if (provider === 'bitbucket') {
+      providerService = new BitbucketService(connection.access_token);
+    } else if (provider === 'azure') {
+      providerService = new AzureDevOpsService(connection.access_token, reqBody.organization || '', reqBody.project || '');
+    } else {
+      providerService = new GithubService(connection.access_token);
+    }
+
+    // List open PRs with this user's scan status (Needs review / Scanned). Uses no scan.
+    if (reqBody.action === 'list_prs') {
+      try {
+        const prs = await providerService.getOpenPullRequests(owner, repo);
+        const list = await listPullRequests(supabaseAdmin, prs, { userId: user.id, provider, owner, repo });
+        return jsonResponse({ status: 'pr_list', ...list });
+      } catch (err: any) {
+        return jsonResponse({ error: `Could not load pull requests: ${err.message}` }, 502);
+      }
+    }
+
     const openRouterKey = Deno.env.get('OPENROUTER_API_KEY');
     if (!openRouterKey) {
       return jsonResponse({ error: 'Internal error: OPENROUTER_API_KEY not configured.' }, 500);
@@ -88,17 +111,6 @@ Deno.serve(async (req) => {
     
     if (!standardModel || !majorModel) {
       return jsonResponse({ error: 'Internal error: LLM_MODEL or STANDARD_MODEL not configured.' }, 500);
-    }
-
-    let providerService;
-    if (provider === 'gitlab') {
-      providerService = new GitlabService(connection.access_token);
-    } else if (provider === 'bitbucket') {
-      providerService = new BitbucketService(connection.access_token);
-    } else if (provider === 'azure') {
-      providerService = new AzureDevOpsService(connection.access_token, reqBody.organization || '', reqBody.project || '');
-    } else {
-      providerService = new GithubService(connection.access_token);
     }
 
     let prNumberToReview = typeof prNumber === 'number' ? prNumber : null;
@@ -114,7 +126,7 @@ Deno.serve(async (req) => {
         return jsonResponse({ error: `Failed to fetch PR details: ${err.message}` }, 400);
       }
     } else {
-      const selector = new PRSelector(supabaseAdmin, providerService, provider);
+      const selector = new PRSelector(supabaseAdmin, providerService, provider, user.id);
       const sel = await selector.selectNextReview(owner, repo);
       if (sel.status !== 'pr_selected') {
         if (sel.status === 'no_prs' || sel.status === 'all_reviewed') {
@@ -196,6 +208,9 @@ Deno.serve(async (req) => {
     await releaseScan(supabaseAdmin, reservationId, user.id);
 
     if (pipelineResult.type === 'empty') {
+      await recordNoCodeScan(supabaseAdmin, {
+        userId: user.id, provider, owner, repo, prNumber: prNumberToReview, commitSha: commitShaToReview,
+      });
       const emptyData: any = { ...pipelineResult.data, pullRequest: prInfo };
       return isDebug
         ? jsonResponse({ report: emptyData, message: pipelineResult.message, pullRequest: prInfo })

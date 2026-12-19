@@ -9,7 +9,6 @@ interface GithubRepoListProps {
   selectedRepoId: number | null;
   handleAnalyze: (repo: GithubRepo) => void;
   viewStyle: 'grid' | 'list';
-  isLimitReached?: boolean;
 }
 
 export function GithubRepoList({
@@ -17,8 +16,7 @@ export function GithubRepoList({
   githubSearchQuery,
   selectedRepoId,
   handleAnalyze,
-  viewStyle,
-  isLimitReached = false
+  viewStyle
 }: GithubRepoListProps) {
   const shouldReduceMotion = useReducedMotion();
   const transitionConfig = shouldReduceMotion 
@@ -121,15 +119,13 @@ export function GithubRepoList({
                       <button 
                         onClick={() => handleAnalyze(repo)}
                         className={`px-4 py-1 rounded-full text-[12px] font-medium transition-colors ${
-                          isLimitReached
-                            ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                            : isSelected 
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100' 
-                              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                          isSelected 
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100' 
+                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                         }`}
-                        title={isLimitReached ? "Daily scan limit reached" : "Analyze"}
+                        title="See this repository's pull requests"
                       >
-                        {isLimitReached ? "Daily Limit Reached" : "Analyze"}
+                        Analyze
                       </button>
                     </div>
                   </div>
@@ -150,14 +146,10 @@ export function GithubRepoList({
                   <div className="flex items-center flex-shrink-0 ml-4">
                     <button 
                       onClick={() => handleAnalyze(repo)}
-                      className={`px-5 py-2 rounded-full text-[13px] font-medium transition-colors whitespace-nowrap ${
-                        isLimitReached
-                          ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                      }`}
-                      title={isLimitReached ? "Daily scan limit reached" : "Analyze"}
+                      className="px-5 py-2 rounded-full text-[13px] font-medium transition-colors whitespace-nowrap bg-gray-100 text-gray-700 hover:bg-gray-200"
+                      title="See this repository's pull requests"
                     >
-                      {isLimitReached ? "Daily Limit Reached" : "Analyze"}
+                      Analyze
                     </button>
                   </div>
                 </>

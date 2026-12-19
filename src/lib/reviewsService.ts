@@ -167,6 +167,20 @@ export async function fetchUserReviews(userId: string): Promise<ReviewedItem[]> 
   }
 }
 
+/** The saved report of one of the user's own scans (RLS limits it to their rows). */
+export async function fetchReviewReport(reviewId: string): Promise<any | null> {
+  const { data, error } = await supabase
+    .from('reviews')
+    .select('report')
+    .eq('id', reviewId)
+    .maybeSingle();
+  if (error) {
+    console.error('Could not load report:', error.message);
+    return null;
+  }
+  return data?.report ?? null;
+}
+
 /**
  * Saves a completed analysis review to the Supabase public.reviews table.
  */
