@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { GithubRepo, GithubConnectionStatus } from '../../hooks/useGithub';
-import { saveUserReview, type ReviewedItem } from '../../lib/reviewsService';
+import { type ReviewedItem } from '../../lib/reviewsService';
 import { DAILY_LIMIT_REACHED_MESSAGE, readFunctionError, isDailyLimitError } from '../../lib/scanQuota';
 import { type User } from '../../hooks/useAuth';
 import { trackEvent } from '../../lib/posthog';
@@ -194,44 +194,23 @@ export function GithubWorkflow({
           finding_count: findingCount,
         });
 
-        const repoName = `${repo.owner.login}/${repo.name}`;
-        const verdict = data.report.verdict || 'NOT_VERIFIED';
-        const localItem: ReviewedItem = {
-          ...(typeof data.reviewId === 'string' ? { id: data.reviewId } : {}),
-          name: repoName,
-          verdict,
-          pr: prNumber || null,
-          date: new Date(),
-          result: data.report,
-          reviewType: 'github',
-          repoOwner: repo.owner.login,
-          repoName: repo.name,
-          commitSha: data.commitSha || data.report?.commitSha || null
-        };
-
-        setReviewedItems(prev => [localItem, ...prev]);
-
-        if (user?.id) {
-          saveUserReview({
-            userId: user.id,
-            name: repoName,
+        // The server saves every finished scan to history (see finalize_review), so the
+        // browser only mirrors it locally. Scans with nothing to check are not saved.
+        if (typeof data.reviewId === 'string') {
+          const scannedRepo = data.report.repository || {};
+          const localItem: ReviewedItem = {
+            id: data.reviewId,
+            name: `${repo.owner.login}/${repo.name}`,
+            verdict: data.report.verdict || 'NOT_VERIFIED',
+            pr: scannedRepo.prNumber || prNumber || null,
+            date: new Date(),
+            result: data.report,
             reviewType: 'github',
-            repositoryOwner: repo.owner.login,
-            repositoryName: repo.name,
-            prNumber: prNumber || null,
-            commitSha: data.commitSha || data.report?.commitSha || null,
-            verdict,
-            report: data.report
-          }).then(savedItem => {
-            if (savedItem?.id) {
-              setReviewedItems(prev => [
-                savedItem,
-                ...prev.filter(item => item !== localItem)
-              ]);
-            }
-          }).catch(err => {
-            console.error('Failed to persist GitHub review to Supabase:', err);
-          });
+            repoOwner: repo.owner.login,
+            repoName: repo.name,
+            commitSha: scannedRepo.commitSha || null
+          };
+          setReviewedItems(prev => [localItem, ...prev.filter(item => item.id !== localItem.id)]);
         }
       } else {
         throw new Error('Unknown response from server');

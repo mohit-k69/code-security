@@ -7,7 +7,7 @@ import { GitlabHeader } from './gitlab/GitlabHeader';
 import { GitlabConnectCard } from './gitlab/GitlabConnectCard';
 import { GitlabProjectList } from './gitlab/GitlabProjectList';
 import { GitlabMergeRequestList } from './gitlab/GitlabMergeRequestList';
-import { ReviewedItem, saveUserReview } from '../../lib/reviewsService';
+import { ReviewedItem } from '../../lib/reviewsService';
 import { DAILY_LIMIT_REACHED_MESSAGE } from '../../lib/scanQuota';
 import { supabase } from '../../lib/supabase';
 import { trackEvent } from '../../lib/posthog';
