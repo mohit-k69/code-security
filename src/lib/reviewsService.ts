@@ -1,12 +1,6 @@
 import { supabase } from './supabase';
 import { type AnalysisResult } from '../analyzer';
 
-export const FREE_REVIEW_LIMIT = 5;
-
-export function isFreeLimitReached(count: number): boolean {
-  return count >= FREE_REVIEW_LIMIT;
-}
-
 export interface ReviewedItem {
   id?: string;
   name: string;
@@ -82,6 +76,8 @@ export async function fetchUserReviews(userId: string): Promise<ReviewedItem[]> 
         .from('reviews')
         .select('*')
         .eq('user_id', userId)
+        // Running scans are reservations, not results: they appear once finished.
+        .neq('verdict', 'IN_PROGRESS')
         .order('created_at', { ascending: false });
 
       if (error) {

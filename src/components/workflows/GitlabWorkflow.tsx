@@ -8,6 +8,7 @@ import { GitlabConnectCard } from './gitlab/GitlabConnectCard';
 import { GitlabProjectList } from './gitlab/GitlabProjectList';
 import { GitlabMergeRequestList } from './gitlab/GitlabMergeRequestList';
 import { ReviewedItem, saveUserReview } from '../../lib/reviewsService';
+import { DAILY_LIMIT_REACHED_MESSAGE } from '../../lib/scanQuota';
 import { supabase } from '../../lib/supabase';
 import { trackEvent } from '../../lib/posthog';
 
@@ -21,6 +22,8 @@ interface GitlabWorkflowProps {
   reviewedItems: ReviewedItem[];
   setReviewedItems: React.Dispatch<React.SetStateAction<ReviewedItem[]>>;
   isLimitReached?: boolean;
+  /** Called after a scan fails, so the "scans left today" counter can reload. */
+  onScanQuotaChanged?: () => void;
 }
 
 export function GitlabWorkflow({
@@ -33,6 +36,7 @@ export function GitlabWorkflow({
   reviewedItems,
   setReviewedItems,
   isLimitReached = false,
+  onScanQuotaChanged,
 }: GitlabWorkflowProps) {
   const [viewStyle, setViewStyle] = useState<'grid' | 'list'>('grid');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
@@ -64,7 +68,7 @@ export function GitlabWorkflow({
 
   const handleAnalyzeMR = async (project: GitlabProject, mr: GitlabMergeRequest) => {
     if (isLimitReached) {
-      setAnalysisError('You have completed all free reviews. Additional repository scans cannot be started on this account.');
+      setAnalysisError(DAILY_LIMIT_REACHED_MESSAGE);
       return;
     }
 
@@ -118,6 +122,7 @@ export function GitlabWorkflow({
         const commitSha = data.commitSha || data.report?.commitSha || null;
         
         const localItem: ReviewedItem = {
+          ...(typeof data.reviewId === 'string' ? { id: data.reviewId } : {}),
           name: projectName,
           verdict,
           pr: mr.iid,
@@ -140,6 +145,7 @@ export function GitlabWorkflow({
       }
     } catch (err: any) {
       console.error('GitLab analysis error:', err);
+      onScanQuotaChanged?.();
       const errMsg = err.message || 'Analysis failed. Please try again.';
       setAnalysisError(errMsg);
       setIsAnalyzing(false);
@@ -149,7 +155,7 @@ export function GitlabWorkflow({
 
   const handleAnalyzeProject = async (project: GitlabProject) => {
     if (isLimitReached) {
-      setAnalysisError('You have completed all 5 free reviews. Additional repository scans cannot be started on this account.');
+      setAnalysisError(DAILY_LIMIT_REACHED_MESSAGE);
       return;
     }
 
@@ -205,6 +211,7 @@ export function GitlabWorkflow({
         const commitSha = data.commitSha || data.report?.commitSha || null;
         
         const localItem: ReviewedItem = {
+          ...(typeof data.reviewId === 'string' ? { id: data.reviewId } : {}),
           name: projectName,
           verdict,
           pr: data.report.repository?.prNumber || null,
@@ -227,6 +234,7 @@ export function GitlabWorkflow({
       }
     } catch (err: any) {
       console.error('GitLab analysis error:', err);
+      onScanQuotaChanged?.();
       const errMsg = err.message || 'Analysis failed. Please try again.';
       setAnalysisError(errMsg);
       setIsAnalyzing(false);

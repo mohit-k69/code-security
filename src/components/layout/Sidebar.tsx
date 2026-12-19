@@ -1,16 +1,18 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { CodeXml, CheckCircle2, X } from 'lucide-react';
 import { ReviewedItem } from '../../hooks/useAnalysis';
+import { type ScanQuota, formatTimeUntil } from '../../lib/scanQuota';
 import { CodeVibeIcon } from '../common/CodeVibeLogo';
 
 interface SidebarProps {
   activeTab: string;
   setActiveTab: (tab: string) => void;
   reviewedItems: ReviewedItem[];
+  scanQuota?: ScanQuota | null;
   onClose?: () => void;
 }
 
-export function Sidebar({ activeTab, setActiveTab, reviewedItems, onClose }: SidebarProps) {
+export function Sidebar({ activeTab, setActiveTab, reviewedItems, scanQuota = null, onClose }: SidebarProps) {
   return (
     <div className="w-[225px] bg-[#3f2a24] flex flex-col z-20 h-full">
       <div className="px-4 py-4 flex items-center justify-between">
@@ -63,28 +65,56 @@ export function Sidebar({ activeTab, setActiveTab, reviewedItems, onClose }: Sid
         </div>
       </div>
 
-      {/* Free Quota Usage Card */}
-      <div className="p-3 mx-3 mb-4 rounded-xl bg-white/5 border border-white/10 text-white">
-        <div className="flex items-center justify-between text-[11px] mb-1.5 font-medium text-[#d4c4bc]">
-          <span>Free Plan</span>
-          <span className="font-semibold text-white">
-            {Math.max(0, 5 - reviewedItems.length)} / 5 remaining
-          </span>
-        </div>
-        <div className="w-full h-1 bg-white/10 rounded-full overflow-hidden">
-          <div 
-            className={`h-full transition-all duration-500 rounded-full ${
-              reviewedItems.length >= 5 ? 'bg-amber-400' : 'bg-emerald-400'
-            }`}
-            style={{ width: `${Math.min(100, (reviewedItems.length / 5) * 100)}%` }}
-          />
-        </div>
-        <p className="text-[10.5px] text-[#b8a298] mt-1.5 font-normal">
-          {reviewedItems.length >= 5 
-            ? '0 free reviews remaining' 
-            : `${5 - reviewedItems.length} free review${5 - reviewedItems.length === 1 ? '' : 's'} remaining`}
-        </p>
+      <ScanQuotaCard quota={scanQuota} />
+    </div>
+  );
+}
+
+/** "Scans left today" card: the daily limit is a rolling 24-hour window, enforced by the server. */
+function ScanQuotaCard({ quota }: { quota: ScanQuota | null }) {
+  // Re-render once a minute so "next scan in" stays current.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (!quota?.resetsAt) return;
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, [quota?.resetsAt]);
+
+  const limitReached = quota !== null && quota.remaining <= 0;
+  const usedPercent = quota && quota.limit > 0 ? Math.min(100, (quota.used / quota.limit) * 100) : 0;
+  const nextScanIn = formatTimeUntil(quota?.resetsAt ?? null, now);
+
+  let caption = 'Scans reset on a rolling 24-hour basis';
+  if (quota && limitReached) {
+    caption = nextScanIn ? `Limit reached · next scan in ${nextScanIn}` : 'Limit reached · try again later';
+  } else if (quota && quota.used > 0 && nextScanIn) {
+    caption = `${quota.remaining} left · 1 more frees up in ${nextScanIn}`;
+  } else if (quota) {
+    caption = `${quota.limit} scans available every 24 hours`;
+  }
+
+  return (
+    <div id="scan-quota-card" className="p-3 mx-3 mb-4 rounded-xl bg-white/5 border border-white/10 text-white">
+      <div className="flex items-center justify-between text-[11px] mb-1.5 font-medium text-[#d4c4bc]">
+        <span>Scans today</span>
+        <span className="font-semibold text-white">
+          {quota ? `${quota.remaining} / ${quota.limit} left` : '—'}
+        </span>
       </div>
+      <div
+        className="w-full h-1 bg-white/10 rounded-full overflow-hidden"
+        role="progressbar"
+        aria-label="Scans used in the last 24 hours"
+        aria-valuemin={0}
+        aria-valuemax={quota?.limit ?? 0}
+        aria-valuenow={quota?.used ?? 0}
+      >
+        <div
+          className={`h-full transition-all duration-500 rounded-full ${limitReached ? 'bg-amber-400' : 'bg-emerald-400'}`}
+          style={{ width: `${usedPercent}%` }}
+        />
+      </div>
+      <p className="text-[10.5px] text-[#b8a298] mt-1.5 font-normal">{caption}</p>
     </div>
   );
 }

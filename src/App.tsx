@@ -78,8 +78,8 @@ export default function App() {
     handleStartUploadReview,
     filteredFindings,
     isLimitReached,
-    freeReviewsLimit,
-    remainingFreeReviews
+    scanQuota,
+    refreshScanQuota
   } = useAnalysis(user);
 
   const {
@@ -412,6 +412,7 @@ export default function App() {
           activeTab={activeTab} 
           setActiveTab={setActiveTab} 
           reviewedItems={reviewedItems} 
+          scanQuota={scanQuota}
         />
       </div>
 
@@ -444,6 +445,7 @@ export default function App() {
                   setIsMobileSidebarOpen(false);
                 }} 
                 reviewedItems={reviewedItems}
+                scanQuota={scanQuota}
                 onClose={() => setIsMobileSidebarOpen(false)}
               />
             </motion.div>
@@ -611,6 +613,7 @@ export default function App() {
                                 reviewedItems={reviewedItems}
                                 setReviewedItems={setReviewedItems}
                                 isLimitReached={isLimitReached}
+                                onScanQuotaChanged={refreshScanQuota}
                               />
                             )}
 
@@ -625,6 +628,7 @@ export default function App() {
                                 reviewedItems={reviewedItems}
                                 setReviewedItems={setReviewedItems}
                                 isLimitReached={isLimitReached}
+                                onScanQuotaChanged={refreshScanQuota}
                               />
                             )}
 
@@ -656,6 +660,8 @@ export default function App() {
                                 setAnalysisResult={setAnalysisResult}
                                 isAnalyzing={isAnalyzing}
                                 setIsAnalyzing={setIsAnalyzing}
+                                isLimitReached={isLimitReached}
+                                onScanQuotaChanged={refreshScanQuota}
                               />
                             )}
                           </Suspense>

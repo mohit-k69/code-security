@@ -516,7 +516,7 @@ export const UploadPreflightView: React.FC<UploadPreflightViewProps> = ({
                   <span>Running Security Review…</span>
                 </>
               ) : isLimitReached ? (
-                <span>Free Review Limit Reached</span>
+                <span>Daily Scan Limit Reached</span>
               ) : isBlocked ? (
                 <span>Upload Blocked (Unsafe Content)</span>
               ) : isOcrRunning ? (

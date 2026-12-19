@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.111.0";
-import { PipelineRunner } from "./orchestrator/PipelineRunner.ts";
+import { PipelineRunner, type PipelineResult } from "./orchestrator/PipelineRunner.ts";
+import { reserveScan, finalizeScan, releaseScan, startHeartbeat, countFindings } from "./services/ScanQuota.ts";
 import { GithubService } from "./services/GithubService.ts";
 import { GitlabService } from "./services/GitlabService.ts";
 import { BitbucketService } from "./services/BitbucketService.ts";
@@ -122,45 +123,26 @@ Deno.serve(async (req) => {
       commitShaToReview = sel.commitSha!;
     }
 
-    // Attempt to reserve the limit (throws if limit exceeded or idempotency conflict)
-    const repoFullName = `${owner}/${repo}`;
-    const { data: reservationId, error: reserveError } = await supabaseAdmin.rpc('reserve_review_slot', {
-      p_user_id: user.id,
-      p_limit: 5,
-      p_name: repoFullName,
-      p_review_type: provider,
-      p_repository_owner: owner,
-      p_repository_name: repo,
-      p_pr_number: prNumberToReview,
-      p_commit_sha: commitShaToReview
-    });
-
-    if (reserveError) {
-      if (reserveError.message?.includes('Limit exceeded')) {
-        return jsonResponse({ error: 'You have completed all 5 free reviews. Additional repository scans cannot be started on this account.' }, 429);
-      }
-      if (reserveError.message?.includes('Idempotency conflict')) {
-        return jsonResponse({ error: 'This specific commit is already being scanned or was already scanned.' }, 409);
-      }
-      console.error('Reservation error:', reserveError);
-      return jsonResponse({ error: 'Failed to reserve scan slot.' }, 500);
+    // Reserve a scan against the daily limit (also blocks re-scanning the same commit).
+    const scanInput = {
+      userId: user.id,
+      name: `${owner}/${repo}`,
+      reviewType: provider,
+      repositoryOwner: owner,
+      repositoryName: repo,
+      prNumber: prNumberToReview,
+      commitSha: commitShaToReview,
+    };
+    const reservation = await reserveScan(supabaseAdmin, scanInput);
+    if (!reservation.ok) {
+      return jsonResponse(reservation.body, reservation.status);
     }
+    const reservationId = reservation.reservationId;
 
-    let pipelineResult;
-    let heartbeatInterval: number | undefined;
+    let pipelineResult: PipelineResult;
+    const stopHeartbeat = startHeartbeat(supabaseAdmin, reservationId, user.id);
 
     try {
-      heartbeatInterval = setInterval(async () => {
-        try {
-          await supabaseAdmin.rpc('heartbeat_review_reservation', {
-            p_reservation_id: reservationId,
-            p_user_id: user.id
-          });
-        } catch (e) {
-          console.error('Heartbeat failed:', e);
-        }
-      }, 5 * 60 * 1000); // 5 minutes
-
       const runner = new PipelineRunner();
       pipelineResult = await runner.run({
         owner,
@@ -176,9 +158,7 @@ Deno.serve(async (req) => {
     } catch (e: any) {
       pipelineResult = { type: 'error', message: e.message, status: 500 };
     } finally {
-      if (heartbeatInterval) {
-        clearInterval(heartbeatInterval);
-      }
+      stopHeartbeat();
     }
 
     const isDebug = Deno.env.get('DEBUG_INSTRUMENTATION') === 'true';
@@ -186,42 +166,25 @@ Deno.serve(async (req) => {
     if (pipelineResult.type === 'success') {
       const reportData: any = pipelineResult.data;
       const verdict = reportData.report?.verdict || 'NOT_VERIFIED';
-      
-      let totalFindings = 0;
-      if (Array.isArray(reportData.report?.findings)) {
-        totalFindings = reportData.report.findings.length;
-      } else if (reportData.report?.findings) {
-        const f = reportData.report.findings;
-        totalFindings = (f.critical?.length || 0) + (f.warning?.length || 0) + (f.info?.length || 0);
-      }
+      const totalFindings = countFindings(reportData.report);
 
-      await supabaseAdmin.rpc('finalize_review', {
-        p_reservation_id: reservationId,
-        p_user_id: user.id,
-        p_verdict: verdict,
-        p_total_findings: totalFindings,
-        p_report: reportData.report || reportData
-      });
+      const reviewId = await finalizeScan(supabaseAdmin, reservationId, scanInput, verdict, totalFindings, reportData.report || reportData);
 
-      return isDebug 
-        ? jsonResponse(reportData) 
-        : jsonResponse({ report: reportData.report });
-    } else {
-      await supabaseAdmin.rpc('release_review_reservation', {
-        p_reservation_id: reservationId,
-        p_user_id: user.id
-      });
-
-      if (pipelineResult.type === 'empty') {
-        const emptyData: any = pipelineResult.data;
-        return isDebug 
-          ? jsonResponse({ report: emptyData, message: pipelineResult.message }) 
-          : jsonResponse({ report: emptyData });
-      } else {
-        const errResult: any = pipelineResult;
-        return jsonResponse({ error: errResult.message }, errResult.status || 500);
-      }
+      return isDebug
+        ? jsonResponse({ ...reportData, reviewId })
+        : jsonResponse({ report: reportData.report, reviewId });
     }
+
+    // Empty or failed scans do not count toward the daily limit.
+    await releaseScan(supabaseAdmin, reservationId, user.id);
+
+    if (pipelineResult.type === 'empty') {
+      const emptyData: any = pipelineResult.data;
+      return isDebug
+        ? jsonResponse({ report: emptyData, message: pipelineResult.message })
+        : jsonResponse({ report: emptyData });
+    }
+    return jsonResponse({ error: pipelineResult.message }, pipelineResult.status || 500);
 
   } catch (error: any) {
     console.error('analyze-repository error:', error.message);

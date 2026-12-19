@@ -39,6 +39,12 @@ supabase.functions.invoke = async function (functionName: string, options?: any)
     // (e.g. 400 Bad Request because remote edge function is outdated or only supports GitHub,
     // or 404 Not Found, or network / send failure), fall back to server proxy!
     if (result.error) {
+      // 409 (already scanned) and 429 (daily scan limit) are deliberate answers from the
+      // function, not a missing or outdated deployment: pass them through so the user sees them.
+      const status = (result.error as any)?.context?.status;
+      if (status === 409 || status === 429) {
+        return result;
+      }
       console.warn(`[FUNCTIONS] Remote invocation of "${functionName}" returned error (${result.error.message}), attempting server fallback...`);
       const fallback = await fallbackInvoke(functionName, options);
       if (!fallback.error) {

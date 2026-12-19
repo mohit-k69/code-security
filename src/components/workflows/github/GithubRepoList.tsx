@@ -127,9 +127,9 @@ export function GithubRepoList({
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100' 
                               : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                         }`}
-                        title={isLimitReached ? "Free review limit reached" : "Analyze"}
+                        title={isLimitReached ? "Daily scan limit reached" : "Analyze"}
                       >
-                        {isLimitReached ? "Limit Reached" : "Analyze"}
+                        {isLimitReached ? "Daily Limit Reached" : "Analyze"}
                       </button>
                     </div>
                   </div>
@@ -155,9 +155,9 @@ export function GithubRepoList({
                           ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
                           : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                       }`}
-                      title={isLimitReached ? "Free review limit reached" : "Analyze"}
+                      title={isLimitReached ? "Daily scan limit reached" : "Analyze"}
                     >
-                      {isLimitReached ? "Limit Reached" : "Analyze"}
+                      {isLimitReached ? "Daily Limit Reached" : "Analyze"}
                     </button>
                   </div>
                 </>

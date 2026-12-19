@@ -43,7 +43,7 @@ export function PasteWorkflow({
           type="button"
           onClick={handleCheckVibe}
           disabled={!pastedCode.trim() || isAnalyzing || isLimitReached}
-          title={isLimitReached ? 'Free review limit reached' : undefined}
+          title={isLimitReached ? 'Daily scan limit reached' : undefined}
           className={`flex items-center gap-1.5 sm:gap-2 px-4 sm:px-6 py-2 sm:py-2.5 rounded-full text-[13px] font-semibold transition-all shadow-xs shrink-0 ${
             pastedCode.trim() && !isAnalyzing && !isLimitReached
               ? 'bg-[#3f2a24] text-white hover:bg-[#2c1d19] active:bg-[#1a110e] hover:shadow-md cursor-pointer hover:-translate-y-0.5'
@@ -56,7 +56,7 @@ export function PasteWorkflow({
               <span>Analyzing...</span>
             </>
           ) : isLimitReached ? (
-            'Limit Reached'
+            'Daily Limit Reached'
           ) : (
             'Analyse'
           )}

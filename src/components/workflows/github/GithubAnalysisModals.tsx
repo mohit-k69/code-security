@@ -100,9 +100,9 @@ export function GithubAnalysisModals({
               <div className="w-16 h-16 bg-amber-50 rounded-full flex items-center justify-center mb-4 text-amber-600">
                 <AlertCircle className="w-8 h-8" />
               </div>
-              <h3 className="text-gray-900 font-semibold text-lg mb-2">Free Review Limit Reached</h3>
+              <h3 className="text-gray-900 font-semibold text-lg mb-2">Daily Scan Limit Reached</h3>
               <p className="text-gray-500 text-sm mb-6">
-                {analysisState.message || "You have completed all 5 free reviews for this account. Additional repository scans cannot be started."}
+                {analysisState.message || "You've reached your daily scan limit. The sidebar shows when your next scan is available."}
               </p>
               <button
                 onClick={() => setAnalysisState({ status: 'idle' })}

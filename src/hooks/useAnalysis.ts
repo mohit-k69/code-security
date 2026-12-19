@@ -1,13 +1,13 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { analyzeCode, type AnalysisResult, type Category, type Finding } from '../analyzer';
 import { supabase } from '../lib/supabase';
-import { type ReviewedItem, fetchUserReviews, saveUserReview, getCachedUserReviews, FREE_REVIEW_LIMIT, isFreeLimitReached } from '../lib/reviewsService';
+import { type ReviewedItem, fetchUserReviews, saveUserReview, getCachedUserReviews } from '../lib/reviewsService';
+import { type ScanQuota, fetchScanQuota, readFunctionError, isDailyLimitError, dailyLimitMessage } from '../lib/scanQuota';
 import { type User } from './useAuth';
 import { trackEvent } from '../lib/posthog';
 import { PreflightResult } from '../lib/upload/types';
 
-export type { ReviewedItem };
-export { FREE_REVIEW_LIMIT };
+export type { ReviewedItem, ScanQuota };
 
 export function useAnalysis(user?: User | null) {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -29,6 +29,34 @@ export function useAnalysis(user?: User | null) {
   });
 
   const lastLoadedUserIdRef = useRef<string | null>(null);
+
+  // Daily scan limit, read from the server. null until loaded (or if it cannot be loaded).
+  const [scanQuota, setScanQuota] = useState<ScanQuota | null>(null);
+
+  const refreshScanQuota = useCallback(async () => {
+    if (!user?.id) {
+      setScanQuota(null);
+      return;
+    }
+    const quota = await fetchScanQuota();
+    if (quota) setScanQuota(quota);
+  }, [user?.id]);
+
+  // Reload the quota on sign-in and whenever history changes. History is keyed on the
+  // list itself, not its length: re-scanning a PR replaces its entry without adding one.
+  useEffect(() => {
+    refreshScanQuota();
+  }, [refreshScanQuota, reviewedItems]);
+
+  // When the limit is reached, reload the quota as soon as the next scan frees up.
+  useEffect(() => {
+    if (!scanQuota || scanQuota.remaining > 0 || !scanQuota.resetsAt) return;
+    const wait = Math.max(scanQuota.resetsAt.getTime() - Date.now(), 0) + 1000;
+    const timer = setTimeout(refreshScanQuota, Math.min(wait, 2_147_000_000));
+    return () => clearTimeout(timer);
+  }, [scanQuota, refreshScanQuota]);
+
+  const isLimitReached = scanQuota !== null && scanQuota.remaining <= 0;
 
   // Fetch reviews from Supabase when user logs in, session initializes, or user changes
   useEffect(() => {
@@ -109,83 +137,78 @@ export function useAnalysis(user?: User | null) {
     });
   }, []);
 
-  const handleCheckVibe = useCallback(async () => {
-    let allCode = '';
-
-    fileContents.forEach((content, name) => {
-      allCode += `// ─── File: ${name} ───\n${content}\n\n`;
-    });
-
-    if (pastedCode.trim()) {
-      allCode += `// ─── Pasted Code ───\n${pastedCode}\n\n`;
+  const getFindingCount = (res: any): number => {
+    if (!res) return 0;
+    if (Array.isArray(res.findings)) return res.findings.length;
+    if (res.findings && typeof res.findings === 'object') {
+      return (
+        (res.findings.critical?.length || 0) +
+        (res.findings.warning?.length || 0) +
+        (res.findings.info?.length || 0)
+      );
     }
+    return typeof res.totalFindings === 'number' ? res.totalFindings : 0;
+  };
 
-    if (!allCode.trim()) return;
-
-    if (reviewedItems.length >= FREE_REVIEW_LIMIT) {
-      console.warn(`[LIMIT] Free review limit reached (${reviewedItems.length}/${FREE_REVIEW_LIMIT}). Scan cannot start.`);
-      trackEvent('free_limit_reached', { review_type: 'paste', total_reviews: reviewedItems.length });
+  /**
+   * Runs a Paste Code or Upload scan on the server. The server enforces the daily
+   * limit and saves the scan to history. If the server cannot be reached, the local
+   * analyzer runs instead and its result is saved from the browser.
+   */
+  const runSnippetScan = useCallback(async (
+    reviewType: 'paste' | 'upload',
+    displayName: string,
+    files: { name: string; content: string }[],
+    localFallbackCode: string,
+  ) => {
+    if (isLimitReached) {
+      setAnalysisError(dailyLimitMessage(scanQuota));
+      trackEvent('free_limit_reached', { review_type: reviewType });
       return;
     }
 
-    const reviewType: 'upload' | 'paste' = uploadedFiles.length > 0 ? 'upload' : 'paste';
     trackEvent('analysis_started', { review_type: reviewType });
-
     setIsAnalyzing(true);
     setAnalysisResult(null);
     setAnalysisError(null);
 
-    const getFindingCount = (res: any): number => {
-      if (!res) return 0;
-      if (Array.isArray(res.findings)) return res.findings.length;
-      if (res.findings && typeof res.findings === 'object') {
-        return (
-          (res.findings.critical?.length || 0) +
-          (res.findings.warning?.length || 0) +
-          (res.findings.info?.length || 0)
-        );
-      }
-      return typeof res.totalFindings === 'number' ? res.totalFindings : 0;
-    };
+    let finalResult: any = null;
+    let reviewId: string | null = null;
+    let savedByServer = false;
 
-    let finalResult: any;
+    const applyPasteVerdict = (res: any) => {
+      if (!res || reviewType !== 'paste') return res;
+      return { ...res, reviewType: 'paste', verdict: getFindingCount(res) === 0 ? 'PASS' : 'FAIL' };
+    };
 
     try {
       const { data, error } = await supabase.functions.invoke('analyze-snippet', {
-        body: {
-          files: [
-            ...Array.from(fileContents.entries()).map(([name, content]) => ({ name, content })),
-            ...(pastedCode.trim() ? [{ name: 'snippet.js', content: pastedCode }] : [])
-          ]
-        }
+        body: { files, reviewType, name: displayName }
       });
 
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
-      
-      finalResult = data.report;
-      if (finalResult && reviewType === 'paste') {
-        const count = getFindingCount(finalResult);
-        finalResult = {
-          ...finalResult,
-          reviewType: 'paste',
-          verdict: count === 0 ? 'PASS' : 'FAIL',
-        };
+      if (error) {
+        const details = await readFunctionError(error);
+        if (isDailyLimitError(details)) {
+          // The server refused the scan: show the limit, do not fall back to the local analyzer.
+          if (details.quota) setScanQuota(details.quota);
+          else refreshScanQuota();
+          trackEvent('free_limit_reached', { review_type: reviewType });
+          setAnalysisError(details.message);
+          setIsAnalyzing(false);
+          return;
+        }
+        throw new Error(details.message);
       }
+      if (data?.error) throw new Error(data.error);
+
+      finalResult = applyPasteVerdict(data.report);
+      reviewId = typeof data.reviewId === 'string' ? data.reviewId : null;
+      savedByServer = true;
       setAnalysisResult(finalResult);
     } catch (err: any) {
-      console.error('Analysis failed:', err);
+      console.error('Remote analysis failed, falling back to local analyzer:', err);
       try {
-        // Fallback to legacy analyzer if the edge function fails or isn't deployed yet
-        finalResult = analyzeCode(allCode);
-        if (finalResult && reviewType === 'paste') {
-          const count = getFindingCount(finalResult);
-          finalResult = {
-            ...finalResult,
-            reviewType: 'paste',
-            verdict: count === 0 ? 'PASS' : 'FAIL',
-          };
-        }
+        finalResult = applyPasteVerdict(analyzeCode(localFallbackCode));
         setAnalysisResult(finalResult as any);
       } catch (fallbackErr: any) {
         trackEvent('analysis_failed', { review_type: reviewType });
@@ -196,26 +219,17 @@ export function useAnalysis(user?: User | null) {
       setIsAnalyzing(false);
     }
 
-    if (!finalResult) {
-      return;
-    }
+    if (!finalResult) return;
 
-    if (finalResult) {
-      const findingCount = Array.isArray(finalResult.findings) ? finalResult.findings.length : 0;
-      trackEvent('analysis_completed', {
-        review_type: reviewType,
-        verdict: finalResult.verdict || 'NOT_VERIFIED',
-        finding_count: findingCount,
-      });
-    }
-
-    const name = uploadedFiles.length > 0
-      ? uploadedFiles.map(f => f.name).join(', ')
-      : 'Pasted Code';
-    const displayName = name.length > 40 ? name.slice(0, 37) + '...' : name;
-    const verdict = finalResult?.verdict || 'NOT_VERIFIED';
+    const verdict = finalResult.verdict || 'NOT_VERIFIED';
+    trackEvent('analysis_completed', {
+      review_type: reviewType,
+      verdict,
+      finding_count: Array.isArray(finalResult.findings) ? finalResult.findings.length : 0,
+    });
 
     const localItem: ReviewedItem = {
+      ...(reviewId ? { id: reviewId } : {}),
       name: displayName,
       verdict,
       pr: null,
@@ -223,12 +237,10 @@ export function useAnalysis(user?: User | null) {
       result: finalResult,
       reviewType
     };
-
-    // Optimistically update local state
     setReviewedItems(prev => [localItem, ...prev]);
 
-    // Persist to Supabase if authenticated
-    if (user?.id) {
+    // The server already saved its scans. Only local-analyzer results are saved from here.
+    if (!savedByServer && user?.id) {
       saveUserReview({
         userId: user.id,
         name: displayName,
@@ -246,7 +258,34 @@ export function useAnalysis(user?: User | null) {
         console.error('Failed to persist review:', err);
       });
     }
-  }, [fileContents, pastedCode, uploadedFiles, user?.id, reviewedItems.length]);
+  }, [isLimitReached, scanQuota, refreshScanQuota, user?.id]);
+
+  const handleCheckVibe = useCallback(async () => {
+    let allCode = '';
+
+    fileContents.forEach((content, name) => {
+      allCode += `// ─── File: ${name} ───\n${content}\n\n`;
+    });
+
+    if (pastedCode.trim()) {
+      allCode += `// ─── Pasted Code ───\n${pastedCode}\n\n`;
+    }
+
+    if (!allCode.trim()) return;
+
+    const reviewType: 'upload' | 'paste' = uploadedFiles.length > 0 ? 'upload' : 'paste';
+    const name = uploadedFiles.length > 0
+      ? uploadedFiles.map(f => f.name).join(', ')
+      : 'Pasted Code';
+    const displayName = name.length > 40 ? name.slice(0, 37) + '...' : name;
+
+    const files = [
+      ...Array.from(fileContents.entries()).map(([fileName, content]) => ({ name: fileName, content })),
+      ...(pastedCode.trim() ? [{ name: 'snippet.js', content: pastedCode }] : [])
+    ];
+
+    await runSnippetScan(reviewType, displayName, files, allCode);
+  }, [fileContents, pastedCode, uploadedFiles, runSnippetScan]);
 
   const handleStartUploadReview = useCallback(async (preflightResult: PreflightResult) => {
     // Invariant: BLOCK content NEVER reaches the review coordinator
@@ -261,18 +300,6 @@ export function useAnalysis(user?: User | null) {
       return;
     }
 
-    if (reviewedItems.length >= FREE_REVIEW_LIMIT) {
-      console.warn(`[LIMIT] Free review limit reached (${reviewedItems.length}/${FREE_REVIEW_LIMIT}). Scan cannot start.`);
-      trackEvent('free_limit_reached', { review_type: 'upload', total_reviews: reviewedItems.length });
-      return;
-    }
-
-    trackEvent('analysis_started', { review_type: 'upload' });
-
-    setIsAnalyzing(true);
-    setAnalysisResult(null);
-    setAnalysisError(null);
-
     // Direct 1-to-1 mapping of safe files without synthetic wrappers or context injections
     const files = preflightResult.safeFiles.map((file) => ({
       name: file.relativePath,
@@ -286,85 +313,16 @@ export function useAnalysis(user?: User | null) {
     });
     setFileContents(nextMap);
 
-    let finalResult: any;
-
-    try {
-      const { data, error } = await supabase.functions.invoke('analyze-snippet', {
-        body: { files }
-      });
-
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
-
-      // Canonical engine report directly from backend ReviewOrchestrator
-      finalResult = data.report;
-      setAnalysisResult(finalResult);
-    } catch (err: any) {
-      console.error('Remote analysis failed, falling back to local analyzer:', err);
-      try {
-        finalResult = analyzeCode(files.map(f => f.content).join('\n\n'));
-        setAnalysisResult(finalResult);
-      } catch (fallbackErr: any) {
-        trackEvent('analysis_failed', { review_type: 'upload' });
-        setAnalysisError(err?.message || fallbackErr?.message || 'Security analysis encountered an error. Please try again.');
-        setAnalysisResult(null);
-      }
-    } finally {
-      setIsAnalyzing(false);
-    }
-
-    if (!finalResult) return;
-
-    const findingCount = Array.isArray(finalResult.findings) ? finalResult.findings.length : 0;
-    trackEvent('analysis_completed', {
-      review_type: 'upload',
-      verdict: finalResult.verdict || 'NOT_VERIFIED',
-      finding_count: findingCount,
-    });
-
     const displayName = preflightResult.primaryFileName.length > 40
       ? preflightResult.primaryFileName.slice(0, 37) + '...'
       : preflightResult.primaryFileName;
 
-    const verdict = finalResult.verdict || 'NOT_VERIFIED';
-
-    const localItem: ReviewedItem = {
-      name: displayName,
-      verdict,
-      pr: null,
-      date: new Date(),
-      result: finalResult,
-      reviewType: 'upload',
-    };
-
-    setReviewedItems(prev => [localItem, ...prev]);
-
-    if (user?.id) {
-      saveUserReview({
-        userId: user.id,
-        name: displayName,
-        reviewType: 'upload',
-        verdict,
-        report: finalResult,
-      }).then(savedItem => {
-        if (savedItem?.id) {
-          setReviewedItems(prev => [
-            savedItem,
-            ...prev.filter(item => item !== localItem)
-          ]);
-        }
-      }).catch(err => {
-        console.error('Failed to persist review:', err);
-      });
-    }
-  }, [user?.id, reviewedItems.length, setFileContents]);
+    await runSnippetScan('upload', displayName, files, files.map(f => f.content).join('\n\n'));
+  }, [runSnippetScan, setFileContents]);
 
   const filteredFindings = Array.isArray(analysisResult?.findings) 
     ? analysisResult.findings.filter((f: any) => activeCategory === 'all' || f.category === activeCategory)
     : [];
-
-  const isLimitReached = isFreeLimitReached(reviewedItems.length);
-  const remainingFreeReviews = Math.max(0, FREE_REVIEW_LIMIT - reviewedItems.length);
 
   return {
     isAnalyzing,
@@ -390,7 +348,7 @@ export function useAnalysis(user?: User | null) {
     handleStartUploadReview,
     filteredFindings,
     isLimitReached,
-    freeReviewsLimit: FREE_REVIEW_LIMIT,
-    remainingFreeReviews
+    scanQuota,
+    refreshScanQuota
   };
 }

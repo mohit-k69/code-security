@@ -1,10 +1,11 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.111.0";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.111.0";
 import { PatternRegistry } from "../analyze-repository/services/PatternRegistry.ts";
 import { SensitiveDataDetector } from "../analyze-repository/services/SensitiveDataDetector.ts";
 import { PlaceholderRegistry } from "../analyze-repository/services/PlaceholderRegistry.ts";
 import { SensitiveDataSanitizer } from "../analyze-repository/services/SensitiveDataSanitizer.ts";
 import { OpenRouterProvider } from "../analyze-repository/orchestrator/providers/OpenRouterProvider.ts";
-import { ReviewOrchestrator } from "../analyze-repository/orchestrator/ReviewOrchestrator.ts";
+import { ReviewOrchestrator, type ReviewExecutionResult } from "../analyze-repository/orchestrator/ReviewOrchestrator.ts";
+import { reserveScan, finalizeScan, releaseScan, startHeartbeat, countFindings } from "../analyze-repository/services/ScanQuota.ts";
 import { ContextPackage, ContextFile } from "../analyze-repository/services/types.ts";
 
 const corsHeaders = {
@@ -60,21 +61,24 @@ export async function handleRequest(req: Request): Promise<Response> {
 
   try {
     const authHeader = req.headers.get('Authorization');
-    const bypassHeader = req.headers.get('x-test-bypass');
-    if (!authHeader && bypassHeader !== 'true') {
+    if (!authHeader) {
       return jsonResponse({ error: 'No authorization header' }, 401);
     }
 
-    // Mock bypass for testing if SUPABASE_URL is not set (e.g. unit tests)
-    const isTest = Deno.env.get('NODE_ENV') === 'test' || Deno.env.get('DENO_ENV') === 'test';
-    
+    // Unit tests run without a database: no sign-in check, no daily limit, no history.
+    // A deployed function always has SUPABASE_URL, so test mode can never switch on there.
+    const isTest = (Deno.env.get('NODE_ENV') === 'test' || Deno.env.get('DENO_ENV') === 'test')
+      && !Deno.env.get('SUPABASE_URL');
+
     let owner = 'local_user';
-    
-    if (!isTest && bypassHeader !== 'true') {
+    let userId: string | null = null;
+    let admin: SupabaseClient | null = null;
+
+    if (!isTest) {
       const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
       const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
       const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-        global: { headers: { Authorization: authHeader || '' } }
+        global: { headers: { Authorization: authHeader } }
       });
 
       const { data: { user }, error: userError } = await supabase.auth.getUser();
@@ -82,10 +86,16 @@ export async function handleRequest(req: Request): Promise<Response> {
         return jsonResponse({ error: 'Unauthorized' }, 401);
       }
       owner = user.email ? user.email.split('@')[0] : 'local_user';
+      userId = user.id;
+      admin = createClient(supabaseUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '');
     }
 
     const body = await req.json();
     const files: { name: string; content: string }[] = body.files || [];
+    const reviewType: 'paste' | 'upload' = body.reviewType === 'upload' ? 'upload' : 'paste';
+    const displayName = typeof body.name === 'string' && body.name.trim()
+      ? body.name.trim().slice(0, 120)
+      : (reviewType === 'upload' ? 'Uploaded Files' : 'Pasted Code');
 
     const changedFiles: ContextFile[] = [];
     let totalChars = 0;
@@ -123,7 +133,18 @@ export async function handleRequest(req: Request): Promise<Response> {
         totalFindings: 0,
         generatedAt: new Date().toISOString()
       };
-      return jsonResponse({ report: emptyReport });
+      // No AI runs for an empty scan, so it is saved to history without counting toward the daily limit.
+      let reviewId: string | null = null;
+      if (admin && userId) {
+        const { data: saved, error: saveError } = await admin
+          .from('reviews')
+          .insert({ user_id: userId, name: displayName, review_type: reviewType, verdict: 'NOT_VERIFIED', total_findings: 0, report: emptyReport })
+          .select('id')
+          .single();
+        if (saveError) console.error('Failed to save empty review:', saveError);
+        reviewId = saved?.id ?? null;
+      }
+      return jsonResponse({ report: emptyReport, reviewId });
     }
 
     const contextPackage: ContextPackage = {
@@ -131,6 +152,7 @@ export async function handleRequest(req: Request): Promise<Response> {
       prNumber: 0,
       commitSha: 'local',
       changedFiles,
+      fullRepositoryFiles: [],
       dependencies: [],
       missingDependencies: [],
       metadata: {
@@ -172,9 +194,42 @@ export async function handleRequest(req: Request): Promise<Response> {
       }
     });
 
-    const executionResult = await orchestrator.review(sanitizedPackage);
+    // Reserve a scan against the daily limit before any AI call.
+    const scanInput = userId ? { userId, name: displayName, reviewType } : null;
+    let reservationId: string | null = null;
+    if (admin && userId) {
+      const reservation = await reserveScan(admin, scanInput!);
+      if (!reservation.ok) {
+        return jsonResponse(reservation.body, reservation.status);
+      }
+      reservationId = reservation.reservationId;
+    }
 
-    return jsonResponse(executionResult as unknown as Record<string, unknown>);
+    let executionResult: ReviewExecutionResult;
+    const stopHeartbeat = admin && userId && reservationId
+      ? startHeartbeat(admin, reservationId, userId)
+      : () => {};
+    try {
+      executionResult = await orchestrator.review(sanitizedPackage);
+    } catch (reviewError) {
+      // A failed scan does not count toward the daily limit.
+      if (admin && userId && reservationId) await releaseScan(admin, reservationId, userId);
+      throw reviewError;
+    } finally {
+      stopHeartbeat();
+    }
+
+    let report: any = executionResult.report;
+    if (reviewType === 'paste') {
+      report = { ...report, reviewType: 'paste', verdict: countFindings(report) === 0 ? 'PASS' : 'FAIL' };
+    }
+
+    let reviewId: string | null = null;
+    if (admin && scanInput && reservationId) {
+      reviewId = await finalizeScan(admin, reservationId, scanInput, report?.verdict || 'NOT_VERIFIED', countFindings(report), report);
+    }
+
+    return jsonResponse({ ...executionResult, report, reviewId } as unknown as Record<string, unknown>);
 
   } catch (error: any) {
     console.error("Analysis failed:", error);

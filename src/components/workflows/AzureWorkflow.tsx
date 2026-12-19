@@ -7,6 +7,7 @@ import { AzureConnectCard } from './azure/AzureConnectCard';
 import { AzureRepoList } from './azure/AzureRepoList';
 import { AzurePRList } from './azure/AzurePRList';
 import { ReviewedItem } from '../../lib/reviewsService';
+import { DAILY_LIMIT_REACHED_MESSAGE } from '../../lib/scanQuota';
 import { supabase } from '../../lib/supabase';
 import { trackEvent } from '../../lib/posthog';
 
@@ -20,6 +21,8 @@ interface AzureWorkflowProps {
   reviewedItems: ReviewedItem[];
   setReviewedItems: React.Dispatch<React.SetStateAction<ReviewedItem[]>>;
   isLimitReached?: boolean;
+  /** Called after a scan fails, so the "scans left today" counter can reload. */
+  onScanQuotaChanged?: () => void;
 }
 
 export function AzureWorkflow({
@@ -32,6 +35,7 @@ export function AzureWorkflow({
   reviewedItems,
   setReviewedItems,
   isLimitReached = false,
+  onScanQuotaChanged,
 }: AzureWorkflowProps) {
   const [viewStyle, setViewStyle] = useState<'grid' | 'list'>('grid');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
@@ -59,7 +63,7 @@ export function AzureWorkflow({
 
   const handleAnalyzePR = async (repo: AzureRepo, pr: AzurePullRequest) => {
     if (isLimitReached) {
-      setAnalysisError('You have completed all free reviews. Additional repository scans cannot be started on this account.');
+      setAnalysisError(DAILY_LIMIT_REACHED_MESSAGE);
       return;
     }
 
@@ -113,6 +117,7 @@ export function AzureWorkflow({
         const repoName = repo.full_name;
         const verdict = data.report.verdict || 'NOT_VERIFIED';
         const localItem: ReviewedItem = {
+          ...(typeof data.reviewId === 'string' ? { id: data.reviewId } : {}),
           name: repoName,
           verdict,
           pr: pr.id,
@@ -134,6 +139,7 @@ export function AzureWorkflow({
       }
     } catch (err: any) {
       console.error('Azure DevOps analysis error:', err);
+      onScanQuotaChanged?.();
       const errMsg = err.message || 'Analysis failed. Please try again.';
       setAnalysisError(errMsg);
       setIsAnalyzing(false);

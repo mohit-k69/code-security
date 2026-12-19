@@ -3,7 +3,8 @@ import { motion } from 'motion/react';
 import { Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { GithubRepo, GithubConnectionStatus } from '../../hooks/useGithub';
-import { saveUserReview, type ReviewedItem, isFreeLimitReached, FREE_REVIEW_LIMIT } from '../../lib/reviewsService';
+import { saveUserReview, type ReviewedItem } from '../../lib/reviewsService';
+import { DAILY_LIMIT_REACHED_MESSAGE, readFunctionError, isDailyLimitError } from '../../lib/scanQuota';
 import { type User } from '../../hooks/useAuth';
 import { trackEvent } from '../../lib/posthog';
 
@@ -37,6 +38,10 @@ interface GithubWorkflowProps {
   setAnalysisResult: (result: any) => void;
   isAnalyzing: boolean;
   setIsAnalyzing: (isAnalyzing: boolean) => void;
+  /** True when the server reports no scans left in the last 24 hours. */
+  isLimitReached?: boolean;
+  /** Called after a scan fails, so the "scans left today" counter can reload. */
+  onScanQuotaChanged?: () => void;
 }
 
 export function GithubWorkflow({
@@ -62,15 +67,15 @@ export function GithubWorkflow({
   analysisResult,
   setAnalysisResult,
   isAnalyzing,
-  setIsAnalyzing
+  setIsAnalyzing,
+  isLimitReached = false,
+  onScanQuotaChanged,
 }: GithubWorkflowProps) {
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [viewStyle, setViewStyle] = useState<'grid' | 'list'>('grid');
   const [analysisState, setAnalysisState] = useState<AnalysisState>({ status: 'idle' });
   const [linkError, setLinkError] = useState<string>('');
   const [isConnectingGithub, setIsConnectingGithub] = useState<boolean>(false);
-
-  const isLimitReached = isFreeLimitReached(reviewedItems.length);
 
   React.useEffect(() => {
     const handleOAuthError = (e: any) => {
@@ -136,7 +141,7 @@ export function GithubWorkflow({
     if (isLimitReached) {
       setAnalysisState({
         status: 'limit_reached',
-        message: 'You have completed all 5 free reviews. Additional repository scans cannot be started on this account.'
+        message: DAILY_LIMIT_REACHED_MESSAGE
       });
       return;
     }
@@ -160,14 +165,14 @@ export function GithubWorkflow({
       console.log("JSON", JSON.stringify(data, null, 2));
       
       if (error) {
-        let msg = error.message;
-        if (error.context) {
-          try {
-            const body = await error.context.json();
-            if (body?.error) msg = body.error;
-          } catch {}
+        const details = await readFunctionError(error);
+        if (isDailyLimitError(details)) {
+          onScanQuotaChanged?.();
+          setIsAnalyzing(false);
+          setAnalysisState({ status: 'limit_reached', message: details.message });
+          return;
         }
-        throw new Error(msg);
+        throw new Error(details.message);
       }
       if (data?.error) throw new Error(data.error);
 
@@ -192,6 +197,7 @@ export function GithubWorkflow({
         const repoName = `${repo.owner.login}/${repo.name}`;
         const verdict = data.report.verdict || 'NOT_VERIFIED';
         const localItem: ReviewedItem = {
+          ...(typeof data.reviewId === 'string' ? { id: data.reviewId } : {}),
           name: repoName,
           verdict,
           pr: prNumber || null,
@@ -232,6 +238,7 @@ export function GithubWorkflow({
       }
     } catch (err: any) {
       console.error('Analyze Error:', err);
+      onScanQuotaChanged?.();
       trackEvent('analysis_failed', { review_type: 'github' });
       setIsAnalyzing(false);
       setAnalysisState({ status: 'error', message: err.message || 'Failed to start analysis.' });
