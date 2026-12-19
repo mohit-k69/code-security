@@ -64,6 +64,8 @@ export class ContextManager {
       
       const visitedFiles = new Set<string>();
       const dependencyQueue: string[] = [];
+      // .env files the PR adds or changes: for the secret detector only
+      const changedEnvFiles: string[] = [];
 
       // Process changed files first (Priority)
       for (const file of prFiles) {
@@ -77,6 +79,7 @@ export class ContextManager {
 
         // Edge Case: Binary/Unsupported files -> Ignore.
         // .env files are left to the secret detector (fullRepositoryFiles) and never reach the AI.
+        if (isEnvFile(file.filename)) changedEnvFiles.push(file.filename);
         if (!this.isReviewableFile(file.filename)) {
           continue;
         }
@@ -141,16 +144,40 @@ export class ContextManager {
         }
       }
 
+      // No code changed. If the PR touched .env files, scan just those for secrets.
+      if (changedFiles.length === 0) {
+        if (changedEnvFiles.length === 0) {
+          return { stage: 'context_manager', message: 'No supported source files were available for security analysis.', fatal: false };
+        }
+        const envFiles: ContextFile[] = [];
+        for (const path of changedEnvFiles) {
+          try {
+            envFiles.push({ path, content: await this.provider.getFileContent(owner, repo, path, commitSha), deleted: false });
+          } catch (err) {
+            console.error('Failed to fetch changed .env file', err);
+          }
+        }
+        if (envFiles.length === 0) {
+          return { stage: 'context_manager', message: 'No supported source files were available for security analysis.', fatal: false };
+        }
+        return {
+          repository: `${owner}/${repo}`,
+          prNumber,
+          commitSha,
+          changedFiles: [],
+          fullRepositoryFiles: envFiles,
+          dependencies: [],
+          missingDependencies: [],
+          metadata: { totalFiles: 0, totalChars: 0, truncated: false, secretsOnly: true },
+        };
+      }
+
       // Fetch full repository files for deterministic security scanning
       try {
         const repoFiles = await this.provider.getRepositoryFiles(owner, repo, commitSha, (path) => this.isSecretScanFile(path));
         fullRepositoryFiles = repoFiles.map(rf => ({ path: rf.path, content: rf.content, deleted: false }));
       } catch (err) {
         console.error('Failed to fetch full repository files', err);
-      }
-
-      if (changedFiles.length === 0) {
-        return { stage: 'context_manager', message: 'No supported source files were available for security analysis.', fatal: false };
       }
 
       return {

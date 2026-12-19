@@ -109,7 +109,8 @@ export class PatternRegistry {
       id: "npm-auth-token",
       name: "npm Registry Token",
       category: "Authentication Tokens",
-      regex: /(?<=_authToken\s*=\s*)(?!\$\{)[^\s"']{8,}/g,
+      regex: /(?<=_authToken\s*=\s*)(?![$<])[^\s"'<>]{8,}/g,
+      // Skips ${VAR} references and <REDACTED_...> placeholders, so a redacted file scans clean.
       description: "Detects npm registry auth tokens, usually in .npmrc.",
       examples: ["//registry.npmjs.org/:_authToken=npm_abc123..."],
       enabled: true,

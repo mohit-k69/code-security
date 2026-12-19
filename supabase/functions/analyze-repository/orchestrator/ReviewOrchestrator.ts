@@ -57,6 +57,14 @@ export interface PipelineMetrics {
   providerDurationMs: number;
 }
 
+export interface ReviewOptions {
+  /**
+   * Run no AI checkpoint: only the deterministic secret detector's findings are
+   * reported. Used when a PR changed .env files and no code.
+   */
+  deterministicOnly?: boolean;
+}
+
 export interface ReviewExecutionResult {
   report: SecurityReport;
   metrics?: PipelineMetrics;
@@ -84,7 +92,7 @@ export class ReviewOrchestrator {
    * @param sanitizedPackage The sanitized context from the upstream pipeline.
    * @returns A complete ReviewExecutionResult containing the report and optional metrics.
    */
-  public async review(sanitizedPackage: SanitizedContextPackage): Promise<ReviewExecutionResult> {
+  public async review(sanitizedPackage: SanitizedContextPackage, options: ReviewOptions = {}): Promise<ReviewExecutionResult> {
     const pipelineStartTime = performance.now();
     // 1. Resolve all enabled checkpoints from the registry
     const allCheckpoints = getEnabledCheckpoints();
@@ -117,7 +125,9 @@ export class ReviewOrchestrator {
       routingDecision,
       secretFindings.map((f: any) => String(f.file ?? "")),
     );
-    selectedCheckpoints = selectedCheckpoints.filter((cp) => packages.has(cp.id));
+    selectedCheckpoints = options.deterministicOnly
+      ? []
+      : selectedCheckpoints.filter((cp) => packages.has(cp.id));
 
     // 4. Execute selected checkpoints in parallel (tolerating failures)
     const results = await this.executeCheckpoints(

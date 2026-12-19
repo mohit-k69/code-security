@@ -111,7 +111,7 @@ async function runAllTests() {
   // 8. Existing ReviewOrchestrator executes
   await runTest('8. Existing ReviewOrchestrator executes review on sanitized GitLab package', () => {
     assert(pipelineRunnerCode.includes('new ReviewOrchestrator'), 'ReviewOrchestrator instantiated in pipeline');
-    assert(pipelineRunnerCode.includes('orchestrator.review(sanitizedPackage)'), 'Review invoked on sanitizedPackage');
+    assert(pipelineRunnerCode.includes('orchestrator.review(sanitizedPackage'), 'Review invoked on sanitizedPackage');
   });
 
   // 9. Existing 10 checkpoints execute

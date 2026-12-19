@@ -60,27 +60,7 @@ export class PipelineRunner {
         contextPackage.message.includes('No supported source files') ||
         contextPackage.message.includes('No changed files')
       ) {
-        const emptyReport = {
-          scanId: `scan_${Date.now()}_empty`,
-          repository: {
-            owner,
-            name: repo,
-            prNumber: selectionResult.prNumber!,
-            commitSha: selectionResult.commitSha!
-          },
-          verdict: 'NOT_VERIFIED',
-          checkpoints: [],
-          findings: { critical: [], warning: [], info: [] },
-          coverage: {
-            totalCheckpoints: 0,
-            executedCheckpoints: 0,
-            skippedCheckpoints: 0,
-            notVerifiedCheckpoints: 0
-          },
-          totalFindings: 0,
-          generatedAt: new Date().toISOString()
-        };
-        return { type: 'empty', data: emptyReport, message: contextPackage.message };
+        return { type: 'empty', data: emptyReport(owner, repo, selectionResult.prNumber!, selectionResult.commitSha!), message: contextPackage.message };
       }
       return { type: 'error', message: contextPackage.message, status: 400 };
     }
@@ -114,8 +94,37 @@ export class PipelineRunner {
       }
     });
 
-    const executionResult = await orchestrator.review(sanitizedPackage);
+    // A PR that changed only .env files: the secret detector decides, no AI check runs
+    const secretsOnly = contextPackage.metadata.secretsOnly === true;
+    const executionResult = await orchestrator.review(sanitizedPackage, { deterministicOnly: secretsOnly });
+
+    if (secretsOnly && executionResult.report.totalFindings === 0) {
+      return {
+        type: 'empty',
+        data: emptyReport(owner, repo, selectionResult.prNumber!, selectionResult.commitSha!),
+        message: 'No supported source files were available for security analysis.',
+      };
+    }
 
     return { type: 'success', data: executionResult };
   }
+}
+
+/** The report for a scan with no code to check. */
+function emptyReport(owner: string, repo: string, prNumber: number, commitSha: string) {
+  return {
+    scanId: `scan_${Date.now()}_empty`,
+    repository: { owner, name: repo, prNumber, commitSha },
+    verdict: 'NOT_VERIFIED',
+    checkpoints: [],
+    findings: { critical: [], warning: [], info: [] },
+    coverage: {
+      totalCheckpoints: 0,
+      executedCheckpoints: 0,
+      skippedCheckpoints: 0,
+      notVerifiedCheckpoints: 0
+    },
+    totalFindings: 0,
+    generatedAt: new Date().toISOString()
+  };
 }

@@ -30,6 +30,11 @@ export interface ContextPackage {
     totalFiles: number;
     totalChars: number;
     truncated: boolean;
+    /**
+     * The PR changed no code, only .env-style files. They sit in fullRepositoryFiles
+     * for the secret detector; no AI check runs.
+     */
+    secretsOnly?: boolean;
   };
 }
 
