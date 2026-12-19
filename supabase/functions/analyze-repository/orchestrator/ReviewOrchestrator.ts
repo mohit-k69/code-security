@@ -20,7 +20,7 @@ import type { ILLMProvider, TokenUsage } from "./providers/ILLMProvider.ts";
 import type { CheckpointResult } from "../services/CheckpointRunner.ts";
 import type { RegisteredCheckpoint } from "./registry/types.ts";
 import type { SecurityReport, RepositoryContext } from "./report/types.ts";
-import type { RoutingRule } from "./router/types.ts";
+import type { RoutingRule, RoutingDecision } from "./router/types.ts";
 
 import { CheckpointRunner } from "../services/CheckpointRunner.ts";
 import { CheckpointRouter } from "./router/CheckpointRouter.ts";
@@ -29,6 +29,7 @@ import { ReportGenerator } from "./report/ReportGenerator.ts";
 import { SECURITY_REVIEW_FRAMEWORK } from "../prompts/SecurityReviewFramework.ts";
 import { getEnabledCheckpoints } from "./registry/CheckpointRegistry.ts";
 import { VulnerabilityClass } from "./types/VulnerabilityClass.ts";
+import { isEnvFile } from "../services/ReviewFiles.ts";
 
 export interface OrchestratorConfig {
   /** The LLM provider to use for all checkpoint executions */
@@ -89,35 +90,39 @@ export class ReviewOrchestrator {
     const allCheckpoints = getEnabledCheckpoints();
     const allCheckpointIds = allCheckpoints.map((cp) => cp.id);
 
-    // 2. Route: determine which checkpoints to run
+    // 2. Route: determine which checkpoints to run, and for which files
     const isPasteCode = sanitizedPackage.repository.endsWith("paste_snippet");
-    let routingInputs: string[];
-    
-    if (isPasteCode) {
-      // For Paste Code snippets, route using the code content itself
-      routingInputs = sanitizedPackage.changedFiles.map((f) => f.content || "");
-    } else {
-      // For GitHub PRs, route using file paths (existing behavior)
-      routingInputs = sanitizedPackage.changedFiles.map((f) => f.path);
-    }
+    // Deleted files have no code, but their names still say what the PR touched
+    const routingFiles = sanitizedPackage.changedFiles
+      .map((f) => ({ path: f.path, content: f.deleted ? "" : f.content || "" }));
 
     const router = new CheckpointRouter(allCheckpointIds, this.routingRules, this.provider);
-    const routingDecision = await router.route(routingInputs, isPasteCode);
+    const routingDecision = await router.routeFiles(routingFiles, isPasteCode);
 
     // 3. Resolve selected checkpoint implementations
     const selectedCheckpointIds = new Set(routingDecision.selectedCheckpointIds);
-    if (sanitizedPackage.metadata.secretFindings && sanitizedPackage.metadata.secretFindings.length > 0) {
+    const secretFindings = sanitizedPackage.metadata.secretFindings ?? [];
+    if (secretFindings.length > 0) {
       selectedCheckpointIds.add("SEC-SECRET-001");
     }
 
-    const selectedCheckpoints = allCheckpoints.filter((cp) =>
+    let selectedCheckpoints = allCheckpoints.filter((cp) =>
       selectedCheckpointIds.has(cp.id)
     );
+
+    // 3.5 On a large scan each checkpoint reviews only the files that made it run
+    const packages = focusPackagesByCheckpoint(
+      sanitizedPackage,
+      selectedCheckpoints.map((cp) => cp.id),
+      routingDecision,
+      secretFindings.map((f: any) => String(f.file ?? "")),
+    );
+    selectedCheckpoints = selectedCheckpoints.filter((cp) => packages.has(cp.id));
 
     // 4. Execute selected checkpoints in parallel (tolerating failures)
     const results = await this.executeCheckpoints(
       selectedCheckpoints,
-      sanitizedPackage
+      (id) => packages.get(id) ?? sanitizedPackage
     );
 
     // 4.5 Inject deterministic secret findings if any were detected by the sanitizer
@@ -130,16 +135,22 @@ export class ReviewOrchestrator {
       });
 
       if (realSecretFindings.length > 0) {
-        const syntheticFindings: import("../services/CheckpointRunner.ts").CheckpointFinding[] = realSecretFindings.map((f: any) => ({
+        const syntheticFindings: import("../services/CheckpointRunner.ts").CheckpointFinding[] = realSecretFindings.map((f: any) => {
+          const committedEnvFile = isEnvFile(String(f.file ?? ""));
+          return {
           findingId: f.id,
           criterionId: "SECRET-C1",
           vulnerabilityClass: VulnerabilityClass.SECRET_EXPOSURE,
           cwes: ["CWE-798"],
           primaryLocation: { file: f.file, line: f.line },
-          title: `Hardcoded Secret Detected: ${f.category}`,
+          title: committedEnvFile ? `Secret committed in ${f.file}` : `Hardcoded Secret Detected: ${f.category}`,
           severity: "critical",
-          description: `A hardcoded secret matching the pattern for ${f.category} was detected in the source code. It has been redacted for security.`,
-          suggestion: "Move this secret to a secure environment variable or secrets manager.",
+          description: committedEnvFile
+            ? "A secret value is saved in a settings file that is committed to the repository. Anyone who can read the repository can use it. It has been redacted for security."
+            : `A hardcoded secret matching the pattern for ${f.category} was detected in the source code. It has been redacted for security.`,
+          suggestion: committedEnvFile
+            ? "Delete this file from the repository and add it to .gitignore. Then replace the key with a new one at the provider: the old one stays in the git history."
+            : "Move this secret to a secure environment variable or secrets manager.",
           evidence: [
             {
               file: f.file,
@@ -148,7 +159,8 @@ export class ReviewOrchestrator {
               explanation: "Deterministic heuristic detection confirmed the presence of a secret."
             }
           ]
-        }));
+          };
+        });
 
         results.push({
         checkpointId: "SEC-SECRET-001",
@@ -232,7 +244,7 @@ export class ReviewOrchestrator {
    */
   private async executeCheckpoints(
     checkpoints: RegisteredCheckpoint[],
-    sanitizedPackage: SanitizedContextPackage
+    packageFor: (checkpointId: string) => SanitizedContextPackage
   ): Promise<CheckpointResult[]> {
     const MAJOR_CHECKPOINTS = new Set([
       "SEC-AUTH-001",
@@ -250,7 +262,7 @@ export class ReviewOrchestrator {
       }
       
       const runner = new CheckpointRunner(this.provider, targetModel);
-      return runner.run(sanitizedPackage, SECURITY_REVIEW_FRAMEWORK, cp.spec);
+      return runner.run(packageFor(cp.id), SECURITY_REVIEW_FRAMEWORK, cp.spec);
     });
 
     const settled = await Promise.allSettled(promises);
@@ -304,4 +316,43 @@ export class ReviewOrchestrator {
     const parts = repository.split("/");
     return parts.length >= 2 ? parts[1] : repository;
   }
+}
+
+/**
+ * Below this much code, every selected checkpoint reads all files under review:
+ * small scans stay cheap, and a check keeps the context of neighbouring files.
+ */
+export const FOCUS_THRESHOLD_CHARS = 30_000;
+
+/**
+ * The context each selected checkpoint receives. On a large scan (a whole
+ * project, a big PR) a checkpoint gets only the files the router matched for
+ * it, which cuts the code sent to the AI several times over. A checkpoint
+ * added only because the secret detector found something reads the files
+ * holding those findings; if none of them is under review (a committed .env
+ * file, say), the detector's own findings stand and no AI call is made.
+ */
+export function focusPackagesByCheckpoint(
+  pkg: SanitizedContextPackage,
+  checkpointIds: string[],
+  decision: RoutingDecision,
+  secretFindingFiles: string[] = [],
+  thresholdChars: number = FOCUS_THRESHOLD_CHARS,
+): Map<string, SanitizedContextPackage> {
+  const packages = new Map<string, SanitizedContextPackage>();
+  const totalChars = pkg.changedFiles.reduce((sum, f) => sum + (f.content?.length ?? 0), 0);
+  const focus = !decision.isFallback && totalChars > thresholdChars;
+
+  for (const id of checkpointIds) {
+    if (!focus) {
+      packages.set(id, pkg);
+      continue;
+    }
+    const wanted = new Set(decision.filesByCheckpoint[id] ?? []);
+    if (id === "SEC-SECRET-001") secretFindingFiles.forEach((file) => wanted.add(file));
+    const changedFiles = pkg.changedFiles.filter((f) => !f.deleted && wanted.has(f.path));
+    if (changedFiles.length === 0) continue;
+    packages.set(id, { ...pkg, changedFiles });
+  }
+  return packages;
 }

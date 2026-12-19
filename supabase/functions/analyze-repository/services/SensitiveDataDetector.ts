@@ -39,12 +39,13 @@ export class SensitiveDataDetector implements SecretScanner {
     // Utility to scan a single file's content
     const scanContent = (filePath: string, content: string) => {
       const lines = content.split('\n');
+      const filePatterns = patterns.filter((pattern) => !pattern.appliesTo || pattern.appliesTo(filePath));
       
       lines.forEach((lineText, lineIndex) => {
         const currentLineNumber = lineIndex + 1; // 1-indexed
         const lineFindings: SecretFinding[] = [];
 
-        for (const pattern of patterns) {
+        for (const pattern of filePatterns) {
           // Reset the global regex index before scanning a new line
           pattern.regex.lastIndex = 0;
           let match;

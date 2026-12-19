@@ -85,9 +85,15 @@ console.log("── Test 1: Authentication changes ──");
 // ── Test 2: Frontend-only changes ───────────────────────────────
 console.log("\n── Test 2: Frontend-only changes ──");
 {
+  // React escapes what it renders, so a .tsx file alone is no reason to run the XSS check:
+  // the code decides.
   const router = new CheckpointRouter(ALL_IDS);
-  const decision = await router.route(["src/components/Dashboard.tsx", "src/pages/Home.jsx"]);
-  assert(decision.selectedCheckpointIds.includes("SEC-XSS-001"), "XSS checkpoint selected for .tsx/.jsx");
+  const decision = await router.routeFiles([
+    { path: "src/components/Dashboard.tsx", content: "export const Dashboard = ({ bio }) => <div dangerouslySetInnerHTML={{ __html: bio }} />;" },
+    { path: "src/pages/Home.jsx", content: "export default function Home() { return <h1>Welcome</h1>; }" },
+  ]);
+  assert(decision.selectedCheckpointIds.includes("SEC-XSS-001"), "XSS checkpoint selected for dangerouslySetInnerHTML");
+  assert(JSON.stringify(decision.filesByCheckpoint["SEC-XSS-001"]) === JSON.stringify(["src/components/Dashboard.tsx"]), "XSS reviews only the file that renders raw HTML");
   assert(!decision.selectedCheckpointIds.includes("SEC-SUPPLY-001"), "Supply chain NOT selected");
   assert(!decision.isFallback, "Not a fallback");
 }
@@ -114,11 +120,11 @@ console.log("\n── Test 4: Configuration changes ──");
 console.log("\n── Test 5: Multiple simultaneous matches ──");
 {
   const router = new CheckpointRouter(ALL_IDS);
-  const decision = await router.route([
-    "src/auth/login.ts",       // Auth
-    "src/components/Form.tsx",  // XSS + Input (form)
-    "package.json",             // Supply chain
-    ".env.production",          // Secrets
+  const decision = await router.routeFiles([
+    { path: "src/auth/login.ts" },                                              // Auth
+    { path: "src/components/Form.tsx", content: "el.innerHTML = userInput;" },  // XSS
+    { path: "package.json" },                                                   // Supply chain
+    { path: ".env.production" },                                                // Secrets
   ]);
   assert(decision.selectedCheckpointIds.includes("SEC-AUTH-001"), "Auth selected");
   assert(decision.selectedCheckpointIds.includes("SEC-XSS-001"), "XSS selected");

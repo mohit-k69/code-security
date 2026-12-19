@@ -7,6 +7,8 @@
  * deterministic secret detector still sees every code file (fullRepositoryFiles).
  */
 
+import { isConfigFile, isSupabaseSql } from './ReviewFiles.ts';
+
 /** Folders that hold generated, vendored or third-party code, never the app's own. */
 const IGNORED_SEGMENTS = new Set([
   'node_modules', 'vendor', 'bower_components', 'dist', 'build', 'out', '.next', '.nuxt',
@@ -34,6 +36,8 @@ const APP_CODE = /(^|\/)(src|app|pages|lib|libs|services|utils|hooks|store|backe
 /** Lower is reviewed first. */
 export function projectFilePriority(path: string): number {
   if (TEST_FILE.test(path)) return 3;
+  if (isSupabaseSql(path)) return 1;
+  if (isConfigFile(path)) return 0;
   if (HIGH_RISK.test(path)) return 0;
   if (APP_CODE.test(path)) return 1;
   return 2;

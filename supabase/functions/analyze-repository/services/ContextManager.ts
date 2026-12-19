@@ -2,6 +2,7 @@ import { ProviderService } from "./ProviderService.ts";
 import { DependencyResolver } from "./DependencyResolver.ts";
 import { ContextPackage, ContextFile, DependencyFile, PipelineError } from "./types.ts";
 import { isIgnoredProjectPath, selectProjectFiles } from "./ProjectFiles.ts";
+import { isConfigFile, isEnvFile, withinConfigSizeLimit } from "./ReviewFiles.ts";
 
 // Re-export for backward compatibility
 export type { ContextPackage } from "./types.ts";
@@ -74,14 +75,16 @@ export class ContextManager {
           continue;
         }
 
-        // Edge Case: Binary/Unsupported files -> Ignore
-        if (!this.isSupportedFile(file.filename)) {
+        // Edge Case: Binary/Unsupported files -> Ignore.
+        // .env files are left to the secret detector (fullRepositoryFiles) and never reach the AI.
+        if (!this.isReviewableFile(file.filename)) {
           continue;
         }
 
         // Fetch content
         try {
           const content = await this.provider.getFileContent(owner, repo, file.filename, commitSha);
+          if (!withinConfigSizeLimit(file.filename, content)) continue;
           
           if (currentChars + content.length > this.CONTEXT_MAX_SIZE) {
             truncated = true;
@@ -91,8 +94,8 @@ export class ContextManager {
           changedFiles.push({ path: file.filename, content, deleted: false });
           currentChars += content.length;
 
-          // Resolve dependencies to queue
-          const deps = this.resolver.resolveDependencies(content, file.filename);
+          // Resolve imports of code files (config files import nothing)
+          const deps = this.isSupportedFile(file.filename) ? this.resolver.resolveDependencies(content, file.filename) : [];
           for (const dep of deps) {
             if (!visitedFiles.has(dep)) {
               dependencyQueue.push(dep);
@@ -118,6 +121,8 @@ export class ContextManager {
           missingDependencies.push(depPath);
           continue;
         }
+        // An imported .env file stays with the secret detector, never the AI
+        if (isEnvFile(fileContent.path)) continue;
 
         if (currentChars + fileContent.content.length > this.CONTEXT_MAX_SIZE) {
           truncated = true;
@@ -138,7 +143,7 @@ export class ContextManager {
 
       // Fetch full repository files for deterministic security scanning
       try {
-        const repoFiles = await this.provider.getRepositoryFiles(owner, repo, commitSha, this.isSupportedFile.bind(this));
+        const repoFiles = await this.provider.getRepositoryFiles(owner, repo, commitSha, (path) => this.isSecretScanFile(path));
         fullRepositoryFiles = repoFiles.map(rf => ({ path: rf.path, content: rf.content, deleted: false }));
       } catch (err) {
         console.error('Failed to fetch full repository files', err);
@@ -170,9 +175,9 @@ export class ContextManager {
   }
 
   /**
-   * Whole-project scan: the code on the default branch at commitSha. Every code file
-   * goes to the secret detector; the most security-relevant ones (capped) go to the
-   * AI checks as the files under review.
+   * Whole-project scan: the code on the default branch at commitSha. Every code,
+   * config and .env file goes to the secret detector; the most security-relevant
+   * code and config files (capped) go to the AI checks as the files under review.
    */
   public async buildProjectContext(owner: string, repo: string, commitSha: string): Promise<ContextPackage | PipelineError> {
     try {
@@ -180,9 +185,11 @@ export class ContextManager {
         owner,
         repo,
         commitSha,
-        (path) => this.isSupportedFile(path) && !isIgnoredProjectPath(path),
+        (path) => this.isSecretScanFile(path) && !isIgnoredProjectPath(path),
       );
-      const { selected, truncated } = selectProjectFiles(repoFiles, { maxFiles: 100, maxChars: this.CONTEXT_MAX_SIZE });
+      // .env files are for the secret detector only; the AI checks get code and config.
+      const reviewable = repoFiles.filter((file) => !isEnvFile(file.path) && withinConfigSizeLimit(file.path, file.content));
+      const { selected, truncated } = selectProjectFiles(reviewable, { maxFiles: 100, maxChars: this.CONTEXT_MAX_SIZE });
       if (selected.length === 0) {
         return { stage: 'context_manager', message: 'No supported source files were available for security analysis.', fatal: false };
       }
@@ -202,6 +209,17 @@ export class ContextManager {
       console.error('ContextManager project error:', err.message);
       return { stage: 'context_manager', message: 'Failed to build context package.', fatal: true };
     }
+  }
+
+  /** Code or config the AI checks may read. Never a .env file. */
+  public isReviewableFile(filename: string): boolean {
+    if (isEnvFile(filename)) return false;
+    return this.isSupportedFile(filename) || isConfigFile(filename);
+  }
+
+  /** Every file the deterministic secret detector reads: reviewable files plus .env files. */
+  public isSecretScanFile(filename: string): boolean {
+    return isEnvFile(filename) || this.isReviewableFile(filename);
   }
 
   public isSupportedFile(filename: string): boolean {

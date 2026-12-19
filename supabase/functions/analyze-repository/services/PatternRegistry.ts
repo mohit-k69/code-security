@@ -1,3 +1,5 @@
+import { isEnvFile } from "./ReviewFiles.ts";
+
 export interface DetectionPattern {
   id: string;
   name: string;
@@ -6,6 +8,8 @@ export interface DetectionPattern {
   description: string;
   examples: string[];
   enabled: boolean;
+  /** Only scan files this returns true for. Omit to scan every file. */
+  appliesTo?: (path: string) => boolean;
 }
 
 export class PatternRegistry {
@@ -86,6 +90,28 @@ export class PatternRegistry {
       regex: /Bearer\s+[a-zA-Z0-9\-\._~+/]+=*/g,
       description: "Detects Bearer authorization tokens.",
       examples: ["Bearer eyJhbGciOiJIUzI1NiIsIn..."],
+      enabled: true,
+    },
+    {
+      id: "env-file-secret",
+      name: "Secret in .env File",
+      category: "Environment Secrets",
+      // NAME=value lines whose name says secret. .env files only: in code the same
+      // shape is usually `KEY = process.env.KEY`, which is not a secret. Placeholder
+      // values (your-key-here, xxx, changeme, <...>) and local addresses are skipped.
+      regex: /(?<=^\s*(?:export\s+)?[A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|SERVICE_ROLE|CREDENTIALS?|DATABASE_URL|DB_URL|DSN)[A-Za-z0-9_]*\s*=\s*["']?)(?![^\s"'#]*(?:your|xxx|change_?me|replace|placeholder|example|dummy|sample|localhost|127\.0\.0\.1|<|\$\{))[^\s"'#]{8,}/gi,
+      description: "Detects secret values written in committed .env files.",
+      examples: ["OPENAI_API_KEY=sk-proj-abc123...", "SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOi..."],
+      enabled: true,
+      appliesTo: isEnvFile,
+    },
+    {
+      id: "npm-auth-token",
+      name: "npm Registry Token",
+      category: "Authentication Tokens",
+      regex: /(?<=_authToken\s*=\s*)(?!\$\{)[^\s"']{8,}/g,
+      description: "Detects npm registry auth tokens, usually in .npmrc.",
+      examples: ["//registry.npmjs.org/:_authToken=npm_abc123..."],
       enabled: true,
     }
   ];
