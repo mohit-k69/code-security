@@ -87,3 +87,34 @@ Deno.test("routing benchmark - every eval scenario that should fail reaches its 
   assert(paste >= fail - 3, `paste recall ${paste}/${fail}`);
   for (const s of scores) assert(s.avgRepoChecks <= 5, `${s.checkpointId} runs ${s.avgRepoChecks.toFixed(1)} checks on average`);
 });
+
+Deno.test("routing - hand-offs: the check a prompt hands a topic to always runs", async () => {
+  const route = async (path: string, content: string, paste: boolean) =>
+    (await new CheckpointRouter(ALL_IDS).routeFiles([{ path: paste ? "snippet-0" : path, content }], paste)).selectedCheckpointIds;
+  const cases: Array<[string, string, string, string]> = [
+    // Authorization leaves "no login check at all" to Authentication
+    ["src/routes/projects.ts", "app.delete('/api/projects/:id', async (req, res) => { await db.query('DELETE FROM projects WHERE id = $1', [req.params.id]); res.sendStatus(204); });", "SEC-AUTH-001", "unprotected express route"],
+    ["app/api/projects/route.ts", "export async function DELETE(request: Request) { const { id } = await request.json(); await prisma.project.delete({ where: { id } }); return Response.json({ ok: true }); }", "SEC-AUTH-001", "unprotected Next.js route"],
+    // Authentication leaves hashing and timing-safe comparison to Cryptography
+    ["src/login.ts", "const user = await findUser(email);\nif (user && user.password === password) { return createSession(user); }", "SEC-CRYPTO-001", "plain password comparison"],
+    // Cryptography leaves hard-coded keys to Secrets Management
+    ["src/vault.ts", "const cipher = crypto.createCipheriv('aes-256-cbc', Buffer.from('0123456789abcdef0123456789abcdef'), iv);", "SEC-SECRET-001", "literal cipher key"],
+    // Authentication, Authorization and Secrets leave JWT checks to Session & JWT
+    ["src/mw.ts", "const claims = jwt.decode(token); req.user = claims;", "SEC-SESSION-001", "jwt.decode"],
+    // Session & JWT leaves hard-coded signing secrets to Secrets Management
+    ["src/token.ts", "return jwt.sign({ id: user.id }, 'my-super-secret-signing-key');", "SEC-SECRET-001", "literal JWT secret"],
+  ];
+  for (const [path, content, owner, name] of cases) {
+    // Pasted routes are routed on what they do (see "request handlers ... pasted routes do not")
+    for (const paste of owner === "SEC-AUTH-001" ? [false] : [false, true]) {
+      const selected = await route(path, content, paste);
+      assert(selected.includes(owner), `${name} (${paste ? "paste" : "repo"}) should run ${owner}, got ${selected.join(", ")}`);
+    }
+  }
+});
+
+Deno.test("routing - hand-offs do not fire on ordinary code", async () => {
+  const selected = await checksFor("src/utils/format.ts", "export const formatPrice = (n: number) => `$${n.toFixed(2)}`;");
+  assert(!selected.includes("SEC-AUTH-001") && !selected.includes("SEC-CRYPTO-001") && !selected.includes("SEC-SECRET-001"));
+  assert(!(await checksFor("src/ui/PasswordField.tsx", "export const PasswordField = () => <input type=\"password\" />;")).includes("SEC-CRYPTO-001"));
+});

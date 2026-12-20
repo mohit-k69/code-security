@@ -3,7 +3,7 @@ import type { ReviewSpecification } from "./ReviewSpecification.ts";
 export const SessionJwtSpec: ReviewSpecification = {
   id: "SEC-SESSION-001",
   name: "Session & JWT Security Review",
-  version: "1.0",
+  version: "1.1",
   category: "session-management",
 
   description:
@@ -119,42 +119,23 @@ export const SessionJwtSpec: ReviewSpecification = {
   ],
 
   promptInstruction:
-    "Focus your analysis on the changed files. For each criterion, determine " +
-    "whether the code introduces, modifies, or fails to address the session/JWT concern.\n\n" +
-
-    "### Finding Requirements\n\n" +
-    "Every finding MUST include:\n" +
-    "1. **criterionId** — The exact criterion ID (SESSION-C1 through SESSION-C6) this finding relates to.\n" +
-    "2. **evidence** — At least one evidence entry with the exact file path, line number, " +
-    "and code snippet from the provided context. Never fabricate evidence.\n" +
-    "3. **risk** — A clear description of the security risk (e.g., 'Using jwt.decode instead " +
-    "of verify allows attackers to forge tokens and bypass authentication').\n" +
-    "4. **remediation** — A concrete, implementable fix.\n\n" +
-
-    "### Verdict Assignment Rules\n\n" +
-    "- Report each distinct issue as a separate finding.\n" +
-    "- If cookies are not used for authentication (e.g., Bearer tokens are used in headers), " +
-    "return NOT_VERIFIED for SESSION-C5 (Secure Cookie Configuration).\n" +
-    "- Using `jwt.decode()` for authentication trust (SESSION-C2) is a **FAIL**.\n" +
-    "- Missing `HttpOnly` on auth cookies (SESSION-C5) is a **FAIL**.\n" +
-    "- Logging out by only deleting a client-side cookie without invalidating the refresh " +
-    "token backend state (SESSION-C6) is a **FAIL**.\n" +
-    "- Treat `process.env.JWT_SECRET` or equivalent runtime secret retrieval as secure by default.\n" +
-    "- **CRITICAL**: Do NOT flag hardcoded JWT secrets or keys here. Secret exposure is strictly evaluated by SEC-SECRET-001.\n" +
-    "- **CRITICAL**: If you see an explicit inline check for session, user ID, or authentication status (e.g., `if (!req.session || !req.session.userId) return res.redirect('/login');`), you MUST consider this a valid session check and output PASS. Do NOT return NOT_VERIFIED claiming missing middleware context.\n" +
-    "- Never infer vulnerabilities without sufficient code evidence.\n\n" +
-
-    "### Analysis Priorities\n\n" +
-    "- Authentication/authorization or impersonation bypasses caused by missing credential verification MUST be mapped to the `AUTH_BYPASS` vulnerability class.\n" +
-    "- JWT-specific issues such as missing expiration, weak signing configuration, or JWT validation problems MUST be mapped to the `JWT_SECURITY` vulnerability class.\n" +
-    "- **CRITICAL**: Trusting `jwt.decode` without signature verification (SESSION-C2) is a JWT validation problem and MUST be mapped to `JWT_SECURITY`, not `AUTH_BYPASS`.\n\n" +
-
-    "### JWT Specifics & Strict Scope Rules (CRITICAL)\n\n" +
-    "- **Reading headers / extracting bearer tokens is NOT a JWT vulnerability**: Reading `req.headers.authorization`, extracting a bearer token string (e.g. `authHeader.split(' ')[1]`), or parsing an authorization header is standard HTTP handling and is NOT a JWT vulnerability by itself.\n" +
-    "- **Route naming / /admin is NOT a JWT vulnerability**: A route being named `/admin`, `/api/admin`, or similar is NOT proof of a JWT vulnerability. Do not flag route declarations (e.g., `app.get('/admin', ...)` or `router.get('/admin', ...)`) as JWT_SECURITY.\n" +
-    "- **Do not infer missing middleware**: Do NOT infer missing authentication, authorization, or session middleware from this JWT checkpoint. Authorization and route access control belong strictly to SEC-AUTHZ-001 or SEC-AUTH-001.\n" +
-    "- **Direct code evidence required**: `JWT_SECURITY` requires direct code evidence of an actual JWT security defect, such as decoding/trusting an unverified token, accepting the 'none' algorithm, or omitting token expiration.\n" +
-    "- **Location Anchoring (CRITICAL)**: When `jwt.decode()` is used and its claims are subsequently trusted without verification, you MUST anchor the finding (primaryLocation and evidence) to the `jwt.decode()` operation or the actual trust decision, NEVER to token extraction (`req.headers.authorization`) or route declaration (`/admin`).\n" +
-    "- If a token is verified and immediately trusted for sensitive actions without additional authorization checks, or if it's a completely unauthenticated route minting tokens from query parameters (e.g., `jwt.sign({user: req.query.user})`), it MUST be flagged as AUTH_BYPASS.\n" +
-    "- Do not evaluate authorization (e.g., whether the user has permission to perform an action) — that belongs to SEC-AUTHZ-001.\n",
+    "### Rules\n" +
+    "- If cookies are not used for authentication (for example Bearer tokens in headers), SESSION-C5 (Secure Cookie Configuration) is NOT_VERIFIED.\n" +
+    "- Trusting `jwt.decode()` for authentication (SESSION-C2) is FAIL.\n" +
+    "- Missing `HttpOnly` on auth cookies (SESSION-C5) is FAIL.\n" +
+    "- Logging out by only deleting a client-side cookie, without invalidating the refresh token on the server (SESSION-C6), is FAIL.\n" +
+    "- Runtime secret retrieval such as `process.env.JWT_SECRET` is secure.\n" +
+    "- Reading `req.headers.authorization` or extracting a bearer token (`authHeader.split(' ')[1]`) is ordinary HTTP handling, not a JWT flaw.\n" +
+    "- A route named `/admin` or `/api/admin` is not evidence of a JWT flaw: do not flag route declarations as JWT_SECURITY.\n" +
+    "- JWT_SECURITY needs direct evidence of a JWT defect: trusting an unverified token, accepting the 'none' algorithm, or a token with no expiry.\n" +
+    "- Location: when `jwt.decode()` claims are trusted without verification, point primaryLocation and evidence at the `jwt.decode()` call or the trust decision, never at token extraction (`req.headers.authorization`) or the route declaration.\n" +
+    "- A token that is verified and then trusted for sensitive actions without further checks, or an unauthenticated route that mints tokens from request input (`jwt.sign({ user: req.query.user })`), is AUTH_BYPASS.\n" +
+    "\n" +
+    "### Vulnerability class\n" +
+    "- `JWT_SECURITY`: missing expiry, weak signing configuration and JWT validation problems, including trusting `jwt.decode` without verification (never AUTH_BYPASS for that).\n" +
+    "- `AUTH_BYPASS`: authentication or impersonation bypass caused by missing credential verification.\n" +
+    "\n" +
+    "### Not in scope (owned by another check)\n" +
+    "- Hard-coded JWT secrets or keys: SEC-SECRET-001.\n" +
+    "- Authorization (whether a user may perform an action) and route access control: SEC-AUTHZ-001. Missing authentication middleware: SEC-AUTH-001. Do not infer missing authentication, authorization or session middleware here.",
 };

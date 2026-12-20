@@ -14,63 +14,76 @@ export class EvalRunner {
   public async runEvaluation(
     dataset: EvalDataset,
     frameworkPrompt: string,
-    specification: ReviewSpecification
+    specification: ReviewSpecification,
+    options: { concurrency?: number; model?: string } = {},
   ): Promise<EvalReport> {
     const startTime = performance.now();
-    const scenarioResults: ScenarioResult[] = [];
+    const scenarios = dataset.scenarios;
+    const scenarioResults: ScenarioResult[] = new Array(scenarios.length);
+    const concurrency = Math.max(1, options.concurrency ?? 1);
 
-    for (const scenario of dataset.scenarios) {
-      console.log(`[Eval] Running scenario: ${scenario.id}...`);
-
-      const sanitizedPackage: SanitizedContextPackage = {
-        repository: "eval-repo",
-        prNumber: 1,
-        commitSha: "eval-commit",
-        changedFiles: scenario.changedFiles.map(f => ({
-          path: f.path,
-          content: f.content,
-          deleted: f.deleted ?? false,
-        })),
-        dependencies: scenario.dependencies ? scenario.dependencies.map(d => ({
-          path: d.path,
-          content: d.content,
-        })) : [],
-        metadata: {
-          totalSecretsReplaced: 0,
-          replacementTypes: {},
-          ignoredReplacements: 0,
-          processingTimeMs: 0,
-        },
-      };
-
-      try {
-        const actualResult = await this.checkpointRunner.run(
-          sanitizedPackage,
-          frameworkPrompt,
-          specification
-        );
-
-        const scoredScenario = this.scoreScenario(scenario, actualResult);
-        scenarioResults.push(scoredScenario);
-      } catch (err: any) {
-        scenarioResults.push({
-          scenarioId: scenario.id,
-          expectedVerdict: scenario.expectedVerdict,
-          actualVerdict: "ERROR",
-          verdictMatch: false,
-          expectedFindingsCount: scenario.expectedFindings?.length || 0,
-          actualFindingsCount: 0,
-          falsePositives: 0,
-          falseNegatives: scenario.expectedFindings?.length || 0,
-          groundingScore: 0,
-          executionTimeMs: 0,
-          success: false,
-          error: err.message,
-        });
+    let next = 0;
+    const worker = async () => {
+      while (next < scenarios.length) {
+        const index = next++;
+        scenarioResults[index] = await this.runScenario(scenarios[index], frameworkPrompt, specification);
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, scenarios.length) }, worker));
 
-    return this.aggregateReport(dataset, scenarioResults, startTime);
+    const report = this.aggregateReport(dataset, scenarioResults, startTime);
+    if (options.model) report.model = options.model;
+    return report;
+  }
+
+  private async runScenario(scenario: any, frameworkPrompt: string, specification: ReviewSpecification): Promise<ScenarioResult> {
+    console.log(`[Eval] Running scenario: ${scenario.id}...`);
+
+    const sanitizedPackage: SanitizedContextPackage = {
+      repository: "eval-repo",
+      prNumber: 1,
+      commitSha: "eval-commit",
+      changedFiles: scenario.changedFiles.map((f: any) => ({
+        path: f.path,
+        content: f.content,
+        deleted: f.deleted ?? false,
+      })),
+      fullRepositoryFiles: [],
+      dependencies: scenario.dependencies ? scenario.dependencies.map((d: any) => ({
+        path: d.path,
+        content: d.content,
+      })) : [],
+      metadata: {
+        totalSecretsReplaced: 0,
+        replacementTypes: {},
+        ignoredReplacements: 0,
+        processingTimeMs: 0,
+      },
+    };
+
+    try {
+      const actualResult = await this.checkpointRunner.run(
+        sanitizedPackage,
+        frameworkPrompt,
+        specification
+      );
+      return this.scoreScenario(scenario, actualResult);
+    } catch (err: any) {
+      return {
+        scenarioId: scenario.id,
+        expectedVerdict: scenario.expectedVerdict,
+        actualVerdict: "ERROR",
+        verdictMatch: false,
+        expectedFindingsCount: scenario.expectedFindings?.length || 0,
+        actualFindingsCount: 0,
+        falsePositives: 0,
+        falseNegatives: scenario.expectedFindings?.length || 0,
+        groundingScore: 0,
+        executionTimeMs: 0,
+        success: false,
+        error: err.message,
+      };
+    }
   }
 
   private scoreScenario(scenario: any, actualResult: CheckpointResult): ScenarioResult {
@@ -149,6 +162,7 @@ export class EvalRunner {
       groundingScore: finalGroundingScore,
       executionTimeMs: actualResult.execution.executionTimeMs,
       success,
+      ...(actualResult.status === "error" ? { error: actualResult.error ?? "checkpoint error" } : {}),
       actualOutput: actualResult,
     };
   }

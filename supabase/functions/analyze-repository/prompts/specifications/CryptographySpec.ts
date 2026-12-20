@@ -3,7 +3,7 @@ import type { ReviewSpecification } from "./ReviewSpecification.ts";
 export const CryptographySpec: ReviewSpecification = {
   id: "SEC-CRYPTO-001",
   name: "Cryptography Security Review",
-  version: "1.0",
+  version: "1.1",
   category: "cryptography",
 
   description:
@@ -123,36 +123,17 @@ export const CryptographySpec: ReviewSpecification = {
   ],
 
   promptInstruction:
-    "Focus your analysis on the changed files. For each criterion, determine " +
-    "whether the code introduces, modifies, or fails to address the cryptographic concern.\n\n" +
-
-    "### Finding Requirements\n\n" +
-    "Every finding MUST include:\n" +
-    "1. **criterionId** — The exact criterion ID (CRYPTO-C1 through CRYPTO-C6) this finding relates to.\n" +
-    "2. **evidence** — At least one evidence entry with the exact file path, line number, " +
-    "and code snippet from the provided context. Never fabricate evidence.\n" +
-    "3. **risk** — A clear description of the security risk (e.g., 'SHA-256 is a fast " +
-    "hash function that allows attackers to crack passwords offline rapidly').\n" +
-    "4. **remediation** — A concrete, implementable fix (e.g., 'Replace SHA-256 with " +
-    "bcrypt using a work factor of at least 10').\n\n" +
-
-    "### NON-SECURITY HASHING EXCEPTION (CRITICAL)\n\n" +
-    "- Do NOT flag MD5 or SHA-1 when the code clearly uses them for non-security purposes such as HTTP ETags, cache keys, object/content identifiers, or non-security checksums.\n" +
-    "- The exception applies only when the surrounding code clearly establishes that cryptographic integrity, authenticity, password protection, signature security, or security-sensitive collision resistance is NOT required.\n" +
-    "- Do NOT suppress a finding merely because a variable is named 'checksum', 'etag', or similar if the surrounding logic is security-sensitive.\n\n" +
-
-    "### Analysis Priorities\n\n" +
-    "- Using general-purpose or deprecated hash functions (like MD5 or SHA-1) for passwords (CRYPTO-C2) is **critical** severity.\n" +
-    "- Using weak or deprecated encryption algorithms (e.g., DES, 3DES, RC4) for encryption (CRYPTO-C1) is **critical** severity.\n\n" +
-
-    "### Verdict Assignment Rules\n\n" +
-    "- Report each distinct issue as a separate finding.\n" +
-    "- If general-purpose hashing (MD5, SHA-1, SHA-256, SHA-512) is used to hash a " +
-    "password, this is a **FAIL** under CRYPTO-C2.\n" +
-    "- Using `Math.random()` for any sensitive value (tokens, keys, IDs) is a **FAIL** " +
-    "under CRYPTO-C4.\n" +
-    "- **CRITICAL**: Do NOT flag hardcoded encryption keys, JWT secrets, or API keys here. Hardcoded secrets are strictly evaluated by SEC-SECRET-001.\n" +
-    "- **CRITICAL**: Do NOT flag a database query (e.g., `WHERE password = $1`) as a cryptography/hashing failure unless there is explicit evidence of storing a plaintext password or explicit missing hashing. If it's just a variable binding, return NOT_VERIFIED or PASS.\n" +
-    "- Using ECB mode (e.g., `aes-128-ecb`) is a **FAIL** under CRYPTO-C6.\n" +
-    "- Never infer cryptographic weaknesses without sufficient code evidence.",
+    "### Rules\n" +
+    "- Hashing a password with a general-purpose hash (MD5, SHA-1, SHA-256, SHA-512) is FAIL under CRYPTO-C2.\n" +
+    "- `Math.random()` for any sensitive value (tokens, keys, IDs) is FAIL under CRYPTO-C4.\n" +
+    "- ECB mode (for example `aes-128-ecb`) is FAIL under CRYPTO-C6.\n" +
+    "- A database query such as `WHERE password = $1` is not a hashing failure by itself. Without explicit evidence of plaintext storage or missing hashing, that criterion is PASS or NOT_VERIFIED.\n" +
+    "- Non-security hashing: do not flag MD5 or SHA-1 used for HTTP ETags, cache keys, content identifiers or non-security checksums when the surrounding code clearly shows that integrity, authenticity, password protection, signatures and collision resistance are not needed. A name like `checksum` or `etag` is not enough if the logic around it is security-sensitive.\n" +
+    "\n" +
+    "### Not in scope (owned by another check)\n" +
+    "- Hard-coded encryption keys, JWT secrets and API keys: SEC-SECRET-001.\n" +
+    "\n" +
+    "### Severity\n" +
+    "- General-purpose or deprecated hashes for passwords (CRYPTO-C2): critical.\n" +
+    "- Weak or deprecated ciphers (DES, 3DES, RC4) for encryption (CRYPTO-C1): critical.",
 };

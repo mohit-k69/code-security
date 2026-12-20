@@ -3,7 +3,7 @@ import type { ReviewSpecification } from "./ReviewSpecification.ts";
 export const FilePathSecuritySpec: ReviewSpecification = {
   id: "SEC-FILE-001",
   name: "File & Path Security Review",
-  version: "1.0",
+  version: "1.1",
   category: "file-system",
 
   description:
@@ -117,26 +117,10 @@ export const FilePathSecuritySpec: ReviewSpecification = {
   ],
 
   promptInstruction:
-    "Focus your analysis on the changed files. For each criterion, determine " +
-    "whether the code introduces, modifies, or fails to address the file/path security concern.\n\n" +
-
-    "### Finding Requirements\n\n" +
-    "Every finding MUST include:\n" +
-    "1. **criterionId** — The exact criterion ID (FILE-C1 through FILE-C6) this finding relates to.\n" +
-    "2. **evidence** — At least one evidence entry with the exact file path, line number, " +
-    "and code snippet from the provided context. Never fabricate evidence.\n" +
-    "3. **risk** — A clear description of the security risk (e.g., 'Concatenating user input into " +
-    "fs.readFile allows attackers to read arbitrary files like /etc/passwd').\n" +
-    "4. **remediation** — A concrete, implementable fix.\n\n" +
-
-    "### Verdict Assignment Rules\n\n" +
-    "- Report each distinct issue as a separate finding.\n" +
-    "- Distinguish between trusted server-controlled paths (e.g., `require('./config/' + env)`) and " +
-    "user-controlled paths (`req.query.file`). Only flag user-controlled paths.\n" +
-    "- Unsafe path concatenation leading to Path Traversal (FILE-C1) is a **FAIL** and a critical vulnerability.\n" +
-    "- If a concrete path-traversal defense (e.g., `path.basename()`) safely validates a user-controlled path, evaluate as **PASS**. Do not downgrade to NOT_VERIFIED due to missing authorization logic if the path handling itself is visibly secure.\n" +
-    "- Archive extraction lacking path boundary checks (Zip Slip, FILE-C5) is a **FAIL**.\n" +
-    "- Trusting user-provided filenames during upload/save operations without sanitization or randomization " +
-    "risks file overwrites (FILE-C4) and is a **FAIL**.\n" +
-    "- Never infer filesystem vulnerabilities without explicit code evidence.",
+    "### Rules\n" +
+    "- Flag only user-controlled paths (`req.query.file`), never trusted server-controlled ones (`require('./config/' + env)`).\n" +
+    "- Unsafe path concatenation that allows path traversal (FILE-C1) is FAIL, critical.\n" +
+    "- When a concrete defence (for example `path.basename()`) safely handles a user-controlled path, return PASS. Do not downgrade to NOT_VERIFIED because authorization logic is missing when the path handling itself is visibly safe.\n" +
+    "- Archive extraction without path boundary checks (Zip Slip, FILE-C5) is FAIL.\n" +
+    "- Saving uploads under user-provided filenames without sanitizing or randomizing them risks overwrites (FILE-C4) and is FAIL.",
 };

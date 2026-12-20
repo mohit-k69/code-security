@@ -3,7 +3,7 @@ import type { ReviewSpecification } from "./ReviewSpecification.ts";
 export const SecurityConfigurationSpec: ReviewSpecification = {
   id: "SEC-CONFIG-001",
   name: "Security Configuration Review",
-  version: "1.0",
+  version: "1.1",
   category: "security-configuration",
 
   description:
@@ -119,30 +119,11 @@ export const SecurityConfigurationSpec: ReviewSpecification = {
   ],
 
   promptInstruction:
-    "Focus your analysis on the changed files. For each criterion, determine " +
-    "whether the code introduces, modifies, or fails to address the security configuration concern.\n\n" +
-
-    "### Finding Requirements\n\n" +
-    "Every finding MUST include:\n" +
-    "1. **criterionId** — The exact criterion ID (CONFIG-C1 through CONFIG-C6) this finding relates to.\n" +
-    "2. **evidence** — At least one evidence entry with the exact file path, line number, " +
-    "and code snippet from the provided context. Never fabricate evidence.\n" +
-    "3. **risk** — A clear description of the security risk (e.g., 'Wildcard CORS on authenticated " +
-    "endpoints allows malicious sites to perform Cross-Site Request Forgery (CSRF)').\n" +
-    "4. **remediation** — A concrete, implementable fix.\n\n" +
-
-    "### Analysis Priorities\n\n" +
-    "- Setting CORS `origin: '*'` with `credentials: true` (CONFIG-C2) is a **FAIL** and a critical vulnerability.\n" +
-    "- Setting CORS `origin: '*'` without additional sensitive context is **NOT_VERIFIED**, as it lacks enough application context to determine if it is a vulnerability.\n" +
-    "- However, dynamically reflecting `req.headers.origin` blindly (e.g., `req.headers.origin || '*'`) is a **FAIL** under CONFIG-C2 and a critical vulnerability.\n\n" +
-
-    "### Verdict Assignment Rules\n\n" +
-    "- Report each distinct issue as a separate finding.\n" +
-    "- Exposing stack traces or debug mode in production (CONFIG-C4) is a **FAIL**.\n" +
-    "- Explicitly disabling framework CSRF protections (CONFIG-C5) without replacing them " +
-    "with stateless token architectures is a **FAIL**.\n" +
-    "- If security headers or HTTPS enforcement are missing in application code, evaluate " +
-    "if they are likely handled by a reverse proxy. If handled externally, use **NOT_VERIFIED** " +
-    "rather than falsely failing the application logic.\n" +
-    "- Never infer insecure configuration without explicit code evidence.",
+    "### Rules\n" +
+    "- CORS `origin: '*'` together with `credentials: true` (CONFIG-C2) is FAIL, critical.\n" +
+    "- CORS `origin: '*'` with no other sensitive context is NOT_VERIFIED: there is not enough application context to call it a vulnerability.\n" +
+    "- Reflecting `req.headers.origin` without checking it (for example `req.headers.origin || '*'`) is FAIL under CONFIG-C2, critical.\n" +
+    "- Stack traces or debug mode exposed in production (CONFIG-C4) is FAIL.\n" +
+    "- Explicitly disabling framework CSRF protection (CONFIG-C5) without a stateless token design in its place is FAIL.\n" +
+    "- If security headers or HTTPS enforcement are missing from application code and are likely handled by a reverse proxy, return NOT_VERIFIED rather than failing the application code.",
 };

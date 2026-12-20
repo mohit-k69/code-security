@@ -27,6 +27,19 @@ const DEPLOY_CONFIG_FILES =
 /** Supabase SQL: row-level security policies decide who can read and write data. */
 const SUPABASE_SQL = /(^|\/)supabase\/.*\.sql$/;
 
+/** Code that defines a request handler: anyone on the internet can call it. */
+const ROUTE_HANDLER_PATTERNS: RegExp[] = [
+  /\b(app|router|server|api|route)\.(get|post|put|patch|delete|all)\s*\(/,
+  /\bexport\s+(async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE)\b/,
+  /\bexport\s+(const|async\s+function|function)\s+(loader|action)\b/,
+  /\b(Deno\.serve|serve)\s*\(\s*async/,
+  /@(app|router|bp|blueprint)\.(get|post|put|patch|delete|route)\s*\(/,
+  /['"]use server['"]/,
+  /\bexport\s+default\s+(async\s+)?function\s+handler\b/,
+  /\b(NextApiRequest|NextRequest|APIGatewayProxyEvent|HttpRequest)\b/,
+  /@(Get|Post|Put|Patch|Delete|Controller)\s*\(/,
+];
+
 export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
   {
     name: "Authentication",
@@ -89,17 +102,7 @@ export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
       "api", "=routes", "=route", "=router", "controller*", "handler*", "=server", "endpoint*",
       "=functions", "=actions", "webhook*", "resolver*", "graphql", "trpc",
     ],
-    contentPatterns: [
-      /\b(app|router|server|api|route)\.(get|post|put|patch|delete|all)\s*\(/,
-      /\bexport\s+(async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE)\b/,
-      /\bexport\s+(const|async\s+function|function)\s+(loader|action)\b/,
-      /\b(Deno\.serve|serve)\s*\(\s*async/,
-      /@(app|router|bp|blueprint)\.(get|post|put|patch|delete|route)\s*\(/,
-      /['"]use server['"]/,
-      /\bexport\s+default\s+(async\s+)?function\s+handler\b/,
-      /\b(NextApiRequest|NextRequest|APIGatewayProxyEvent|HttpRequest)\b/,
-      /@(Get|Post|Put|Patch|Delete|Controller)\s*\(/,
-    ],
+    contentPatterns: ROUTE_HANDLER_PATTERNS,
     checkpointIds: ["SEC-AUTHZ-001", "SEC-INPUT-001"],
   },
   {
@@ -304,5 +307,31 @@ export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
       /\b(mavenCentral|implementation\s+['"][\w.-]+:[\w.-]+:|maven\s*\{\s*url)/,
     ],
     checkpointIds: ["SEC-SUPPLY-001"],
+  },
+  // ─── Hand-offs ────────────────────────────────────────────────
+  // Each check prompt lists topics it leaves to another check ("not in scope
+  // here, owned by X"). These rules make sure X runs whenever that topic shows
+  // up, so a hand-off never becomes a blind spot.
+  {
+    // Authorization leaves "no login check at all" to Authentication.
+    // Repository scans only, like "Request Handlers": a pasted route is routed on what it does.
+    name: "Hand-off: request handlers need a login check",
+    repoOnly: true,
+    contentPatterns: ROUTE_HANDLER_PATTERNS,
+    checkpointIds: ["SEC-AUTH-001"],
+  },
+  {
+    // Authentication leaves password hashing and timing-safe comparison to Cryptography.
+    name: "Hand-off: password comparison",
+    contentPatterns: [/\bpassw(or)?d\w*\s*(===?|!==?)\s*\S|(===?|!==?)\s*[\w.]*passw(or)?d\b/i],
+    checkpointIds: ["SEC-CRYPTO-001"],
+  },
+  {
+    // Cryptography leaves hard-coded keys to Secrets Management.
+    name: "Hand-off: literal key in a crypto call",
+    contentPatterns: [
+      /\b(createCipheriv|createDecipheriv|createHmac|createSign|importKey|HMAC|AES\.(encrypt|decrypt))\s*\([^)\n]*['"`][^'"`\s]{16,}['"`]/,
+    ],
+    checkpointIds: ["SEC-SECRET-001"],
   },
 ];

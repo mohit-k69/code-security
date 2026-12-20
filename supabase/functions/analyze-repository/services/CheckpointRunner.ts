@@ -23,6 +23,38 @@ import { ProviderError } from "../orchestrator/providers/ProviderError.ts";
 import { SECURITY_REVIEW_FRAMEWORK } from "../prompts/SecurityReviewFramework.ts";
 
 /** Helper to encode ArrayBuffer to hex string */
+type ScanKind = "pr" | "project" | "paste";
+
+/** What the code under review is: a PR's changes, the whole project, or a pasted snippet. */
+export function scanKind(pkg: SanitizedContextPackage): ScanKind {
+  if (pkg.repository.endsWith("paste_snippet")) return "paste";
+  return pkg.prNumber > 0 ? "pr" : "project";
+}
+
+/** The "Scan" section: tells the model what it is looking at, and the rules that differ by scan type. */
+export function describeScan(pkg: SanitizedContextPackage): string {
+  switch (scanKind(pkg)) {
+    case "pr":
+      return `## Scan
+
+**Type:** Pull request #${pkg.prNumber} in ${pkg.repository} (commit ${pkg.commitSha}).
+The changed files are the code under review. Report issues in the changed code.`;
+    case "project":
+      return `## Scan
+
+**Type:** Whole project: the latest code on the default branch of ${pkg.repository} (commit ${pkg.commitSha}).
+There is no diff: every file under review is current code. Report issues anywhere in these files.`;
+    case "paste":
+      return `## Scan
+
+**Type:** Pasted code snippet. A user pasted this code into the app; it is not a whole application.
+- Review what the snippet does. Do not return NOT_VERIFIED merely because it is not the entire application.
+- A small, self-contained, safe snippet is PASS. A clearly vulnerable snippet is FAIL.
+- A partial function (for example \`export const processPayment = ...\`) whose unseen caller might be the security boundary is NOT_VERIFIED.
+- A route or handler without visible authorization logic is not broken access control unless the code directly shows a bypass or a flawed check.`;
+  }
+}
+
 function encodeHex(buffer: ArrayBuffer): string {
   return Array.from(new Uint8Array(buffer))
     .map(b => b.toString(16).padStart(2, '0'))
@@ -184,14 +216,16 @@ export class CheckpointRunner {
     sanitizedPackage: SanitizedContextPackage,
     spec: ReviewSpecification
   ): string {
+    // Rules shared by every check live in SECURITY_REVIEW_FRAMEWORK (the system
+    // prompt). This prompt adds only the check, the scan and the answer format.
 
-    // ── Section 2: Review Specification ───────────────────────────
+    // ── Section 1: Review Specification ──────────────────────────
     const criteriaBlock = spec.criteria.length > 0
       ? `### Evaluation Criteria\n\n| # | Criterion | Description |\n|---|-----------|-------------|\n${spec.criteria.map(c => `| ${c.id} | ${c.name} | ${c.description} |`).join("\n")}\n`
       : "";
 
-    const additionalInstructions = spec.promptInstruction.trim()
-      ? `### Additional Instructions\n\n${spec.promptInstruction.trim()}\n`
+    const checkRules = spec.promptInstruction.trim()
+      ? `### Check-Specific Rules\n\n${spec.promptInstruction.trim()}\n`
       : "";
 
     const specSection = `
@@ -203,11 +237,13 @@ export class CheckpointRunner {
 **Category:** ${spec.category}
 **Description:** ${spec.description}
 
-${criteriaBlock}${additionalInstructions}
+${criteriaBlock}${checkRules}
 `.trim();
 
-    // ── Section 3: Sanitized Context Package ─────────────────────
-    const changedFilesBlock = sanitizedPackage.changedFiles
+    // ── Section 2: Scan and code ─────────────────────────────────
+    const scanSection = describeScan(sanitizedPackage);
+
+    const reviewedFilesBlock = sanitizedPackage.changedFiles
       .map(f => {
         if (f.deleted) return `--- ${f.path} [DELETED] ---`;
         return `--- ${f.path} ---\n${f.content || "(no content)"}`;
@@ -220,119 +256,54 @@ ${criteriaBlock}${additionalInstructions}
           .join("\n\n")
       : "(no dependency files)";
 
-    const isPasteCode = sanitizedPackage.repository.endsWith("paste_snippet");
-    const pasteCodeOverride = isPasteCode ? `
-## Paste Code Specific Verdict Rules
-
-You are analyzing a standalone code snippet pasted by a user, not a full repository. Override the standard framework verdict semantics with the following:
-
-- **PASS**: Use PASS when the provided pasted code contains no demonstrated security vulnerability and the relevant security behavior can reasonably be evaluated from the supplied code. 
-  IMPORTANT: If the pasted code contains no functionality relevant to a checkpoint's security domain, that checkpoint must return PASS, not NOT_VERIFIED.
-- **FAIL**: Use FAIL when the pasted code contains concrete evidence of a security vulnerability.
-- **NOT_VERIFIED**: Use NOT_VERIFIED only when the pasted code contains security-sensitive behavior where an important security property genuinely depends on missing code, configuration, infrastructure, middleware, or downstream implementation. Do not use NOT_VERIFIED merely because the pasted snippet is not the entire application.
-
-**Opaque/Unseen Implementation Rule:**
-When a security-critical property is delegated to an unseen/opaque implementation, you MUST NOT assume that implementation is secure. Examples include:
-- unseen authentication/authorization functions
-- imported security helpers whose implementation is not provided
-- opaque middleware when its relevant security behavior cannot be verified
-- external payment/security services whose security behavior is not visible
-- custom wrappers whose validation/authentication behavior cannot be inspected
-
-If the supplied snippet contains no independently visible unsafe behavior, but correctness of the security property depends on such unseen implementation, return NOT_VERIFIED rather than PASS. However, do NOT turn every imported function, middleware, ORM, library, or helper into NOT_VERIFIED. If the snippet itself provides sufficient visible evidence that the relevant security property is safely enforced, return PASS.
-
-When you apply this opaque implementation rule and return NOT_VERIFIED because a security-critical implementation is delegated to an unseen/opaque implementation:
-1. verdict MUST be NOT_VERIFIED.
-2. applicability MUST be APPLICABLE.
-3. Do NOT use NOT_APPLICABLE merely because the implementation is unseen.
-4. NOT_APPLICABLE should mean the checkpoint's security property genuinely does not apply to the supplied code.
-5. UNKNOWN should not be used when the opaque implementation rule clearly applies; use APPLICABLE + NOT_VERIFIED.
-
-**Authentication & Authorization Context:**
-Only report vulnerabilities that are directly proven by the supplied code. Do not infer missing authentication, authorization, middleware, database constraints, infrastructure, or runtime behavior.
-When a route or handler definition is present without explicit authorization logic, do not infer broken access control or BUSINESS_LOGIC_FLAW unless the code directly demonstrates an explicit security bypass or flawed check.
-Preserve NOT_VERIFIED for genuinely delegated security boundaries where a standard/explicit middleware or security abstraction is visible but its implementation is unseen, OR for partial function snippets (e.g. export const processPayment) where the unseen calling context might be the security boundary.
-
-Example:
-- Small, self-contained safe snippet → PASS
-- Clearly vulnerable snippet → FAIL
-- Security-sensitive partial snippet where an important control depends on unseen code → NOT_VERIFIED
-` : "";
-
     const contextSection = `
-${pasteCodeOverride}
-## Pull Request Context
+${scanSection}
 
-**Repository:** ${sanitizedPackage.repository}
-**Pull Request:** #${sanitizedPackage.prNumber}
-**Commit:** ${sanitizedPackage.commitSha}
+### ${scanKind(sanitizedPackage) === "pr" ? "Changed Files" : "Files Under Review"}
 
-### Changed Files
+${reviewedFilesBlock}
 
-${changedFilesBlock}
-
-### Dependency Files (for context only)
+### Dependency Files (context only)
 
 ${dependencyBlock}
 `.trim();
 
+    // ── Section 3: Required Output JSON Schema ───────────────────
     const allowedClasses = Object.values(VulnerabilityClass).join(", ");
-
-    // ── Section 4: Required Output JSON Schema ───────────────────
     const outputSchemaSection = `
 ## Required Output JSON Schema
 
-You MUST respond with valid JSON matching this exact schema. Do not include any text outside the JSON object.
+Respond with one JSON object matching this schema and nothing else: no text before or after it, no code fence.
 
 {
   "verdict": "PASS" | "FAIL" | "NOT_VERIFIED",
   "applicability": "APPLICABLE" | "NOT_APPLICABLE",
   "confidence": <number between 0.0 and 1.0>,
-  "summary": "<one paragraph summarizing your assessment>",
+  "summary": "<one paragraph: what you checked, what you found, and anything you could not verify>",
   "findings": [
     {
-      "criterionId": "<the ID of the specific evaluation criterion this finding relates to, e.g. AUTH-C1>",
-      "vulnerabilityClass": "<MUST be exactly one of: ${allowedClasses}>",
-      "cwes": ["<CWE-798>", "<CWE-20>"], // array of strings, or [] if unable to map confidently
+      "criterionId": "<exact criterion ID from the specification, e.g. ${spec.criteria[0]?.id ?? "AUTH-C1"}>",
+      "vulnerabilityClass": "<exactly one of: ${allowedClasses}>",
+      "cwes": ["<CWE-ID>"], // CWE IDs as strings, or [] if none maps with confidence
       "primaryLocation": {
-        "file": "<file path containing the vulnerability root cause>",
+        "file": "<file path of the root cause>",
         "line": <line number>
       },
       "title": "<short title>",
       "severity": "critical" | "warning" | "info",
-      "description": "<detailed description of the issue>",
-      "suggestion": "<actionable fix>",
+      "description": "<what is wrong and the concrete risk>",
+      "suggestion": "<concrete, implementable fix>",
       "evidence": [
         {
           "file": "<file path>",
           "line": <line number>,
-          "snippet": "<relevant code>",
-          "explanation": "<why this is evidence>"
+          "snippet": "<relevant code, secrets redacted>",
+          "explanation": "<why this proves the issue>"
         }
       ]
     }
   ]
 }
-
-If no issues are found, return verdict "PASS" with an empty findings array.
-If you cannot determine the result due to missing/unseen code, return verdict "NOT_VERIFIED" with an empty findings array. Do not generate speculative or informational findings for security controls that are simply not visible.
-Determine applicability from explicit security-sensitive logic present in the supplied code.
-Merely using Express, defining generic routes, creating a router, starting an HTTP server, or importing a framework does not make a security domain applicable.
-Examples:
-- app.listen() alone -> not Security Configuration applicable.
-- express.Router() alone -> not Authentication/Session applicable.
-- A database query alone -> not Authorization applicable unless authorization-related logic is actually present.
-- Explicit CORS/security headers/TLS/cookie security/auth middleware/JWT/session logic -> potentially applicable.
-Evaluate only the security behavior explicitly visible in the snippet.
-
-1. FAIL: If the visible code contains unsafe implementation (for example missing expirations, trusting client-controlled identities, missing credential checks, or other explicitly unsafe behavior), flag it. Do not assume unseen code provides protection against a visible flaw.
-
-2. PASS: If the visible code demonstrates a security control that is safe and sufficiently verifiable from the shown implementation, return PASS. Do not return NOT_VERIFIED merely because the snippet covers only one phase of a larger lifecycle. When a checkpoint contains multiple criteria, evaluate only criteria for which the snippet contains relevant code. If every applicable criterion can be positively verified as PASS and no applicable criterion is FAIL or NOT_VERIFIED, the checkpoint verdict MUST be PASS. Treat a criterion as applicable only if the snippet explicitly demonstrates behavior or functionality relevant to it. Do not require unrelated lifecycle phases to be verified if they are not represented in the snippet. However, if a criterion is directly relevant to the visible behavior, and its correctness genuinely depends on unseen code, you must evaluate that criterion as NOT_VERIFIED. Never convert an actual FAIL into PASS.
-
-3. NOT_VERIFIED: Return NOT_VERIFIED only when there is no visible unsafe behavior AND the core security property being evaluated is entirely delegated to an opaque or unseen implementation, leaving no concrete security behavior to verify.
-
-Do not treat ordinary use of a known library/API as automatically opaque when the security-relevant behavior and parameters are visible.
-If no relevant security-sensitive logic is explicitly present, return "NOT_APPLICABLE".
 `.trim();
 
     return [
@@ -369,10 +340,10 @@ If no relevant security-sensitive logic is explicitly present, return "NOT_APPLI
     // 1. Parse JSON
     let parsed: any;
     try {
-      const cleanText = rawText.replace(/^\\s*```json/i, '').replace(/```\\s*$/, '').trim();
+      const cleanText = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
       parsed = JSON.parse(cleanText);
     } catch {
-      throw new Error(`LLM response is not valid JSON: \${rawText.slice(0, 200)}`);
+      throw new Error(`LLM response is not valid JSON: ${rawText.slice(0, 200)}`);
     }
 
     // 2. Validate verdict
@@ -389,7 +360,7 @@ If no relevant security-sensitive logic is explicitly present, return "NOT_APPLI
 
     // 3. Validate confidence
     if (typeof parsed.confidence !== "number" || parsed.confidence < 0 || parsed.confidence > 1) {
-      throw new Error(`Invalid confidence. Expected 0.0–1.0, got: \${parsed.confidence}`);
+      throw new Error(`Invalid confidence. Expected 0.0–1.0, got: ${parsed.confidence}`);
     }
 
     // 4. Validate summary
@@ -409,31 +380,31 @@ If no relevant security-sensitive logic is explicitly present, return "NOT_APPLI
 
     for (let i = 0; i < parsed.findings.length; i++) {
       const f = parsed.findings[i];
-      const prefix = `findings[\${i}]`;
+      const prefix = `findings[${i}]`;
 
       if (typeof f.criterionId !== "string" || f.criterionId.trim().length === 0) {
-        throw new Error(`\${prefix}: missing or empty criterionId.`);
+        throw new Error(`${prefix}: missing or empty criterionId.`);
       }
       
       if (!allowedClasses.includes(f.vulnerabilityClass)) {
-        throw new Error(`\${prefix}: invalid vulnerabilityClass "\${f.vulnerabilityClass}". Must be one of: \${allowedClasses.join(", ")}`);
+        throw new Error(`${prefix}: invalid vulnerabilityClass "${f.vulnerabilityClass}". Must be one of: ${allowedClasses.join(", ")}`);
       }
 
       if (!f.primaryLocation || typeof f.primaryLocation.file !== "string" || typeof f.primaryLocation.line !== "number") {
-        throw new Error(`\${prefix}: missing or invalid primaryLocation. Requires file (string) and line (number).`);
+        throw new Error(`${prefix}: missing or invalid primaryLocation. Requires file (string) and line (number).`);
       }
 
       if (typeof f.title !== "string" || f.title.trim().length === 0) {
-        throw new Error(`\${prefix}: missing or empty title.`);
+        throw new Error(`${prefix}: missing or empty title.`);
       }
       if (!validSeverities.includes(f.severity)) {
-        throw new Error(`\${prefix}: invalid severity "\${f.severity}".`);
+        throw new Error(`${prefix}: invalid severity "${f.severity}".`);
       }
       if (typeof f.description !== "string" || f.description.trim().length === 0) {
-        throw new Error(`\${prefix}: missing or empty description.`);
+        throw new Error(`${prefix}: missing or empty description.`);
       }
       if (typeof f.suggestion !== "string" || f.suggestion.trim().length === 0) {
-        throw new Error(`\${prefix}: missing or empty suggestion.`);
+        throw new Error(`${prefix}: missing or empty suggestion.`);
       }
 
       // Validate evidence array
@@ -441,19 +412,19 @@ If no relevant security-sensitive logic is explicitly present, return "NOT_APPLI
       if (Array.isArray(f.evidence)) {
         for (let j = 0; j < f.evidence.length; j++) {
           const e = f.evidence[j];
-          const ePrefix = `\${prefix}.evidence[\${j}]`;
+          const ePrefix = `${prefix}.evidence[${j}]`;
 
           if (typeof e.file !== "string") {
-            throw new Error(`\${ePrefix}: missing file path.`);
+            throw new Error(`${ePrefix}: missing file path.`);
           }
           if (typeof e.line !== "number") {
-            throw new Error(`\${ePrefix}: missing or invalid line number.`);
+            throw new Error(`${ePrefix}: missing or invalid line number.`);
           }
           if (typeof e.snippet !== "string") {
-            throw new Error(`\${ePrefix}: missing snippet.`);
+            throw new Error(`${ePrefix}: missing snippet.`);
           }
           if (typeof e.explanation !== "string") {
-            throw new Error(`\${ePrefix}: missing explanation.`);
+            throw new Error(`${ePrefix}: missing explanation.`);
           }
 
           validatedEvidence.push({
@@ -520,7 +491,7 @@ If no relevant security-sensitive logic is explicitly present, return "NOT_APPLI
       verdict: "NOT_VERIFIED",
       applicability: "UNKNOWN",
       confidence: 0,
-      summary: `Checkpoint failed: \${message}`,
+      summary: `Checkpoint failed: ${message}`,
       findings: [],
       status: "error",
       error: message,

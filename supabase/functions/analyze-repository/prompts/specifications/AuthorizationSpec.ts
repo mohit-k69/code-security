@@ -13,7 +13,7 @@ import type { ReviewSpecification } from "./ReviewSpecification.ts";
 export const AuthorizationSpec: ReviewSpecification = {
   id: "SEC-AUTHZ-001",
   name: "Authorization Review",
-  version: "1.0",
+  version: "1.1",
   category: "authorization",
 
   description:
@@ -174,58 +174,27 @@ export const AuthorizationSpec: ReviewSpecification = {
   ],
 
   promptInstruction:
-    "Focus your analysis on the changed files. For each criterion, determine " +
-    "whether the code introduces, modifies, or fails to address the authorization concern.\n\n" +
-
-    "### Finding Requirements\n\n" +
-    "Every finding MUST include:\n" +
-    "1. **criterionId** — The exact criterion ID (AUTHZ-C1 through AUTHZ-C6) this finding relates to.\n" +
-    "2. **evidence** — At least one evidence entry with the exact file path, line number, " +
-    "and code snippet from the provided context. Never fabricate evidence.\n" +
-    "3. **risk** — A clear description of the security risk (e.g., 'An attacker could access " +
-    "any user\\'s order by changing the order ID in the URL').\n" +
-    "4. **remediation** — A concrete, implementable fix (not generic advice).\n\n" +
-
-    "### Verdict Assignment Rules\n\n" +
-    "- Report each distinct issue as a separate finding.\n" +
-    "- **Deduplication**: If the exact same identical bypass logic or missing authorization check occurs across multiple identical routes or functions, group them into a SINGLE finding with multiple evidence entries. Do not report separate findings for identical copies of the same flaw.\n" +
-    "- A single criterion can have multiple findings if multiple distinct issues exist.\n" +
-    "- If a criterion is not applicable to the changed code (e.g., no admin routes exist " +
-    "in the PR), do not report it as a finding — note its absence in the summary.\n" +
-    "- If a criterion cannot be fully evaluated because required context (middleware, " +
-    "ORM policies, IAM configuration) is missing, use NOT_VERIFIED rather than assumptions.\n" +
-    "- Never infer vulnerabilities without sufficient code evidence. If you suspect an issue " +
-    "but lack evidence, flag it as NOT_VERIFIED with an explanation, not as FAIL.\n" +
-    "- Precedence: If a vulnerability is flagged as a specific flaw such as Mass Assignment (AUTHZ-C4) or IDOR (AUTHZ-C1) on an operation, do not generate redundant findings for missing general authorization (AUTHZ-C2, AUTHZ-C3, or AUTHZ-C6) on the exact same operation.\n\n" +
-
-    "### Analysis Priorities\n\n" +
-    "- IDOR / missing ownership checks (AUTHZ-C1) are almost always **critical** severity.\n" +
-    "- Privilege escalation (AUTHZ-C4) and multi-tenant isolation failures (AUTHZ-C5) " +
-    "are almost always **critical** severity.\n" +
-    "- Missing authorization on a read-only/non-destructive operation is typically **warning**. Do not automatically escalate a read-only operation to critical merely because the data is internal/admin, unless the specification explicitly defines that scenario as critical.\n" +
-    "- Missing authorization on a write/delete/destructive operation is typically **critical**.\n" +
-    "- Bypassing an existing authentication/authorization guard (AUTH_BYPASS) or Privilege Escalation (AUTHZ-C4) is **critical** regardless of whether it is a read or write operation.\n" +
-    "- **CRITICAL VULNERABILITY CLASS CONSTRAINT**: The ONLY permitted vulnerability classes for this checkpoint are `BUSINESS_LOGIC_FLAW` and `AUTH_BYPASS`. You MUST NOT output `AUTHORIZATION_FAILURE`, `IDOR`, or any other custom class.\n" +
-    "- For IDOR (AUTHZ-C1), client-controlled object identifiers, missing ownership checks, or access to another user's resources, you MUST use BUSINESS_LOGIC_FLAW. Do NOT map these to AUTH_BYPASS even if server-side enforcement is missing.\n" +
-    "- For Privilege escalation (AUTHZ-C4) OR mass assignment, you MUST use BUSINESS_LOGIC_FLAW.\n" +
-    "- For completely missing server-side authorization enforcement (AUTHZ-C2) like client-side only checks, use BUSINESS_LOGIC_FLAW.\n" +
-    "- For missing role/admin authorization guards (AUTHZ-C3) on an admin route, or bypassing an existing authentication/authorization guard, use AUTH_BYPASS.\n" +
-    "- **CRITICAL**: Do NOT evaluate JWT creation/signing, missing JWT expiration, or JWT validation logic here. All JWT issues are strictly handled by SEC-SESSION-001.\n" +
-    "- Reserve AUTH_BYPASS for cases where authentication or an existing authorization control is directly bypassed or circumvented.\n" +
-    "- **Deduplication**: Do NOT flag a database query as an authorization failure (e.g. IDOR) if the query is just retrieving a user by token or ID for authentication/session purposes, unless explicit missing enforcement is evident.\n" +
-    "- **NOT_VERIFIED vs PASS**: If a middleware with a name suggesting authentication/authorization (like `requireAdmin`, `checkAuth`, `isAuthenticated`) is explicitly applied to the route in the snippet, you MUST return PASS for the respective criteria, not NOT_VERIFIED.\n\n" +
-
-    "### Authorization Evaluation Rules\n\n" +
-    "- Only report vulnerabilities that are directly proven by the supplied code. Do not infer missing authentication, authorization, middleware, database constraints, infrastructure, or runtime behavior on partial helper snippets.\n" +
-    "- When an API endpoint or route definition (e.g. `/api/profile`, `app.post`, `router.put`) is visible and directly uses client-controlled identifiers (e.g. `req.body.userId`) to access, update, or mutate user records without any authorization or ownership check, report a **FAIL** (AUTHZ-C1, `BUSINESS_LOGIC_FLAW`).\n" +
-    "- You must verify that the authorization check happens **before** the sensitive action. A check-then-act race condition or an action followed by a check is a **FAIL**.\n\n" +
-
-    "### Authorization vs Authentication\n\n" +
-    "This checkpoint evaluates AUTHORIZATION (what an authenticated user can do), " +
-    "not AUTHENTICATION (whether the user is who they claim to be). If an endpoint " +
-    "lacks authentication entirely, that is an authentication finding (SEC-AUTH-001), " +
-    "not an authorization finding. However, if an endpoint authenticates the user but " +
-    "does not check whether that user is authorized for the specific action, that IS " +
-    "an authorization finding for this checkpoint.\n" +
-    "- **CRITICAL EXCEPTION**: Do not flag login, registration, password reset, or token issuance endpoints (e.g., `/login`, `/register`, `/token`) for missing authorization, as these are inherently unauthenticated operations evaluated by the Authentication Review.",
+    "### Rules\n" +
+    "- This check judges what a logged-in user may do (authorization), not who the user is (authentication). An endpoint with no login check at all is an authentication finding (SEC-AUTH-001). An endpoint that identifies the user but never checks whether that user may perform this action is an authorization finding here.\n" +
+    "- Do not flag login, registration, password reset or token issuance endpoints (`/login`, `/register`, `/token`) for missing authorization: they are unauthenticated by design.\n" +
+    "- A visible route (`/api/profile`, `app.post`, `router.put`) that uses a client-controlled identifier (`req.body.userId`) to read, update or delete records with no ownership or permission check is FAIL (AUTHZ-C1, `BUSINESS_LOGIC_FLAW`).\n" +
+    "- The check must happen before the sensitive action. An action followed by a check, or a check-then-act race, is FAIL.\n" +
+    "- A query that only loads a user by token or ID for authentication or session purposes is not IDOR, unless missing enforcement is evident.\n" +
+    "- Do not infer missing authorization in a partial helper snippet: report only what the supplied code proves.\n" +
+    "- Precedence: when an operation is reported as a specific flaw (mass assignment AUTHZ-C4, IDOR AUTHZ-C1), do not also report missing general authorization (AUTHZ-C2, AUTHZ-C3, AUTHZ-C6) for the same operation.\n" +
+    "\n" +
+    "### Vulnerability class\n" +
+    "Only `BUSINESS_LOGIC_FLAW` and `AUTH_BYPASS` are allowed for this check; never `AUTHORIZATION_FAILURE`, `IDOR` or any other class.\n" +
+    "- `BUSINESS_LOGIC_FLAW`: IDOR, missing ownership checks and client-controlled object IDs (AUTHZ-C1), even when server-side enforcement is missing; privilege escalation and mass assignment (AUTHZ-C4); authorization enforced only on the client (AUTHZ-C2).\n" +
+    "- `AUTH_BYPASS`: a missing role or admin guard on an admin route (AUTHZ-C3), or bypassing an existing authentication or authorization guard. Reserve it for controls that are directly bypassed.\n" +
+    "\n" +
+    "### Not in scope (owned by another check)\n" +
+    "- JWT creation, signing, expiry and validation: SEC-SESSION-001.\n" +
+    "- An endpoint with no authentication at all: SEC-AUTH-001.\n" +
+    "\n" +
+    "### Severity\n" +
+    "- IDOR or missing ownership checks (AUTHZ-C1), privilege escalation (AUTHZ-C4) and multi-tenant isolation failures (AUTHZ-C5): almost always critical.\n" +
+    "- Missing authorization on a write, delete or other destructive operation: usually critical.\n" +
+    "- Missing authorization on a read-only operation: usually warning. Do not raise it to critical only because the data is internal or admin data, unless a criterion defines that case as critical.\n" +
+    "- Bypassing an existing guard (AUTH_BYPASS) or privilege escalation: critical, for reads and writes alike.",
 };

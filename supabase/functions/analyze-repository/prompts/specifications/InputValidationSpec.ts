@@ -3,7 +3,7 @@ import type { ReviewSpecification } from "./ReviewSpecification.ts";
 export const InputValidationSpec: ReviewSpecification = {
   id: "SEC-INPUT-001",
   name: "Input Validation Review",
-  version: "1.0",
+  version: "1.1",
   category: "input-validation",
 
   description:
@@ -133,33 +133,17 @@ export const InputValidationSpec: ReviewSpecification = {
   ],
 
   promptInstruction:
-    "Focus your analysis on the changed files. For each criterion, determine " +
-    "whether the code introduces, modifies, or fails to address the input validation concern.\n\n" +
-
-    "### Finding Requirements\n\n" +
-    "Every finding MUST include:\n" +
-    "1. **criterionId** — The exact criterion ID (INPUT-C1 through INPUT-C6) this finding relates to.\n" +
-    "2. **evidence** — At least one evidence entry with the exact file path, line number, " +
-    "and code snippet from the provided context. Never fabricate evidence.\n" +
-    "3. **risk** — A clear description of the security risk (e.g., 'Missing length limits " +
-    "can lead to Denial of Service via resource exhaustion').\n" +
-    "4. **remediation** — A concrete, implementable fix (not generic advice).\n\n" +
-
-    "### Verdict Assignment Rules\n\n" +
-    "- Report each distinct issue as a separate finding.\n" +
-    "- A single criterion can have multiple findings if multiple issues exist.\n" +
-    "- If a criterion is not applicable to the changed code (e.g., no file uploads exist, " +
-    "return NOT_VERIFIED for INPUT-C5). Do not report it as a finding — note its absence in the summary.\n" +
-    "- If a criterion cannot be fully evaluated because required context is missing, use " +
-    "NOT_VERIFIED rather than assumptions.\n" +
-    "- Never infer vulnerabilities without sufficient code evidence.\n\n" +
-
-    "### Analysis Priorities\n\n" +
-    "- Unrestricted file uploads (INPUT-C5) are almost always **critical** severity.\n" +
-    "- Client-only validation without backend enforcement (INPUT-C3) is a **FAIL** and " +
-    "typically **critical**.\n" +
-    "- **Specific Vulnerability Classification**: For INPUT-C2 / INPUT-C4, if you identify concrete evidence of a specific attack (such as SQL Injection, Path Traversal, or SSRF), you MUST classify the finding using the specific class (e.g., `SQL_INJECTION`, `PATH_TRAVERSAL`, or `SSRF`). However, for OS Command Injection, you MUST use the generic `INPUT_VALIDATION` class.\n" +
-    "- **CRITICAL LOCATION RULE FOR SSRF**: When reporting a Server-Side Request Forgery (`SSRF`) vulnerability where untrusted user input is passed to an outbound HTTP/network request (e.g., `axios.get(url)`, `axios.post(url)`, `fetch(url)`, `http.get(url)`, `request(url)`), the primary location and evidence MUST point to the actual outbound request sink (e.g., `const response = await axios.get(url);`). You MUST NOT attach the finding to innocent data-flow lines where user input is extracted or assigned (e.g., `const url = req.query.url;`).\n" +
-    "- **Deduplication**: If a specific injection vulnerability (like `SQL_INJECTION`, `PATH_TRAVERSAL`, or `SSRF`) is identified under ANY criterion, it supersedes all other generic missing validation findings for that operation. Do NOT report a redundant `INPUT_VALIDATION` finding under C1, C5, or any other criterion for the exact same input field or operation. Report the specific injection finding EXACTLY ONCE.\n" +
-    "- **NOT_VERIFIED vs PASS**: If explicit defense logic is visible (e.g., path traversal checks like `startsWith(baseDir)`), you MUST return PASS for that criterion, not NOT_VERIFIED.",
+    "### Rules\n" +
+    "- If no file upload exists, INPUT-C5 is NOT_VERIFIED: mention it in the summary, not as a finding.\n" +
+    "- Client-only validation without backend enforcement (INPUT-C3) is FAIL.\n" +
+    "- When explicit defence logic is visible (for example a path traversal check like `startsWith(baseDir)`), that criterion is PASS.\n" +
+    "- Location for SSRF: when user input reaches an outbound request (`axios.get(url)`, `axios.post(url)`, `fetch(url)`, `http.get(url)`, `request(url)`), point primaryLocation and evidence at the request call (`const response = await axios.get(url);`), never at the line that reads or assigns the input (`const url = req.query.url;`).\n" +
+    "- Deduplication: once a specific injection (`SQL_INJECTION`, `PATH_TRAVERSAL`, `SSRF`) is found for an input or operation, report it exactly once and add no generic `INPUT_VALIDATION` finding for the same input or operation under any criterion.\n" +
+    "\n" +
+    "### Vulnerability class\n" +
+    "For INPUT-C2 and INPUT-C4, use the specific class when there is concrete evidence of that attack (`SQL_INJECTION`, `PATH_TRAVERSAL`, `SSRF`). OS command injection uses the generic `INPUT_VALIDATION`.\n" +
+    "\n" +
+    "### Severity\n" +
+    "- Unrestricted file uploads (INPUT-C5): almost always critical.\n" +
+    "- Client-only validation (INPUT-C3): usually critical.",
 };

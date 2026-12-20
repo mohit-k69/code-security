@@ -14,7 +14,7 @@ import type { ReviewSpecification } from "./ReviewSpecification.ts";
 export const AuthenticationSpec: ReviewSpecification = {
   id: "SEC-AUTH-001",
   name: "Authentication Review",
-  version: "2.0",
+  version: "2.1",
   category: "authentication",
 
   description:
@@ -184,11 +184,8 @@ export const AuthenticationSpec: ReviewSpecification = {
         "Session tokens must be cryptographically random and at least 128 bits. " +
         "Cookies carrying session tokens must set HttpOnly, Secure, and SameSite " +
         "flags (SameSite=Lax or Strict). " +
-        "### C1: JWT & SESSION VALIDATION DELEGATION\n" +
-        "- **CRITICAL**: Do NOT evaluate JWT algorithms, missing JWT expiration, or JWT validation logic (like `jwt.decode` vs `jwt.verify`) here. All JWT lifecycle management is strictly delegated to SEC-SESSION-001.\n" +
-        "- If you see `jwt.decode` used, you MUST NOT generate an AUTH_BYPASS or JWT_SECURITY finding. Assume it is verified elsewhere or SEC-SESSION-001 will handle it.\n\n" +
-        "PASS: Sessions are regenerated post-auth; tokens are random and properly flagged. " +
-        "Fetching secrets via `process.env.VAR` is secure.\n" +
+        "JWT signing, expiry and validation are judged by SEC-SESSION-001, not here.\n\n" +
+        "PASS: Sessions are regenerated post-auth; tokens are random and properly flagged.\n" +
         "FAIL: No session regeneration, predictable tokens, missing cookie flags.\n" +
         "NOT_VERIFIED: Session/token creation logic is handled by a framework or " +
         "library not visible in the changed files.",
@@ -241,40 +238,20 @@ export const AuthenticationSpec: ReviewSpecification = {
   ],
 
   promptInstruction:
-    "Focus your analysis on the changed files. For each criterion, determine " +
-    "whether the code introduces, modifies, or fails to address the security concern.\n\n" +
-
-    "### Finding Requirements\n\n" +
-    "Every finding MUST include:\n" +
-    "1. **criterionId** — The exact criterion ID (AUTH-C1 through AUTH-C10) this finding relates to.\n" +
-    "2. **evidence** — At least one evidence entry with the exact file path, line number, " +
-    "and code snippet from the provided context. Never fabricate evidence.\n" +
-    "3. **risk** — A clear description of the security risk this introduces.\n" +
-    "4. **remediation** — A concrete, implementable fix (not generic advice).\n\n" +
-
-    "### Verdict Assignment Rules\n\n" +
-    "- Report each distinct issue as a separate finding.\n" +
-    "- A single criterion can have multiple findings if multiple issues exist.\n" +
-    "- If a criterion is not applicable to the changed code (e.g., no password reset " +
-    "flow exists in the PR), do not report it as a finding — note its absence in the summary.\n" +
-    "- If a criterion cannot be fully evaluated because required context (middleware, " +
-    "configuration, dependency code) is missing, use NOT_VERIFIED rather than making assumptions.\n" +
-    "- Never infer vulnerabilities without sufficient code evidence. If you suspect an issue " +
-    "but lack evidence, flag it as NOT_VERIFIED with an explanation, not as FAIL.\n" +
-    "- **CRITICAL**: You MUST use an exact string from the allowed `vulnerabilityClass` list (e.g., `AUTH_BYPASS`, `BUSINESS_LOGIC_FLAW`, `INSECURE_CONFIGURATION`). Do NOT invent new classes like `INFORMATION_DISCLOSURE` or `SESSION_MANAGEMENT`. Map enumeration/disclosure issues to `BUSINESS_LOGIC_FLAW` or `AUTH_BYPASS`.\n" +
-    "- **CRITICAL**: Do NOT flag hardcoded secrets or passwords here. Secret exposure is strictly evaluated by SEC-SECRET-001.\n" +
-    "- **CRITICAL**: Do NOT evaluate JWT algorithms, missing JWT expiration, or JWT validation logic here. However, if a JWT or session token is issued without checking credentials (missing authentication), it MUST be flagged as AUTH_BYPASS.\n" +
-    "- **CRITICAL**: Do NOT flag generic input validation or missing request-body validation here. Input validation is strictly evaluated by SEC-INPUT-001.\n" +
-    "- **CRITICAL LOCATION RULE FOR AUTH_BYPASS**: When flagging an authentication bypass (AUTH-C3, AUTH-C4, AUTH-C8) where authentication verification is missing or failed (such as creating a session, issuing a token, or completing login without password/credential verification), the primary location and evidence MUST point to the actual authentication decision or privileged action (e.g., `createSessionToken(...)`, `jwt.sign(...)`, `req.session.userId = ...`, `res.json({ token })`). You MUST NOT attach the finding to innocent data-flow lines where user input is extracted (e.g., `const username = req.body.username`) or where user records are queried (e.g., `const user = await getUserByUsername(username)`).\n" +
-    "- **CRITICAL**: Do NOT flag cryptographic failures like timing-attacks or password hashing algorithms here. Cryptography is strictly evaluated by SEC-CRYPTO-001.\n" +
-    "- **CRITICAL**: Do NOT flag a database query (e.g., `WHERE password = $1`) as plaintext password storage or missing hashing unless there is explicit evidence of storing a plaintext password or explicit missing hashing. If it's just a variable binding, you MUST return PASS (do NOT return NOT_VERIFIED).\n" +
-    "- **CRITICAL**: If you see an explicit inline check for session, user ID, or authentication status (e.g., `if (!req.session || !req.session.userId) return res.redirect('/login');`), you MUST consider this a valid authentication check and output PASS. Do NOT return NOT_VERIFIED claiming missing middleware context.\n\n" +
-
-    "### Analysis Priorities\n\n" +
-    "- Prioritize findings by exploitability: critical > warning > info.\n" +
-    "- Authentication bypass (AUTH-C4) and password storage (AUTH-C1) issues are almost " +
-    "always critical severity.\n" +
-    "- Information disclosure (AUTH-C10) issues are typically warning severity unless they " +
-    "enable direct account enumeration at scale.\n" +
-    "- Missing best practices that have mitigating controls are typically info severity.",
+    "### Rules\n" +
+    "- If a JWT or session token is issued without checking credentials (missing authentication), report it here as AUTH_BYPASS.\n" +
+    "- Location for AUTH_BYPASS (AUTH-C3, AUTH-C4, AUTH-C8): when login, a session or a token is completed without verifying the password or credential, point primaryLocation and evidence at the authentication decision or privileged action (`createSessionToken(...)`, `jwt.sign(...)`, `req.session.userId = ...`, `res.json({ token })`). Never point it at lines that only read input (`const username = req.body.username`) or look up a user (`const user = await getUserByUsername(username)`).\n" +
+    "- A database query such as `WHERE password = $1` is not plaintext password storage or missing hashing by itself. Without explicit evidence of storing a plaintext password, that criterion is PASS, not NOT_VERIFIED.\n" +
+    "- Use only allowed classes (for example `AUTH_BYPASS`, `BUSINESS_LOGIC_FLAW`, `INSECURE_CONFIGURATION`). Map user enumeration and information disclosure to `BUSINESS_LOGIC_FLAW` or `AUTH_BYPASS`; never invent classes such as `INFORMATION_DISCLOSURE` or `SESSION_MANAGEMENT`.\n" +
+    "\n" +
+    "### Not in scope (owned by another check)\n" +
+    "- JWT algorithms, expiry and validation, including `jwt.decode` vs `jwt.verify`: SEC-SESSION-001. Do not report `jwt.decode` here as AUTH_BYPASS or JWT_SECURITY.\n" +
+    "- Hard-coded secrets and passwords: SEC-SECRET-001.\n" +
+    "- Password hashing algorithms, salts and timing-safe comparison: SEC-CRYPTO-001.\n" +
+    "- Generic input and request-body validation: SEC-INPUT-001.\n" +
+    "\n" +
+    "### Severity\n" +
+    "- Authentication bypass (AUTH-C4) and plaintext password storage (AUTH-C1) are almost always critical.\n" +
+    "- Information disclosure (AUTH-C10) is usually warning, unless it enables account enumeration at scale.\n" +
+    "- A missing best practice with a mitigating control is usually info.",
 };

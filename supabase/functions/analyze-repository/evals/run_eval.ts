@@ -1,67 +1,98 @@
 // ─── AI Eval Runner Script ─────────────────────────────────────────
-// CLI script to execute the EvalRunner against a dataset.
+// Runs the eval datasets against the real model and prints a score per check,
+// so a prompt change can be compared with the version before it.
 //
-// Usage:
-//   GEMINI_API_KEY=<key> deno run --allow-net --allow-env supabase/functions/analyze-repository/evals/run_eval.ts
+// Uses the same provider and model as production (OpenRouter + STANDARD_MODEL)
+// unless told otherwise. Every scenario is one AI call, so a full run costs
+// about 275 calls.
+//
+//   OPENROUTER_API_KEY=... EVAL_MODEL=<model> \
+//     deno run -A evals/run_eval.ts [--only SEC-AUTH-001,SEC-XSS-001] [--out report.json] [--concurrency 4]
+//
+// Model: EVAL_MODEL, else STANDARD_MODEL, else LLM_MODEL (the production names).
+// Provider: EVAL_PROVIDER=gemini uses GeminiProvider with GEMINI_API_KEY instead.
+//
+// To compare with an earlier prompt version, check that version out in a git
+// worktree, copy this file and EvalRunner.ts into it, and run both with the
+// same model.
 
 import { EvalRunner } from "./EvalRunner.ts";
-import { SecretsManagementEvalDataset } from "./datasets/SecretsManagementEvalDataset.ts";
-import { SecretsManagementSpec } from "../prompts/specifications/SecretsManagementSpec.ts";
+import type { EvalReport } from "./types.ts";
 import { SECURITY_REVIEW_FRAMEWORK, FRAMEWORK_VERSION } from "../prompts/SecurityReviewFramework.ts";
+import { CHECKPOINT_REGISTRY } from "../orchestrator/registry/CheckpointRegistry.ts";
+import { OpenRouterProvider } from "../orchestrator/providers/OpenRouterProvider.ts";
 import { GeminiProvider } from "../orchestrator/providers/GeminiProvider.ts";
+import { ROUTING_DATASETS } from "./routing_benchmark.ts";
+
+function flag(name: string): string | undefined {
+  const i = Deno.args.indexOf(`--${name}`);
+  return i >= 0 ? Deno.args[i + 1] : undefined;
+}
 
 async function main() {
-  console.log("═══════════════════════════════════════════════════");
-  console.log("  AI Eval Runner");
-  console.log("═══════════════════════════════════════════════════\n");
-
-  const apiKey = Deno.env.get("GEMINI_API_KEY");
-  if (!apiKey) {
-    console.error("❌ GEMINI_API_KEY is not set. Cannot run evaluation.");
+  const providerName = (Deno.env.get("EVAL_PROVIDER") || "openrouter").toLowerCase();
+  const model = Deno.env.get("EVAL_MODEL") || Deno.env.get("STANDARD_MODEL") || Deno.env.get("LLM_MODEL")
+    || (providerName === "gemini" ? "gemini-2.0-flash" : undefined);
+  if (!model) {
+    console.error("❌ Set EVAL_MODEL (or STANDARD_MODEL) to the model production uses.");
+    Deno.exit(1);
+  }
+  const keyName = providerName === "gemini" ? "GEMINI_API_KEY" : "OPENROUTER_API_KEY";
+  if (!Deno.env.get(keyName)) {
+    console.error(`❌ ${keyName} is not set. Cannot run evaluation.`);
     Deno.exit(1);
   }
 
-  const model = Deno.env.get("GEMINI_MODEL") || "gemini-2.0-flash";
-  console.log(`🔧 Model:     ${model}`);
-  console.log(`📋 Framework: v${FRAMEWORK_VERSION}`);
-  console.log(`📊 Dataset:   ${SecretsManagementEvalDataset.checkpointId} (v${SecretsManagementEvalDataset.version})`);
-  console.log(`📝 Scenarios: ${SecretsManagementEvalDataset.scenarios.length}`);
-  console.log("\n⏳ Starting evaluation run...\n");
+  const only = flag("only")?.split(",").map((s) => s.trim()).filter(Boolean);
+  const out = flag("out");
+  const concurrency = Number(flag("concurrency") ?? 4);
 
-  const provider = new GeminiProvider(model);
+  const specs = new Map(CHECKPOINT_REGISTRY.map((c) => [c.spec.id, c.spec]));
+  const datasets = ROUTING_DATASETS.filter((d) => !only || only.includes(d.checkpointId));
+  if (datasets.length === 0) {
+    console.error(`❌ No dataset matches --only ${only?.join(",")}`);
+    Deno.exit(1);
+  }
+
+  console.log(`🔧 Provider: ${providerName}  Model: ${model}  Framework: v${FRAMEWORK_VERSION}  Concurrency: ${concurrency}`);
+  console.log(`📊 Datasets: ${datasets.map((d) => `${d.checkpointId} (${d.scenarios.length})`).join(", ")}\n`);
+
+  const provider = providerName === "gemini" ? new GeminiProvider(model) : new OpenRouterProvider(model);
   const runner = new EvalRunner(provider);
-  const report = await runner.runEvaluation(
-    SecretsManagementEvalDataset,
-    SECURITY_REVIEW_FRAMEWORK,
-    SecretsManagementSpec
-  );
+  const reports: EvalReport[] = [];
+  for (const dataset of datasets) {
+    const spec = specs.get(dataset.checkpointId);
+    if (!spec) {
+      console.error(`⚠️  No check registered for ${dataset.checkpointId}; skipped.`);
+      continue;
+    }
+    const report = await runner.runEvaluation(dataset, SECURITY_REVIEW_FRAMEWORK, spec, { concurrency, model });
+    (report as any).specVersion = spec.version;
+    reports.push(report);
+  }
 
-  console.log("\n═══════════════════════════════════════════════════");
-  console.log("  Evaluation Report");
-  console.log("═══════════════════════════════════════════════════\n");
-
-  console.log(`  Overall Accuracy:    ${report.metrics.detectionAccuracy.toFixed(1)}%`);
-  console.log(`  Verdict Match:       ${report.metrics.verdictAccuracy.toFixed(1)}%`);
-  console.log(`  Grounding Score:     ${report.metrics.averageGroundingAccuracy.toFixed(1)}%`);
-  console.log(`  Total FP / FN:       ${report.metrics.totalFalsePositives} / ${report.metrics.totalFalseNegatives}`);
-  console.log(`  Avg Execution Time:  ${Math.round(report.metrics.averageExecutionTimeMs)}ms`);
-  
-  console.log("\n─── Scenario Breakdown ────────────────────────────\n");
-  
-  for (const s of report.scenarioResults) {
-    const status = s.success ? "✅ PASS" : "❌ FAIL";
-    console.log(`  ${status} | ${s.scenarioId} | V: ${s.actualVerdict} (Expected ${s.expectedVerdict}) | FP: ${s.falsePositives} | FN: ${s.falseNegatives} | Grounding: ${s.groundingScore.toFixed(0)}%`);
-    if (s.error) {
-      console.log(`           ERROR: ${s.error}`);
+  console.log("\n─── Scenario misses ────────────────────────────────\n");
+  for (const r of reports) {
+    for (const s of r.scenarioResults.filter((x) => !x.success)) {
+      console.log(`  ${s.scenarioId.padEnd(16)} verdict ${s.actualVerdict} (expected ${s.expectedVerdict})  FP ${s.falsePositives}  FN ${s.falseNegatives}${s.error ? `  ERROR: ${s.error.slice(0, 120)}` : ""}`);
     }
   }
 
-  console.log("\n═══════════════════════════════════════════════════\n");
+  console.log("\n─── Score per check ────────────────────────────────\n");
+  console.log("  check            spec  scenarios  passed  verdict%  FP  FN  errors");
+  let total = 0, passed = 0, verdicts = 0, fp = 0, fn = 0, errors = 0;
+  for (const r of reports) {
+    const m = r.metrics;
+    const errs = r.scenarioResults.filter((s) => s.error).length;
+    total += m.totalScenarios; passed += m.passedScenarios; fp += m.totalFalsePositives; fn += m.totalFalseNegatives; errors += errs;
+    verdicts += r.scenarioResults.filter((s) => s.verdictMatch).length;
+    console.log(`  ${r.datasetId.padEnd(16)} ${String((r as any).specVersion).padEnd(5)} ${String(m.totalScenarios).padStart(9)}  ${String(m.passedScenarios).padStart(6)}  ${m.verdictAccuracy.toFixed(0).padStart(7)}%  ${String(m.totalFalsePositives).padStart(2)}  ${String(m.totalFalseNegatives).padStart(2)}  ${String(errs).padStart(6)}`);
+  }
+  console.log(`  ${"TOTAL".padEnd(22)} ${String(total).padStart(9)}  ${String(passed).padStart(6)}  ${(total ? (verdicts / total) * 100 : 0).toFixed(0).padStart(7)}%  ${String(fp).padStart(2)}  ${String(fn).padStart(2)}  ${String(errors).padStart(6)}`);
 
-  // Output full report to a file could be added here
-  
-  if (report.metrics.failedScenarios > 0) {
-    Deno.exit(1);
+  if (out) {
+    await Deno.writeTextFile(out, JSON.stringify({ model, provider: providerName, framework: FRAMEWORK_VERSION, reports }, null, 2));
+    console.log(`\n📝 Full report: ${out}`);
   }
 }
 

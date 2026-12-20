@@ -3,7 +3,7 @@ import type { ReviewSpecification } from "./ReviewSpecification.ts";
 export const DependencySupplyChainSpec: ReviewSpecification = {
   id: "SEC-SUPPLY-001",
   name: "Dependency & Supply Chain Security Review",
-  version: "1.0",
+  version: "1.1",
   category: "supply-chain",
 
   description:
@@ -107,23 +107,10 @@ export const DependencySupplyChainSpec: ReviewSpecification = {
   ],
 
   promptInstruction:
-    "Focus your analysis on the changed files. For each criterion, determine " +
-    "whether the code introduces, modifies, or fails to address the supply chain concern.\n\n" +
-
-    "### Finding Requirements\n\n" +
-    "Every finding MUST include:\n" +
-    "1. **criterionId** — The exact criterion ID (SUPPLY-C1 through SUPPLY-C6) this finding relates to.\n" +
-    "2. **evidence** — At least one evidence entry with the exact file path, line number, " +
-    "and code snippet from the provided context. Never fabricate evidence.\n" +
-    "3. **risk** — A clear description of the security risk (e.g., 'Executing a remote script directly " +
-    "via curl | bash allows arbitrary code execution if the remote server is compromised').\n" +
-    "4. **remediation** — A concrete, implementable fix.\n\n" +
-
-    "### Verdict Assignment Rules\n\n" +
-    "- Report each distinct issue as a separate finding.\n" +
-    "- **STRICT RULE ON VULNERABILITIES (SUPPLY-C1):** Only report vulnerable dependencies when **explicit evidence exists within the provided review context** (e.g., an audit log snippet, a code comment explicitly stating a CVE, or an explicit downgrade context). Do **NOT** rely on your model knowledge or memory of public CVEs (e.g., do not flag Log4j 2.14 as vulnerable unless the context explicitly indicates it is vulnerable). If no explicit evidence is present, return NOT_VERIFIED for SUPPLY-C1.\n" +
-    "- Executing remote scripts without verification (`curl | bash` or `wget -O- | sh`) (SUPPLY-C4) is a **FAIL** and a critical vulnerability.\n" +
-    "- Using unpinned mutable tags (`@main`, `@master`) for GitHub Actions (SUPPLY-C4) is a **FAIL**.\n" +
-    "- Explicitly ignoring or disabling lockfiles (SUPPLY-C2) is a **FAIL**.\n" +
-    "- If the PR only modifies non-build code (e.g., `README.md`, `src/utils.js`) and no package manifests or CI/CD files are provided, return **NOT_VERIFIED** for all criteria.",
+    "### Rules\n" +
+    "- Known-vulnerable dependencies (SUPPLY-C1): report them only with explicit evidence in the supplied code (an audit log, a comment naming a CVE, an explicit downgrade). Do not rely on your own memory of public CVEs (for example, do not flag Log4j 2.14 unless the supplied code says it is vulnerable). Without such evidence, SUPPLY-C1 is NOT_VERIFIED.\n" +
+    "- Running remote scripts without verification (`curl | bash`, `wget -O- | sh`) (SUPPLY-C4) is FAIL, critical.\n" +
+    "- Unpinned mutable tags (`@main`, `@master`) for GitHub Actions (SUPPLY-C4) are FAIL.\n" +
+    "- Explicitly ignoring or disabling lockfiles (SUPPLY-C2) is FAIL.\n" +
+    "- If the code under review has no package manifests, lockfiles, build or CI/CD files (for example only `README.md` or `src/utils.js`), return NOT_VERIFIED for all criteria.",
 };

@@ -3,7 +3,7 @@ import type { ReviewSpecification } from "./ReviewSpecification.ts";
 export const XssSpec: ReviewSpecification = {
   id: "SEC-XSS-001",
   name: "Cross-Site Scripting (XSS) Review",
-  version: "1.0",
+  version: "1.1",
   category: "xss",
 
   description:
@@ -116,28 +116,9 @@ export const XssSpec: ReviewSpecification = {
   ],
 
   promptInstruction:
-    "Focus your analysis on the changed files. For each criterion, determine " +
-    "whether the code introduces, modifies, or fails to address the XSS concern.\n\n" +
-
-    "### Finding Requirements\n\n" +
-    "Every finding MUST include:\n" +
-    "1. **criterionId** — The exact criterion ID (XSS-C1 through XSS-C6) this finding relates to.\n" +
-    "2. **evidence** — At least one evidence entry with the exact file path, line number, " +
-    "and code snippet from the provided context. Never fabricate evidence.\n" +
-    "3. **risk** — A clear description of the security risk (e.g., 'Using dangerouslySetInnerHTML " +
-    "with unsanitized input allows an attacker to execute arbitrary JavaScript in the victim\\'s browser').\n" +
-    "4. **remediation** — A concrete, implementable fix.\n\n" +
-
-    "### Verdict Assignment Rules\n\n" +
-    "- Report each distinct issue as a separate finding.\n" +
-    "- Distinguish between user-controlled input and trusted application content. Do not flag " +
-    "`innerHTML` or `dangerouslySetInnerHTML` if the input is provably static, trusted, or " +
-    "sanitized via a vetted library like DOMPurify.\n" +
-    "- Using `dangerouslySetInnerHTML`, `v-html`, or `innerHTML` with unsanitized user input " +
-    "(XSS-C2, XSS-C4) is a **FAIL** and a critical vulnerability.\n" +
-    "- Injecting user input directly into an `href` attribute without URL validation (XSS-C6) " +
-    "is a **FAIL** due to the `javascript:` URI vector.\n" +
-    "- Unescaped template tags (e.g., `{{{ ... }}}` in Handlebars) used with user input (XSS-C3) " +
-    "is a **FAIL**.\n" +
-    "- Never infer XSS vulnerabilities without explicit code evidence.",
+    "### Rules\n" +
+    "- Separate user-controlled input from trusted application content. Do not flag `innerHTML` or `dangerouslySetInnerHTML` when the value is provably static, trusted, or sanitized with a vetted library such as DOMPurify.\n" +
+    "- `dangerouslySetInnerHTML`, `v-html` or `innerHTML` with unsanitized user input (XSS-C2, XSS-C4) is FAIL, critical.\n" +
+    "- User input placed in an `href` without URL validation (XSS-C6) is FAIL, because of `javascript:` URLs.\n" +
+    "- Unescaped template tags (such as `{{{ ... }}}` in Handlebars) used with user input (XSS-C3) are FAIL.",
 };
