@@ -3,7 +3,7 @@ import type { ReviewSpecification } from "./ReviewSpecification.ts";
 export const InputValidationSpec: ReviewSpecification = {
   id: "SEC-INPUT-001",
   name: "Input Validation Review",
-  version: "1.1",
+  version: "1.2",
   category: "input-validation",
 
   description:
@@ -136,6 +136,7 @@ export const InputValidationSpec: ReviewSpecification = {
     "### Rules\n" +
     "- If no file upload exists, INPUT-C5 is NOT_VERIFIED: mention it in the summary, not as a finding.\n" +
     "- Client-only validation without backend enforcement (INPUT-C3) is FAIL.\n" +
+    "- An unhandled error or crash on malformed input is a robustness problem, not a security finding, unless it exposes internal details (stack traces, queries) or bypasses a check.\n" +
     "- When explicit defence logic is visible (for example a path traversal check like `startsWith(baseDir)`), that criterion is PASS.\n" +
     "- Location for SSRF: when user input reaches an outbound request (`axios.get(url)`, `axios.post(url)`, `fetch(url)`, `http.get(url)`, `request(url)`), point primaryLocation and evidence at the request call (`const response = await axios.get(url);`), never at the line that reads or assigns the input (`const url = req.query.url;`).\n" +
     "- Deduplication: once a specific injection (`SQL_INJECTION`, `PATH_TRAVERSAL`, `SSRF`) is found for an input or operation, report it exactly once and add no generic `INPUT_VALIDATION` finding for the same input or operation under any criterion.\n" +
