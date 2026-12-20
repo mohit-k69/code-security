@@ -1,5 +1,6 @@
 import { ContextPackage } from "./types.ts";
 import { PatternRegistry } from "./PatternRegistry.ts";
+import { fakeSecretReason } from "./SecretTriage.ts";
 
 export interface SecretFinding {
   id: string;
@@ -7,9 +8,17 @@ export interface SecretFinding {
   line: number; // 1-indexed
   category: string;
   pattern: string;
+  /** PatternRegistry id of the pattern that matched. */
+  patternId?: string;
   matchedValue: string;
   startColumn: number; // 1-indexed
   endColumn: number; // 1-indexed
+  /**
+   * Set when the value is obviously made up (an example, a test fixture, a regex
+   * describing a key). It is still redacted before the AI sees the code, but it is
+   * left out of the report. See SecretTriage.
+   */
+  notReported?: string;
 }
 
 export interface SecretDetectionReport {
@@ -54,15 +63,24 @@ export class SensitiveDataDetector implements SecretScanner {
             // Generate a secure UUID for the finding
             const findingId = crypto.randomUUID();
 
+            const notReported = fakeSecretReason({
+              patternId: pattern.id,
+              matchedValue: match[0],
+              lineText,
+              startIndex: match.index,
+              nextLine: lines[lineIndex + 1],
+            });
             lineFindings.push({
               id: findingId,
               file: filePath,
               line: currentLineNumber,
               category: pattern.category,
               pattern: pattern.name,
+              patternId: pattern.id,
               matchedValue: match[0],
               startColumn: match.index + 1, // 1-indexed
               endColumn: match.index + match[0].length, // 1-indexed
+              ...(notReported ? { notReported } : {}),
             });
           }
         }

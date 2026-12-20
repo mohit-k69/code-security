@@ -109,7 +109,8 @@ export class ReviewOrchestrator {
 
     // 3. Resolve selected checkpoint implementations
     const selectedCheckpointIds = new Set(routingDecision.selectedCheckpointIds);
-    const secretFindings = sanitizedPackage.metadata.secretFindings ?? [];
+    // Made-up values (examples, fixtures) are redacted but neither reported nor a reason to run checks
+    const secretFindings = (sanitizedPackage.metadata.secretFindings ?? []).filter((f: any) => !f.notReported);
     if (secretFindings.length > 0) {
       selectedCheckpointIds.add("SEC-SECRET-001");
     }
@@ -136,9 +137,8 @@ export class ReviewOrchestrator {
     );
 
     // 4.5 Inject deterministic secret findings if any were detected by the sanitizer
-    if (sanitizedPackage.metadata.secretFindings && sanitizedPackage.metadata.secretFindings.length > 0) {
-      const syntheticMarkers = ["EXAMPLE", "FAKE", "MOCK", "DUMMY", "PLACEHOLDER", "TEST-ONLY", "DO-NOT-USE", "***REDACTED***"];
-      
+    if (secretFindings.length > 0) {
+
       // Report secrets only in the files this scan is about: the PR's changes (or the
       // project's files). Files that code merely imports are still checked, so their
       // secrets are hidden from the AI, but they are not part of this scan's report.
@@ -146,11 +146,7 @@ export class ReviewOrchestrator {
         ...sanitizedPackage.changedFiles.filter((f) => !f.deleted).map((f) => f.path),
         ...(sanitizedPackage.fullRepositoryFiles ?? []).map((f) => f.path),
       ]);
-      const realSecretFindings = sanitizedPackage.metadata.secretFindings.filter((f: any) => {
-        if (!scannedFiles.has(String(f.file ?? ""))) return false;
-        const upperValue = (f.matchedValue || "").toUpperCase();
-        return !syntheticMarkers.some(marker => upperValue.includes(marker));
-      });
+      const realSecretFindings = secretFindings.filter((f: any) => scannedFiles.has(String(f.file ?? "")));
 
       if (realSecretFindings.length > 0) {
         const syntheticFindings: import("../services/CheckpointRunner.ts").CheckpointFinding[] = realSecretFindings.map((f: any) => {

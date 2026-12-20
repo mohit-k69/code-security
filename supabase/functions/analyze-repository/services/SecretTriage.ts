@@ -1,0 +1,144 @@
+// ─── Secret Triage ───────────────────────────────────────────────
+// Decides whether a detector match is an obviously made-up value (an example
+// in docs, a test fixture, a regex that describes a key) rather than a real
+// secret. Such matches are still redacted before any AI sees the code; they
+// are only left out of the report.
+//
+// The decision looks at the value, never at the file's folder: a real key
+// pasted into a test file leaks just as badly, so it is still reported.
+
+/** Words that only appear in made-up values. Matched case-insensitively. */
+const MARKERS = [
+  "example", "fake", "mock", "dummy", "placeholder", "sample", "test", "bogus", "invalid",
+  "expired", "changeme", "change_me", "change-me", "replace", "redacted", "your_", "your-",
+  "yourkey", "xxxx", "notreal", "not_real", "not-a-real", "do-not-use", "donotuse",
+];
+
+/** Keys that vendors publish in their own docs, so they never work. */
+const PUBLISHED_EXAMPLE_KEYS = new Set([
+  "sk_test_4eC39HqLyjWDarjtT1zdp7dc", // Stripe's documentation test key
+]);
+
+/** Templating and elision: the real value is somewhere else, or was cut short. */
+const NOT_A_VALUE = ["${", "{{", "<", "%s", "...", "\u2026", "\u2022", "***"];
+
+/** Runs that no generator produces. */
+const SEQUENCES = ["0123456", "123456", "234567", "345678", "456789", "abcdef", "bcdefg", "qwerty", "asdfgh"];
+
+/** Prefixes that name the kind of key; the rest is the key itself. */
+const VENDOR_PREFIX =
+  /^(?:(?:sk|pk|rk)_(?:live|test)_|sk-proj-|sk-ant-|github_pat_|gh[pousr]_|glpat-|xox[bpas]-|npm_|sbp_|whsec_|sk-|AKIA|ASIA)/i;
+
+/** Hosts that only exist on a developer's machine or in docs. */
+const LOCAL_OR_DOC_HOST =
+  /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|host|hostname|server|your[-_]?host|[\w.-]+\.(?:local|localhost|test|example|invalid)|(?:[\w-]+\.)?example\.(?:com|org|net))$/i;
+
+/** Passwords that only ever appear in defaults and docs. */
+const DEFAULT_PASSWORDS = new Set([
+  "pass", "password", "passwd", "secret", "postgres", "root", "admin", "user", "mysql", "redis",
+  "guest", "changeme", "pwd", "pw", "test", "example", "default",
+]);
+
+/** Patterns whose matches are free-form tokens, where English words mean "not a key". */
+const TOKEN_PATTERNS = new Set(["env-bearer-token", "generic-api-key", "npm-auth-token"]);
+
+export interface TriageInput {
+  patternId: string;
+  matchedValue: string;
+  /** The whole line the match is on, and where the match starts (0-indexed). */
+  lineText: string;
+  startIndex: number;
+  /** The line after it, when there is one: a private key's body starts there. */
+  nextLine?: string;
+}
+
+/**
+ * Returns why the match is an obviously made-up value, or null when it may be a
+ * real secret and must be reported.
+ */
+export function fakeSecretReason(input: TriageInput): string | null {
+  const { patternId, matchedValue, lineText, startIndex } = input;
+
+  if (insideRegexLiteral(lineText, startIndex, matchedValue.length)) {
+    return "part of a search pattern, not a value";
+  }
+
+  if (PUBLISHED_EXAMPLE_KEYS.has(matchedValue)) return "key published in vendor docs";
+
+  if (patternId === "aws-secret-access-key" && looksLikePath(matchedValue, lineText.slice(startIndex + matchedValue.length))) {
+    return "file path, not a key";
+  }
+
+  if (patternId === "rsa-private-key") {
+    const after = lineText.slice(startIndex + matchedValue.length) + "\n" + (input.nextLine ?? "");
+    return /^(?:\\n|\s|["'`+,])*[A-Za-z0-9+/=]{40,}/.test(after) ? null : "key header with no key";
+  }
+
+  if (patternId === "generic-db-uri-password") {
+    const uri = /:\/\/[^:\s]+:([^@\s]+)@([^\s/:?#]+)/.exec(matchedValue);
+    if (uri) {
+      const [, password, host] = uri;
+      const reason = madeUpReason(password);
+      if (reason) return reason;
+      if (LOCAL_OR_DOC_HOST.test(host)) return "local or example database address";
+      if (DEFAULT_PASSWORDS.has(password.toLowerCase()) && isCommentLine(lineText)) {
+        return "default password in a comment";
+      }
+    }
+    return null;
+  }
+
+  const body = matchedValue.replace(/^Bearer\s+/i, "").replace(VENDOR_PREFIX, "");
+  const reason = madeUpReason(body);
+  if (reason) return reason;
+
+  if (TOKEN_PATTERNS.has(patternId) && looksLikeWords(body)) return "words, not a key";
+  return null;
+}
+
+/** Marker words, templating and obvious sequences. */
+function madeUpReason(value: string): string | null {
+  const lower = value.toLowerCase();
+  const marker = MARKERS.find((m) => lower.includes(m));
+  if (marker) return `contains "${marker.replace(/[_-]$/, "")}"`;
+  if (NOT_A_VALUE.some((m) => value.includes(m))) return "template or shortened value";
+  if (SEQUENCES.some((s) => lower.includes(s))) return "obvious sequence";
+  if (/(.)\1{4,}/.test(value)) return "repeated characters";
+  return null;
+}
+
+/**
+ * Words, not a key: "Token", "authorization", "bogus-token", "expired_token",
+ * "old-access-token-1111". Joined words may end in a short number. A single run
+ * of letters counts only when it is short or reads like a word (lower case,
+ * with at most a leading capital); random keys mix cases or carry digits.
+ */
+function looksLikeWords(value: string): boolean {
+  const v = value.replace(/[.~+/=]+$/, "");
+  if (/^[A-Za-z]+(?:[_\-.][A-Za-z]+)+(?:[_\-.]?\d{1,6})?$/.test(v)) return true;
+  return /^[A-Za-z]+$/.test(v) && (v.length <= 12 || (v.length <= 24 && /^[A-Z]?[a-z]+$/.test(v)));
+}
+
+/**
+ * A 40-character run of a path such as src/components/auth/AccountSwitcherModal
+ * that the AWS secret pattern picked up: a file extension follows it, or every
+ * part between its slashes is a plain word.
+ */
+function looksLikePath(value: string, after: string): boolean {
+  if (/^\.[a-z][a-z0-9]{0,5}\b/.test(after)) return true;
+  const parts = value.split("/").filter(Boolean);
+  return parts.length >= 3 && parts.every((p) => /^[A-Za-z]+$/.test(p));
+}
+
+/** The match sits between the slashes of a regex literal, e.g. regex: /-----BEGIN .../g */
+function insideRegexLiteral(line: string, start: number, length: number): boolean {
+  const before = line.slice(0, start);
+  const after = line.slice(start + length);
+  const open = /(?:^|[=(:,[!&|?;{}]|return|\s)\s*\/(?![/*])(?:[^/\\\n]|\\.)*$/.test(before);
+  const close = /^(?:[^/\\\n]|\\.)*\/[dgimsuyv]*\s*(?:[,;)\].}]|$|\.(?:test|exec)\b)/.test(after);
+  return open && close;
+}
+
+function isCommentLine(line: string): boolean {
+  return /^\s*(?:\/\/|#|\*|\/\*|<!--|--)/.test(line);
+}

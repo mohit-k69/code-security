@@ -75,7 +75,8 @@ Deno.test("SensitiveDataDetector - Genuine AWS Secret Access Key is detected", (
   const sanitizer = new SensitiveDataSanitizer(new PlaceholderRegistry());
   
   // High entropy, 40-char base64 string without any synthetic markers
-  const content = "const secret = 'vXalrXUtnFEMI/K7MDENG/bPxRfiCYabcDEF1234';";
+  // Built from parts so the file holds no real-looking key
+  const content = "const secret = '" + "vXalrXUtnFEMI/K7MDENG" + "/bPxRfiCYq8Lw2Zr9Tk';";
   const context = createMockContext(content);
   const result = sanitizer.sanitize(detector.detect(context));
   
@@ -106,7 +107,8 @@ Deno.test("SensitiveDataDetector - Valid Stripe-style secret is detected and red
   const detector = new SensitiveDataDetector(new PatternRegistry());
   const sanitizer = new SensitiveDataSanitizer(new PlaceholderRegistry());
   
-  const content = 'const stripeKey = "sk_live_1234567890abcdefghijklmn";';
+  // Built from parts so the file holds no real-looking key
+  const content = 'const stripeKey = "' + "sk_" + "live_" + 'Q7hT2mXp9LkR4vB8nW3cJ6dZ";';
   const context = createMockContext(content);
   const detection = detector.detect(context);
   const result = sanitizer.sanitize(detection);
@@ -133,8 +135,8 @@ Deno.test("SensitiveDataDetector - Hardcoded API credential with test tokens is 
   assertEquals(detection.secretDetectionReport.findings[0].category, "API Keys");
   assertEquals(
     result.changedFiles[0].content,
-    'const API_KEY = "<REDACTED_API_KEY>";',
-    "Hardcoded credential must be detected and redacted"
+    'const API_KEY = "<REDACTED_API_KEY_EXAMPLE>";',
+    "Hardcoded credential must be detected and redacted, marked as an example (it says TEST)"
   );
 });
 

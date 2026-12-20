@@ -77,12 +77,14 @@ export class SensitiveDataSanitizer {
           // Check for synthetic markers
           const syntheticMarkers = ["EXAMPLE", "FAKE", "MOCK", "DUMMY", "PLACEHOLDER", "TEST-ONLY", "DO-NOT-USE", "***REDACTED***"];
           const upperValue = finding.matchedValue.toUpperCase();
-          for (const marker of syntheticMarkers) {
-            if (upperValue.includes(marker)) {
-              // Append the marker to the placeholder, e.g. <REDACTED_CLOUD_CREDENTIAL> -> <REDACTED_CLOUD_CREDENTIAL_EXAMPLE>
-              placeholder = placeholder.replace('>', `_${marker}>`);
-              break;
-            }
+          const marker = syntheticMarkers.find((m) => upperValue.includes(m));
+          if (marker) {
+            // Append the marker to the placeholder, e.g. <REDACTED_CLOUD_CREDENTIAL> -> <REDACTED_CLOUD_CREDENTIAL_EXAMPLE>
+            placeholder = placeholder.replace('>', `_${marker}>`);
+          } else if (finding.notReported) {
+            // Made up in another way (a sequence, words, a local address): still hidden,
+            // but the AI is told it is an example so it does not report it either.
+            placeholder = placeholder.replace('>', '_EXAMPLE>');
           }
 
           if (actualValue === finding.matchedValue) {
