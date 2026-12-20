@@ -319,6 +319,21 @@ export function runScript(cmd: string) {
   console.log('  [PASS] Paste Code and GitHub review contracts, verdicts, and markdown remain 100% intact');
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Test 7: CWE ids match exactly ("CWE-798" secrets must not read as "CWE-79" XSS)
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n--- Test 7: Impact text matches CWE ids exactly ---');
+{
+  const secret: any = {
+    category: 'security', rule: 'SECRET_EXPOSURE', title: 'Hardcoded Secret Detected: API Keys',
+    description: 'A hardcoded secret matching the pattern for API Keys was detected.', cwes: ['CWE-798'],
+  };
+  assert(/hardcoded secret or api key/i.test(getRealWorldScenario(secret)), 'CWE-798 gets the secret impact, not XSS');
+  const xss: any = { category: 'security', rule: 'X', title: 'Unsafe output', description: 'd', cwes: ['CWE-79'] };
+  assert(/malicious script content/i.test(getRealWorldScenario(xss)), 'CWE-79 still gets the XSS impact');
+  console.log('  [PASS] CWE-798 and CWE-79 get their own impact text');
+}
+
 console.log('\n==================================================================');
-console.log('   ALL 6 FINDINGS AGGREGATION & CATEGORY REGRESSION TESTS PASSED!');
+console.log('   ALL 7 FINDINGS AGGREGATION & CATEGORY REGRESSION TESTS PASSED!');
 console.log('==================================================================\n');

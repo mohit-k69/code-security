@@ -110,8 +110,8 @@ Deno.test("context - a PR's .env file is never sent to the AI; config files are"
   };
   const ctx: any = await new ContextManager(provider, new DependencyResolver()).buildContext("o", "r", 7, "sha");
   assertEquals(ctx.changedFiles.map((f: any) => f.path), ["package.json", "src/app.ts"]);
-  assert(askedForFullRepo.includes(".env"), "the secret detector reads the .env file");
-  assert(!askedForFullRepo.includes("package-lock.json"));
+  assertEquals(ctx.fullRepositoryFiles.map((f: any) => f.path), [".env"], "the secret detector reads the PR's .env file");
+  assertEquals(askedForFullRepo, [], "a PR scan never reads the rest of the repository");
 });
 
 Deno.test("context - whole-project scans keep .env for the detector and put config first", async () => {

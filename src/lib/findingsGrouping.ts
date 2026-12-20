@@ -203,6 +203,11 @@ export function getGroupBadge(group: FindingGroup): { label: string; className: 
 /**
  * Returns real-world exploitation scenario or maintainability consequence
  */
+/** True if the text names exactly this CWE: "cwe-79" does not match "cwe-798". */
+function mentionsCwe(text: string, cwe: string): boolean {
+  return new RegExp(`\\b${cwe}(?!\\d)`).test(text);
+}
+
 export function getRealWorldScenario(finding: any): string {
   if (finding.scenario && typeof finding.scenario === 'string' && finding.scenario.trim().length > 10) {
     return finding.scenario.trim();
@@ -245,8 +250,8 @@ export function getRealWorldScenario(finding: any): string {
   if (
     textToAnalyze.includes('jwt') ||
     textToAnalyze.includes('jsonwebtoken') ||
-    textToAnalyze.includes('cwe-347') ||
-    textToAnalyze.includes('cwe-290') ||
+    mentionsCwe(textToAnalyze, 'cwe-347') ||
+    mentionsCwe(textToAnalyze, 'cwe-290') ||
     textToAnalyze.includes('jwt.decode') ||
     textToAnalyze.includes('sec-session-001')
   ) {
@@ -257,9 +262,9 @@ export function getRealWorldScenario(finding: any): string {
     textToAnalyze.includes('md5') ||
     textToAnalyze.includes('sha1') ||
     textToAnalyze.includes('sha-1') ||
-    textToAnalyze.includes('cwe-327') ||
-    textToAnalyze.includes('cwe-328') ||
-    textToAnalyze.includes('cwe-916') ||
+    mentionsCwe(textToAnalyze, 'cwe-327') ||
+    mentionsCwe(textToAnalyze, 'cwe-328') ||
+    mentionsCwe(textToAnalyze, 'cwe-916') ||
     textToAnalyze.includes('hashing password') ||
     textToAnalyze.includes('password hashing') ||
     textToAnalyze.includes('weak hash') ||
@@ -271,7 +276,7 @@ export function getRealWorldScenario(finding: any): string {
   if (
     textToAnalyze.includes('sql') ||
     (textToAnalyze.includes('injection') && textToAnalyze.includes('query')) ||
-    textToAnalyze.includes('cwe-89')
+    mentionsCwe(textToAnalyze, 'cwe-89')
   ) {
     return 'An attacker could inject malicious SQL fragments into input parameters to manipulate database queries. This allows them to bypass authentication, exfiltrate confidential database tables (including passwords and personal data), or modify and delete application records.';
   }
@@ -281,7 +286,7 @@ export function getRealWorldScenario(finding: any): string {
     textToAnalyze.includes('cross-site scripting') ||
     textToAnalyze.includes('innerhtml') ||
     textToAnalyze.includes('dangerouslysetinnerhtml') ||
-    textToAnalyze.includes('cwe-79') ||
+    mentionsCwe(textToAnalyze, 'cwe-79') ||
     textToAnalyze.includes('sec-xss-001')
   ) {
     return 'Malicious script content could execute in another user\'s browser session. This could allow an attacker to hijack active sessions by stealing cookies or localStorage tokens, capture sensitive keystrokes, deface the web application, or perform unauthorized actions on behalf of the victim.';
@@ -289,7 +294,7 @@ export function getRealWorldScenario(finding: any): string {
 
   if (
     textToAnalyze.includes('traversal') ||
-    textToAnalyze.includes('cwe-22') ||
+    mentionsCwe(textToAnalyze, 'cwe-22') ||
     textToAnalyze.includes('sec-file-001') ||
     textToAnalyze.includes('path_traversal')
   ) {
@@ -298,7 +303,7 @@ export function getRealWorldScenario(finding: any): string {
 
   if (
     textToAnalyze.includes('ssrf') ||
-    textToAnalyze.includes('cwe-918') ||
+    mentionsCwe(textToAnalyze, 'cwe-918') ||
     textToAnalyze.includes('server-side request forgery')
   ) {
     return 'An attacker could supply a malicious URL to force the server to issue requests to internal network services or cloud metadata endpoints (e.g., 169.254.169.254). This can expose internal microservices, private cluster APIs, and cloud environment credentials not accessible from the public internet.';
@@ -309,17 +314,17 @@ export function getRealWorldScenario(finding: any): string {
     textToAnalyze.includes('exec(') ||
     textToAnalyze.includes('spawn(') ||
     textToAnalyze.includes('command injection') ||
-    textToAnalyze.includes('cwe-78') ||
-    textToAnalyze.includes('cwe-94')
+    mentionsCwe(textToAnalyze, 'cwe-78') ||
+    mentionsCwe(textToAnalyze, 'cwe-94')
   ) {
     return 'An attacker could inject and execute arbitrary commands or code on the underlying server or host system, potentially gaining shell access, reading filesystem data, or pivoting into internal infrastructure.';
   }
 
   if (
     textToAnalyze.includes('secret_exposure') ||
-    textToAnalyze.includes('cwe-798') ||
-    textToAnalyze.includes('cwe-259') ||
-    textToAnalyze.includes('cwe-312') ||
+    mentionsCwe(textToAnalyze, 'cwe-798') ||
+    mentionsCwe(textToAnalyze, 'cwe-259') ||
+    mentionsCwe(textToAnalyze, 'cwe-312') ||
     textToAnalyze.includes('api_key') ||
     textToAnalyze.includes('apikey') ||
     textToAnalyze.includes('hardcoded secret') ||
@@ -334,8 +339,8 @@ export function getRealWorldScenario(finding: any): string {
     textToAnalyze.includes('dos') ||
     textToAnalyze.includes('denial of service') ||
     textToAnalyze.includes('redos') ||
-    textToAnalyze.includes('cwe-400') ||
-    textToAnalyze.includes('cwe-1333')
+    mentionsCwe(textToAnalyze, 'cwe-400') ||
+    mentionsCwe(textToAnalyze, 'cwe-1333')
   ) {
     return 'Specially crafted inputs could consume excessive CPU or memory resources, causing server degradation or making the application unavailable to legitimate users.';
   }

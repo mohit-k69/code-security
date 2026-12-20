@@ -60,12 +60,9 @@ export class ContextManager {
       const changedFiles: ContextFile[] = [];
       const dependencies: DependencyFile[] = [];
       const missingDependencies: string[] = [];
-      let fullRepositoryFiles: ContextFile[] = [];
-      
+
       const visitedFiles = new Set<string>();
       const dependencyQueue: string[] = [];
-      // .env files the PR adds or changes: for the secret detector only
-      const changedEnvFiles: string[] = [];
 
       // Process changed files first (Priority)
       for (const file of prFiles) {
@@ -78,8 +75,7 @@ export class ContextManager {
         }
 
         // Edge Case: Binary/Unsupported files -> Ignore.
-        // .env files are left to the secret detector (fullRepositoryFiles) and never reach the AI.
-        if (isEnvFile(file.filename)) changedEnvFiles.push(file.filename);
+        // .env files go to the secret detector only (fullRepositoryFiles), never to the AI.
         if (!this.isReviewableFile(file.filename)) {
           continue;
         }
@@ -144,19 +140,24 @@ export class ContextManager {
         }
       }
 
-      // No code changed. If the PR touched .env files, scan just those for secrets.
+      // A PR scan checks only what the PR changed; the rest of the repository is not
+      // read. PR files the AI checks do not get (.env files, and files past the size
+      // budget) still go to the secret detector.
+      const forAi = new Set(changedFiles.map((f) => f.path));
+      const secretOnlyPaths = prFiles
+        .filter((f) => f.status !== 'removed' && this.isSecretScanFile(f.filename) && !forAi.has(f.filename))
+        .map((f) => f.filename);
+      const envFiles: ContextFile[] = [];
+      for (const path of secretOnlyPaths) {
+        try {
+          envFiles.push({ path, content: await this.provider.getFileContent(owner, repo, path, commitSha), deleted: false });
+        } catch (err) {
+          console.error(`Failed to fetch ${path} for the secret check`, err);
+        }
+      }
+
+      // No code for the AI. If the PR touched .env (or other) files, check those for secrets.
       if (changedFiles.length === 0) {
-        if (changedEnvFiles.length === 0) {
-          return { stage: 'context_manager', message: 'No supported source files were available for security analysis.', fatal: false };
-        }
-        const envFiles: ContextFile[] = [];
-        for (const path of changedEnvFiles) {
-          try {
-            envFiles.push({ path, content: await this.provider.getFileContent(owner, repo, path, commitSha), deleted: false });
-          } catch (err) {
-            console.error('Failed to fetch changed .env file', err);
-          }
-        }
         if (envFiles.length === 0) {
           return { stage: 'context_manager', message: 'No supported source files were available for security analysis.', fatal: false };
         }
@@ -172,20 +173,12 @@ export class ContextManager {
         };
       }
 
-      // Fetch full repository files for deterministic security scanning
-      try {
-        const repoFiles = await this.provider.getRepositoryFiles(owner, repo, commitSha, (path) => this.isSecretScanFile(path));
-        fullRepositoryFiles = repoFiles.map(rf => ({ path: rf.path, content: rf.content, deleted: false }));
-      } catch (err) {
-        console.error('Failed to fetch full repository files', err);
-      }
-
       return {
         repository: `${owner}/${repo}`,
         prNumber,
         commitSha,
         changedFiles,
-        fullRepositoryFiles,
+        fullRepositoryFiles: envFiles,
         dependencies,
         missingDependencies,
         metadata: {

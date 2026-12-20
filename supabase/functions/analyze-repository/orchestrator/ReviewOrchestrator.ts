@@ -139,7 +139,15 @@ export class ReviewOrchestrator {
     if (sanitizedPackage.metadata.secretFindings && sanitizedPackage.metadata.secretFindings.length > 0) {
       const syntheticMarkers = ["EXAMPLE", "FAKE", "MOCK", "DUMMY", "PLACEHOLDER", "TEST-ONLY", "DO-NOT-USE", "***REDACTED***"];
       
+      // Report secrets only in the files this scan is about: the PR's changes (or the
+      // project's files). Files that code merely imports are still checked, so their
+      // secrets are hidden from the AI, but they are not part of this scan's report.
+      const scannedFiles = new Set<string>([
+        ...sanitizedPackage.changedFiles.filter((f) => !f.deleted).map((f) => f.path),
+        ...(sanitizedPackage.fullRepositoryFiles ?? []).map((f) => f.path),
+      ]);
       const realSecretFindings = sanitizedPackage.metadata.secretFindings.filter((f: any) => {
+        if (!scannedFiles.has(String(f.file ?? ""))) return false;
         const upperValue = (f.matchedValue || "").toUpperCase();
         return !syntheticMarkers.some(marker => upperValue.includes(marker));
       });

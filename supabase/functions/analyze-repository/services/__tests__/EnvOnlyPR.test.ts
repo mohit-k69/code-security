@@ -80,3 +80,46 @@ Deno.test("redaction - .env and .npmrc secrets are replaced and the re-check fin
   assert(!text.includes("sk-proj-Abc123") && !text.includes("Sup3rPass") && !text.includes("npm_AbCdEf"), text);
   assert(text.includes("<REDACTED_"));
 });
+
+// ---------------------------------------------------------------- PR scope
+
+Deno.test("PR with code - only the PR's files are read; the rest of the repository is not", async () => {
+  const { provider, calls } = fakeGithub({
+    "src/login.ts": "export const login = () => fetch('/api/login');",
+    ".env": "OPENAI_API_KEY=sk-proj-Abc123Def456Ghi789",
+  });
+  const ctx: any = await new ContextManager(provider, new DependencyResolver()).buildContext("o", "r", 3, "sha");
+  assertEquals(calls.repositoryFiles, 0, "no whole-repository read in a PR scan");
+  assertEquals(ctx.changedFiles.map((f: any) => f.path), ["src/login.ts"]);
+  assertEquals(ctx.fullRepositoryFiles.map((f: any) => f.path), [".env"], "the PR's .env goes to the secret detector");
+  assert(!ctx.metadata.secretsOnly);
+});
+
+Deno.test("PR scope - secrets are reported for the PR's files, not for files its code imports", async () => {
+  const { ReviewOrchestrator } = await import("../../orchestrator/ReviewOrchestrator.ts");
+  const detector = new SensitiveDataDetector(new PatternRegistry());
+  const pkg: any = {
+    repository: "o/r", prNumber: 3, commitSha: "s", missingDependencies: [],
+    changedFiles: [{ path: "src/pay.ts", content: 'const key = "ghp_Q7wE9rT2yU4iO6pA8sD1fG3hJ5kL7zX9cV2b";', deleted: false }],
+    dependencies: [{ path: "src/lib/old.ts", content: 'export const other = "ghp_M3nB5vC7xZ9aS2dF4gH6jK8lQ1wE3rT5yU7i";' }],
+    fullRepositoryFiles: [],
+    metadata: { totalFiles: 2, totalChars: 100, truncated: false },
+  };
+  const sanitized = new SensitiveDataSanitizer(new PlaceholderRegistry()).sanitize(detector.detect(pkg));
+  // The imported file's secret is still hidden from the AI...
+  assert(!sanitized.dependencies[0].content.includes("ghp_M3nB5"), "imported file is redacted");
+  assert(!sanitized.changedFiles[0].content!.includes("ghp_Q7wE9"), "PR file is redacted");
+  // ...but only the PR's own file is reported.
+  const result: any = await new ReviewOrchestrator({ provider: {} as any, models: { standard: "m", major: "m" } })
+    .review(sanitized, { deterministicOnly: true });
+  const files = Object.values(result.report.findings).flat().map((f: any) => f.primaryLocation?.file ?? f.file);
+  assertEquals(files, ["src/pay.ts"]);
+});
+
+Deno.test("PR scope - files past the AI size budget still get the secret check", async () => {
+  const big = "// " + "x".repeat(210_000);
+  const { provider, calls } = fakeGithub({ "src/big.ts": big, "src/after.ts": 'const t = "ghp_Q7wE9rT2yU4iO6pA8sD1fG3hJ5kL7zX9cV2b";' });
+  const ctx: any = await new ContextManager(provider, new DependencyResolver()).buildContext("o", "r", 3, "sha");
+  assertEquals(calls.repositoryFiles, 0);
+  assert(ctx.fullRepositoryFiles.some((f: any) => f.path === "src/after.ts"), "a skipped PR file goes to the secret detector");
+});
