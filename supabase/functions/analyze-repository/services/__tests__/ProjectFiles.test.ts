@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { isIgnoredProjectPath, projectFilePriority, selectProjectFiles } from "../ProjectFiles.ts";
+import { isIgnoredProjectPath, projectFilePriority, selectProjectFiles, capFilesToRead } from "../ProjectFiles.ts";
 import { classifyProject } from "../PRStatus.ts";
 
 const f = (path: string, size = 10) => ({ path, content: "x".repeat(size) });
@@ -64,4 +64,10 @@ Deno.test("project context - every code file goes to the secret detector, a capp
   const empty: any = await new ContextManager({ getRepositoryFiles: async () => [] } as any, new DependencyResolver()).buildProjectContext("o", "r", "s");
   assertEquals(empty.stage, "context_manager");
   assert(empty.message.includes("No supported source files"));
+});
+
+Deno.test("capFilesToRead keeps .env and security-relevant files first", () => {
+  const paths = ["README.md", "src/components/Button.tsx", "api/login.ts", ".env.production", "tests/a.test.ts"];
+  assertEquals(capFilesToRead(paths, 10), paths, "under the cap nothing changes");
+  assertEquals(capFilesToRead(paths, 2), [".env.production", "api/login.ts"]);
 });

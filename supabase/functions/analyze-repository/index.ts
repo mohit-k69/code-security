@@ -130,7 +130,7 @@ Deno.serve(async (req) => {
 
     if (scope === 'project') {
       if (!providerService.getDefaultBranchHead) {
-        return jsonResponse({ error: 'Whole-project scans are available for GitHub repositories for now.' }, 400);
+        return jsonResponse({ error: 'Whole-project scans are not available for this provider.' }, 400);
       }
       try {
         const head = await providerService.getDefaultBranchHead(owner, repo);

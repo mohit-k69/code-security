@@ -1,16 +1,14 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { Loader2 } from 'lucide-react';
-import { useGitlab, GitlabProject, GitlabMergeRequest } from '../../hooks/useGitlab';
+import { useGitlab } from '../../hooks/useGitlab';
+import { useRepoScans, type RepoScanTarget } from '../../hooks/useRepoScans';
 import { User } from '../../hooks/useAuth';
 import { GitlabHeader } from './gitlab/GitlabHeader';
 import { GitlabConnectCard } from './gitlab/GitlabConnectCard';
 import { GitlabProjectList } from './gitlab/GitlabProjectList';
-import { GitlabMergeRequestList } from './gitlab/GitlabMergeRequestList';
-import { ReviewedItem, reviewedItemFromServerScan } from '../../lib/reviewsService';
-import { DAILY_LIMIT_REACHED_MESSAGE } from '../../lib/scanQuota';
-import { supabase } from '../../lib/supabase';
-import { trackEvent } from '../../lib/posthog';
+import { PullRequestPicker } from './shared/PullRequestPicker';
+import { ReviewedItem } from '../../lib/reviewsService';
 
 interface GitlabWorkflowProps {
   user?: User | null;
@@ -41,7 +39,6 @@ export function GitlabWorkflow({
   const [viewStyle, setViewStyle] = useState<'grid' | 'list'>('grid');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [linkError, setLinkError] = useState('');
-  const [analysisError, setAnalysisError] = useState('');
 
   const {
     gitlabProjects,
@@ -51,12 +48,7 @@ export function GitlabWorkflow({
     setGitlabSearchQuery,
     selectedProjectId,
     selectedProject,
-    gitlabMergeRequests,
-    isFetchingMRs,
-    gitlabMRsError,
-    selectedMR,
     selectProject,
-    selectMergeRequest,
     fetchGitlabProjects,
     isGitlabConnected,
     gitlabConnectionStatus,
@@ -66,148 +58,34 @@ export function GitlabWorkflow({
     isDisconnectingGitlab,
   } = useGitlab('gitlab', user);
 
-  const handleAnalyzeMR = async (project: GitlabProject, mr: GitlabMergeRequest) => {
-    if (isLimitReached) {
-      setAnalysisError(DAILY_LIMIT_REACHED_MESSAGE);
-      return;
-    }
+  // The open project, as the server identifies it. Scans and the list use the same
+  // owner/repo, so each merge request's "Scanned" status matches its saved scans.
+  const scanTarget = useMemo<RepoScanTarget | null>(() => {
+    if (!selectedProject) return null;
+    const repo = selectedProject.path_with_namespace || selectedProject.name;
+    return {
+      key: `gitlab:${selectedProject.id}`,
+      provider: 'gitlab',
+      request: { projectId: selectedProject.id, owner: selectedProject.namespace?.path || '', repo },
+      name: repo,
+      repoOwner: selectedProject.namespace?.path || '',
+      repoName: selectedProject.name,
+    };
+  }, [selectedProject]);
 
-    setIsAnalyzing(true);
-    setAnalysisError('');
+  const scans = useRepoScans({
+    target: scanTarget,
+    isLimitReached,
+    reviewedItems,
+    setReviewedItems,
+    setAnalysisResult,
+    setIsAnalyzing,
+    onScanQuotaChanged,
+  });
+
+  const closeProject = () => {
+    clearGitlabSelection();
     setAnalysisResult(null);
-    trackEvent('analysis_started', { review_type: 'gitlab', project_id: project.id, mr_iid: mr.iid });
-
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const headers = session?.access_token
-        ? { Authorization: `Bearer ${session.access_token}` }
-        : undefined;
-
-      const { data, error } = await supabase.functions.invoke('analyze-repository', {
-        headers,
-        body: {
-          provider: 'gitlab',
-          projectId: project.id,
-          owner: project.namespace?.path || '',
-          repo: project.path_with_namespace || project.name,
-          prNumber: mr.iid,
-        }
-      });
-
-      if (error) {
-        let msg = error.message;
-        if (error.context) {
-          try {
-            const body = await error.context.json();
-            if (body?.error) msg = body.error;
-          } catch {}
-        }
-        throw new Error(msg);
-      }
-      if (data?.error) throw new Error(data.error);
-
-      if (data.report) {
-        setAnalysisResult(data.report);
-        setIsAnalyzing(false);
-
-        const findingCount = Array.isArray(data.report.findings) ? data.report.findings.length : 0;
-        trackEvent('analysis_completed', {
-          review_type: 'gitlab',
-          verdict: data.report.verdict || 'NOT_VERIFIED',
-          finding_count: findingCount,
-        });
-
-        const projectName = project.path_with_namespace || project.name;
-        
-        // The server saved this scan; mirror it in the local history list.
-        const savedItem = reviewedItemFromServerScan(data, { name: projectName, reviewType: 'gitlab', repoOwner: project.namespace?.path || '', repoName: project.name });
-        if (savedItem) {
-          setReviewedItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
-        }
-      } else {
-        throw new Error('No report was returned from analysis');
-      }
-    } catch (err: any) {
-      console.error('GitLab analysis error:', err);
-      onScanQuotaChanged?.();
-      const errMsg = err.message || 'Analysis failed. Please try again.';
-      setAnalysisError(errMsg);
-      setIsAnalyzing(false);
-      trackEvent('analysis_failed', { review_type: 'gitlab', error: errMsg });
-    }
-  };
-
-  const handleAnalyzeProject = async (project: GitlabProject) => {
-    if (isLimitReached) {
-      setAnalysisError(DAILY_LIMIT_REACHED_MESSAGE);
-      return;
-    }
-
-    setIsAnalyzing(true);
-    setAnalysisError('');
-    setAnalysisResult(null);
-    trackEvent('analysis_started', { review_type: 'gitlab', project_id: project.id });
-
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const headers = session?.access_token
-        ? { Authorization: `Bearer ${session.access_token}` }
-        : undefined;
-
-      const { data, error } = await supabase.functions.invoke('analyze-repository', {
-        headers,
-        body: {
-          provider: 'gitlab',
-          projectId: project.id,
-          owner: project.namespace?.path || '',
-          repo: project.path_with_namespace || project.name
-        }
-      });
-
-      if (error) {
-        let msg = error.message;
-        if (error.context) {
-          try {
-            const body = await error.context.json();
-            if (body?.error) msg = body.error;
-          } catch {}
-        }
-        throw new Error(msg);
-      }
-      if (data?.error) throw new Error(data.error);
-
-      if (data.status === 'no_prs') {
-        setAnalysisError(data.message || 'No open Merge Requests available.');
-        setIsAnalyzing(false);
-      } else if (data.report) {
-        setAnalysisResult(data.report);
-        setIsAnalyzing(false);
-
-        const findingCount = Array.isArray(data.report.findings) ? data.report.findings.length : 0;
-        trackEvent('analysis_completed', {
-          review_type: 'gitlab',
-          verdict: data.report.verdict || 'NOT_VERIFIED',
-          finding_count: findingCount,
-        });
-
-        const projectName = project.path_with_namespace || project.name;
-        
-        // The server saved this scan; mirror it in the local history list.
-        const savedItem = reviewedItemFromServerScan(data, { name: projectName, reviewType: 'gitlab', repoOwner: project.namespace?.path || '', repoName: project.name });
-        if (savedItem) {
-          setReviewedItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
-        }
-      } else {
-        throw new Error('No report was returned from analysis');
-      }
-    } catch (err: any) {
-      console.error('GitLab analysis error:', err);
-      onScanQuotaChanged?.();
-      const errMsg = err.message || 'Analysis failed. Please try again.';
-      setAnalysisError(errMsg);
-      setIsAnalyzing(false);
-      trackEvent('analysis_failed', { review_type: 'gitlab', error: errMsg });
-    }
   };
 
   return (
@@ -220,8 +98,7 @@ export function GitlabWorkflow({
       <GitlabHeader
         onBack={() => {
           if (selectedProjectId) {
-            clearGitlabSelection();
-            setAnalysisError('');
+            closeProject();
           } else {
             setActiveWorkflow('sync');
           }
@@ -230,10 +107,10 @@ export function GitlabWorkflow({
         setIsSearchExpanded={setIsSearchExpanded}
         searchQuery={gitlabSearchQuery}
         setSearchQuery={setGitlabSearchQuery}
-        onRefresh={fetchGitlabProjects}
-        isFetching={isFetchingProjects || isFetchingMRs}
-        title={selectedProject ? selectedProject.name : 'GitLab Projects'}
-        subtitle={selectedProject ? 'Select a merge request to start security review' : 'Select a project to review'}
+        onRefresh={selectedProject ? scans.reload : fetchGitlabProjects}
+        isFetching={isFetchingProjects || scans.isLoading}
+        title={selectedProject ? selectedProject.path_with_namespace || selectedProject.name : 'GitLab Projects'}
+        subtitle={selectedProject ? 'Scan the whole project or one merge request. Each scan uses 1 of your daily scans.' : 'Select a project to review'}
         viewStyle={viewStyle}
         setViewStyle={setViewStyle}
         showSearch={!selectedProjectId}
@@ -243,16 +120,27 @@ export function GitlabWorkflow({
         gitlabUsername={gitlabUsername}
       />
 
-      {/* Error state */}
-      {(gitlabProjectsError || gitlabMRsError || analysisError) && (
-        <div className="mb-6 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between">
-          <span>{gitlabProjectsError || gitlabMRsError || analysisError}</span>
+      {/* A failed scan (or the daily limit) */}
+      {scans.scanError && (
+        <div role="alert" className="mb-4 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between gap-3">
+          <span>{scans.scanError}</span>
           <button
             type="button"
-            onClick={() => {
-              setAnalysisError('');
-              fetchGitlabProjects();
-            }}
+            onClick={scans.clearScanError}
+            className="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-800 rounded-lg text-xs font-medium cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Projects could not be loaded */}
+      {gitlabProjectsError && !selectedProject && (
+        <div className="mb-6 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between">
+          <span>{gitlabProjectsError}</span>
+          <button
+            type="button"
+            onClick={fetchGitlabProjects}
             className="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-800 rounded-lg text-xs font-medium cursor-pointer"
           >
             Retry
@@ -273,20 +161,25 @@ export function GitlabWorkflow({
           gitlabUsername={gitlabUsername}
         />
       ) : selectedProject ? (
-        <GitlabMergeRequestList
-          project={selectedProject}
-          mergeRequests={gitlabMergeRequests}
-          isFetching={isFetchingMRs}
-          onBackToProjects={() => {
-            clearGitlabSelection();
-            setAnalysisError('');
-          }}
-          onSelectMergeRequest={selectMergeRequest}
-          selectedMR={selectedMR}
-          onAnalyzeMR={handleAnalyzeMR}
-          isAnalyzing={isAnalyzing}
-          error={gitlabMRsError}
-        />
+        // Keyed by project so each one opens on the "Needs review" tab.
+        <div key={selectedProject.id}>
+          <PullRequestPicker
+            repoName={selectedProject.path_with_namespace || selectedProject.name}
+            itemLabel="merge request"
+            numberPrefix="!"
+            list={scans.list}
+            isLoading={scans.isLoading}
+            error={scans.listError}
+            onRetry={scans.reload}
+            onBack={closeProject}
+            onScan={(item) => scans.scan(item.number)}
+            onScanProject={() => scans.scan('project')}
+            onOpenReport={scans.openReport}
+            scanning={scans.scanning}
+            isLimitReached={isLimitReached}
+            showHeader={false}
+          />
+        </div>
       ) : gitlabProjectsError && gitlabProjects.length === 0 ? (
         null
       ) : (
@@ -297,8 +190,6 @@ export function GitlabWorkflow({
           viewStyle={viewStyle}
           onSelectProject={selectProject}
           selectedProjectId={selectedProjectId}
-          handleAnalyzeProject={handleAnalyzeProject}
-          isLimitReached={isLimitReached}
         />
       )}
     </motion.div>

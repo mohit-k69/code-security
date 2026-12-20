@@ -51,8 +51,7 @@ async function runAllTests() {
   const providerServicePath = path.resolve('supabase/functions/analyze-repository/services/ProviderService.ts');
   const providerServiceCode = fs.readFileSync(providerServicePath, 'utf8');
 
-  const gitlabMrListPath = path.resolve('src/components/workflows/gitlab/GitlabMergeRequestList.tsx');
-  const gitlabMrListCode = fs.readFileSync(gitlabMrListPath, 'utf8');
+  const scanHookCode = fs.readFileSync(path.resolve('src/hooks/useRepoScans.ts'), 'utf8');
 
   const gitlabWorkflowPath = path.resolve('src/components/workflows/GitlabWorkflow.tsx');
   const gitlabWorkflowCode = fs.readFileSync(gitlabWorkflowPath, 'utf8');
@@ -61,10 +60,10 @@ async function runAllTests() {
   const appTsxCode = fs.readFileSync(appTsxPath, 'utf8');
 
   // 1. Selected Merge Request can start a review
-  await runTest('1. Selected Merge Request provides Review Merge Request action', () => {
-    assert(gitlabMrListCode.includes('start-gitlab-review-btn'), 'Start GitLab review button present');
-    assert(gitlabMrListCode.includes('Review Merge Request'), 'Review Merge Request button label present');
-    assert(gitlabWorkflowCode.includes('handleAnalyzeMR'), 'handleAnalyzeMR handler wired in GitlabWorkflow');
+  await runTest('1. Each merge request in the picker can be scanned', () => {
+    assert(gitlabWorkflowCode.includes('<PullRequestPicker'), 'GitLab uses the shared tabbed picker');
+    assert(gitlabWorkflowCode.includes('itemLabel="merge request"') && gitlabWorkflowCode.includes('numberPrefix="!"'), 'GitLab wording');
+    assert(gitlabWorkflowCode.includes('scans.scan(item.number)'), 'scan one merge request by its number');
   });
 
   // 2. GitLab Merge Request maps into existing provider-neutral structures
@@ -172,8 +171,8 @@ async function runAllTests() {
 
   // 15. Frontend Review Merge Request trigger and SecurityReportPanel integration
   await runTest('15. Frontend GitlabWorkflow updates reviewedItems and passes analysisResult to parent', () => {
-    assert(gitlabWorkflowCode.includes('setAnalysisResult(data.report)'), 'GitlabWorkflow updates analysisResult');
-    assert(gitlabWorkflowCode.includes('setReviewedItems'), 'GitlabWorkflow adds scan to reviewedItems history');
+    assert(scanHookCode.includes('setAnalysisResult(data.report)'), 'scan hook updates analysisResult');
+    assert(gitlabWorkflowCode.includes('setReviewedItems') && scanHookCode.includes('setReviewedItems('), 'scan is added to reviewedItems history');
   });
 
   console.log('\n==================================================================');

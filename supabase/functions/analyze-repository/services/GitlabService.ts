@@ -1,4 +1,11 @@
-import { PullRequest, PRFile, ProviderService } from './ProviderService.ts';
+import { PullRequest, PRFile, ProviderService, DefaultBranchHead } from './ProviderService.ts';
+import { capFilesToRead } from './ProjectFiles.ts';
+
+/** Pages of the file tree to read at most (100 entries each), so a huge repository cannot run away. */
+const MAX_TREE_PAGES = 30;
+
+/** Files to download at most in one scan, most security-relevant first. */
+const MAX_FILES_TO_READ = 300;
 
 export class GitlabService implements ProviderService {
   private token: string;
@@ -131,6 +138,53 @@ export class GitlabService implements ProviderService {
     }
   }
 
+  async getDefaultBranchHead(owner: string, repo: string): Promise<DefaultBranchHead> {
+    const project = this.getProjectIdentifier(owner, repo);
+    const projectRes = await this.fetchGitlabApi(`/projects/${project}`);
+    const data = await projectRes.json();
+    const branch: string = data?.default_branch;
+    if (!branch || data?.empty_repo) throw new Error('This project has no commits yet.');
+    const branchRes = await this.fetchGitlabApi(`/projects/${project}/repository/branches/${encodeURIComponent(branch)}`);
+    const branchData = await branchRes.json();
+    const sha: string = branchData?.commit?.id;
+    if (!sha) throw new Error('This project has no commits yet.');
+    const url = typeof data.web_url === 'string' && data.web_url.startsWith('https://') ? data.web_url : null;
+    return { branch, sha, url };
+  }
+
+  /** Every file path in the tree at this commit, following pagination up to MAX_TREE_PAGES. */
+  private async listTreeBlobs(project: string, ref: string): Promise<string[]> {
+    const paths: string[] = [];
+    let next: string | null = `/projects/${project}/repository/tree?ref=${encodeURIComponent(ref)}&recursive=true&per_page=100&pagination=keyset`;
+    for (let page = 0; next && page < MAX_TREE_PAGES; page++) {
+      const res = await this.fetchGitlabApi(next);
+      const entries = await res.json();
+      if (!Array.isArray(entries)) break;
+      for (const entry of entries) {
+        if (entry?.type === 'blob' && typeof entry.path === 'string') paths.push(entry.path);
+      }
+      next = this.nextPageUrl(res);
+    }
+    return paths;
+  }
+
+  /** The next page from the Link header (only on this GitLab host), or from X-Next-Page. */
+  private nextPageUrl(res: Response): string | null {
+    const link = res.headers.get('link') || '';
+    const match = link.split(',').map((part) => part.match(/<([^>]+)>\s*;\s*rel="next"/)).find(Boolean);
+    if (match) {
+      const url = match[1];
+      return url.startsWith(`${new URL(this.baseUrl).origin}/`) ? url : null;
+    }
+    const nextPage = res.headers.get('x-next-page');
+    if (nextPage && /^\d+$/.test(nextPage) && res.url && new URL(res.url).origin === new URL(this.baseUrl).origin) {
+      const url = new URL(res.url);
+      url.searchParams.set('page', nextPage);
+      return url.toString();
+    }
+    return null;
+  }
+
   async getFileContent(owner: string, repo: string, path: string, ref: string): Promise<string> {
     const project = this.getProjectIdentifier(owner, repo);
     const encodedPath = encodeURIComponent(path);
@@ -148,12 +202,11 @@ export class GitlabService implements ProviderService {
   ): Promise<{ path: string; content: string }[]> {
     try {
       const project = this.getProjectIdentifier(owner, repo);
-      const res = await this.fetchGitlabApi(`/projects/${project}/repository/tree?ref=${encodeURIComponent(commitSha)}&recursive=true&per_page=100`);
-      const tree = await res.json();
-
-      const files = Array.isArray(tree)
-        ? tree.filter((t: any) => t.type === 'blob' && isSupportedFile(t.path))
-        : [];
+      const supported = (await this.listTreeBlobs(project, commitSha)).filter((path) => isSupportedFile(path));
+      const files = capFilesToRead(supported, MAX_FILES_TO_READ).map((path) => ({ path }));
+      if (files.length < supported.length) {
+        console.warn(`[GitLabService] Reading ${files.length} of ${supported.length} files (most security-relevant first).`);
+      }
 
       const results: { path: string; content: string }[] = [];
 

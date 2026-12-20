@@ -56,10 +56,6 @@ async function runAllTests() {
     path.resolve('src/components/workflows/BitbucketWorkflow.tsx'),
     'utf8'
   );
-  const bitbucketPrListCode = fs.readFileSync(
-    path.resolve('src/components/workflows/bitbucket/BitbucketPRList.tsx'),
-    'utf8'
-  );
   const syncCodeWorkflowCode = fs.readFileSync(
     path.resolve('src/components/workflows/SyncCodeWorkflow.tsx'),
     'utf8'
@@ -144,7 +140,8 @@ async function runAllTests() {
   await runTest('8. Bitbucket UI workflow and review trigger integration', () => {
     assert(syncCodeWorkflowCode.includes("id: 'bitbucket'"), 'Sync Code offers Bitbucket provider card');
     assert(appTsxCode.includes('BitbucketWorkflow'), 'App.tsx imports and renders BitbucketWorkflow');
-    assert(bitbucketPrListCode.includes('start-bitbucket-review-btn'), 'Bitbucket PR list contains review button');
+    assert(bitbucketWorkflowCode.includes('<PullRequestPicker'), 'Bitbucket uses the shared tabbed PR picker');
+    assert(bitbucketWorkflowCode.includes("provider: 'bitbucket'") && bitbucketWorkflowCode.includes('useRepoScans'), 'scans run through the shared scan hook');
   });
 
   console.log('\nAll Bitbucket Cloud integration tests passed successfully!\n');

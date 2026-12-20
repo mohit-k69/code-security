@@ -225,10 +225,11 @@ export function useGitlab(activeWorkflow: string, user?: User | null) {
     }
   }, []);
 
+  // Opening a project shows the shared merge request picker, which loads its own list.
   const selectProject = useCallback((project: GitlabProject) => {
     setSelectedProjectId(project.id);
-    fetchGitlabMergeRequests(project.id);
-  }, [fetchGitlabMergeRequests]);
+    setSelectedMR(null);
+  }, []);
 
   const selectMergeRequest = useCallback((mr: GitlabMergeRequest) => {
     setSelectedMR(mr);

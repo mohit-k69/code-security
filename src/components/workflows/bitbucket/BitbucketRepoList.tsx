@@ -166,9 +166,9 @@ export function BitbucketRepoList({
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100' 
                             : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                         }`}
-                        title="Select Repository"
+                        title="See this repository's pull requests"
                       >
-                        {isSelected ? "Selected" : "Select Repository"}
+                        Analyze
                       </button>
                     </div>
                   </div>
@@ -206,9 +206,9 @@ export function BitbucketRepoList({
                         onSelectRepo(repo);
                       }}
                       className="px-5 py-2 rounded-full text-[13px] font-medium transition-colors whitespace-nowrap bg-gray-100 text-gray-700 hover:bg-gray-200 cursor-pointer"
-                      title="Select Repository"
+                      title="See this repository's pull requests"
                     >
-                      Select Repository
+                      Analyze
                     </button>
                   </div>
                 </>

@@ -26,6 +26,8 @@ interface PullRequestPickerProps {
   repoName: string;
   /** "pull request" or "merge request", for the words on screen. */
   itemLabel?: string;
+  /** "#" for pull requests, "!" for GitLab merge requests. */
+  numberPrefix?: string;
   list: PullRequestList | null;
   isLoading: boolean;
   error: string | null;
@@ -171,6 +173,7 @@ function StatusBadge({ item, isRecommended }: { item: PullRequestListItem; isRec
 export function PullRequestPicker({
   repoName,
   itemLabel = 'pull request',
+  numberPrefix = '#',
   list,
   isLoading,
   error,
@@ -336,7 +339,7 @@ export function PullRequestPicker({
                   </div>
                   <p className="text-[14px] font-medium text-gray-900 truncate" title={item.title}>{item.title}</p>
                   <p className="text-[12px] text-gray-500 truncate">
-                    #{item.number}
+                    {numberPrefix}{item.number}
                     {item.branch && <> · {item.branch}</>}
                     {updated && <> · updated {updated}</>}
                     {item.author && <> · {item.author}</>}
@@ -351,7 +354,7 @@ export function PullRequestPicker({
                       rel="noopener noreferrer"
                       className="p-2 rounded-full text-gray-400 hover:text-gray-800 hover:bg-gray-100"
                       title={`Open ${itemLabel}`}
-                      aria-label={`Open ${itemLabel} #${item.number}`}
+                      aria-label={`Open ${itemLabel} ${numberPrefix}${item.number}`}
                     >
                       <ExternalLink className="w-4 h-4" />
                     </a>
@@ -374,7 +377,7 @@ export function PullRequestPicker({
                       type="button"
                       onClick={() => onScan(item)}
                       disabled={isBusy || isLimitReached}
-                      title={isLimitReached ? 'Daily scan limit reached' : `Scan #${item.number}`}
+                      title={isLimitReached ? 'Daily scan limit reached' : `Scan ${numberPrefix}${item.number}`}
                       className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[13px] font-medium transition-colors ${
                         isBusy || isLimitReached
                           ? 'bg-gray-100 text-gray-400 cursor-not-allowed'

@@ -101,9 +101,10 @@ async function runAllTests() {
   });
 
   // 5. Selecting a project
-  await runTest('5. Selecting a project updates state and triggers merge request retrieval', () => {
+  await runTest('5. Selecting a project opens the merge request picker, which loads its own list', () => {
     assert(useGitlabCode.includes('selectProject'), 'selectProject handler present in useGitlab');
-    assert(useGitlabCode.includes('fetchGitlabMergeRequests(project.id)'), 'selectProject queries project MRs');
+    const workflow = fs.readFileSync(path.resolve('src/components/workflows/GitlabWorkflow.tsx'), 'utf8');
+    assert(workflow.includes('useRepoScans') && workflow.includes('<PullRequestPicker'), 'open project shows the shared picker');
   });
 
   // 6. Listing that project\'s merge requests
@@ -118,10 +119,6 @@ async function runAllTests() {
     assert(useGitlabCode.includes('selectMergeRequest'), 'selectMergeRequest handler present');
     assert(useGitlabCode.includes('selectedMR'), 'selectedMR state tracked');
 
-    const gitlabMrListPath = path.resolve('src/components/workflows/gitlab/GitlabMergeRequestList.tsx');
-    const gitlabMrListCode = fs.readFileSync(gitlabMrListPath, 'utf8');
-    assert(gitlabMrListCode.includes('Merge Request Ready') || gitlabMrListCode.includes('Merge Request Selected'), 
-      'Displays selected MR confirmation');
   });
 
   // 8. Unauthenticated state handling

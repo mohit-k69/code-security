@@ -80,8 +80,11 @@ async function main() {
   });
 
   await runTest('8. Every repository workflow uses the shared history helper', () => {
-    for (const f of ['GithubWorkflow', 'GitlabWorkflow', 'BitbucketWorkflow', 'AzureWorkflow']) {
-      assert(read(`src/components/workflows/${f}.tsx`).includes('reviewedItemFromServerScan(data'), `${f}`);
+    for (const f of ['src/components/workflows/GithubWorkflow.tsx', 'src/components/workflows/AzureWorkflow.tsx', 'src/hooks/useRepoScans.ts']) {
+      assert(read(f).includes('reviewedItemFromServerScan(data'), f);
+    }
+    for (const f of ['GitlabWorkflow', 'BitbucketWorkflow']) {
+      assert(read(`src/components/workflows/${f}.tsx`).includes('useRepoScans('), `${f} scans through useRepoScans`);
     }
   });
 

@@ -1,4 +1,16 @@
-import { PullRequest, PRFile, ProviderService } from './ProviderService.ts';
+import { PullRequest, PRFile, ProviderService, DefaultBranchHead } from './ProviderService.ts';
+import { capFilesToRead } from './ProjectFiles.ts';
+
+/** Pages of the file listing to read at most (100 entries each), so a huge repository cannot run away. */
+const MAX_SRC_PAGES = 30;
+
+/** Files to download at most in one scan (Bitbucket allows about 1,000 calls an hour), most security-relevant first. */
+const MAX_FILES_TO_READ = 300;
+
+/** A file path for a URL: each folder name encoded, the slashes kept. */
+function encodePath(path: string): string {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
 
 export class BitbucketService implements ProviderService {
   private token: string;
@@ -38,7 +50,7 @@ export class BitbucketService implements ProviderService {
       number: pr.id, // Bitbucket uses numeric ID for PRs
       title: pr.title,
       state: pr.state === 'OPEN' ? 'open' : pr.state?.toLowerCase(),
-      draft: false,
+      draft: Boolean(pr.draft),
       created_at: pr.created_on,
       updated_at: pr.updated_on,
       html_url: pr.links?.html?.href || '',
@@ -57,7 +69,7 @@ export class BitbucketService implements ProviderService {
   }
 
   async getOpenPullRequests(owner: string, repo: string): Promise<PullRequest[]> {
-    const res = await this.fetchBitbucketApi(`/repositories/${owner}/${repo}/pullrequests?state=OPEN&pagelen=30`);
+    const res = await this.fetchBitbucketApi(`/repositories/${owner}/${repo}/pullrequests?state=OPEN&sort=-updated_on&pagelen=30`);
     const data = await res.json();
     return (data.values || []).map((pr: any) => this.mapPullRequest(pr));
   }
@@ -99,9 +111,22 @@ export class BitbucketService implements ProviderService {
     return await res.text();
   }
 
+  async getDefaultBranchHead(owner: string, repo: string): Promise<DefaultBranchHead> {
+    const repoRes = await this.fetchBitbucketApi(`/repositories/${owner}/${repo}`);
+    const data = await repoRes.json();
+    const branch: string = data?.mainbranch?.name;
+    if (!branch) throw new Error('This repository has no commits yet.');
+    const branchRes = await this.fetchBitbucketApi(`/repositories/${owner}/${repo}/refs/branches/${encodeURIComponent(branch)}`);
+    const branchData = await branchRes.json();
+    const sha: string = branchData?.target?.hash;
+    if (!sha) throw new Error('This repository has no commits yet.');
+    const href = data?.links?.html?.href;
+    const url = typeof href === 'string' && href.startsWith('https://') ? href : null;
+    return { branch, sha, url };
+  }
+
   async getFileContent(owner: string, repo: string, path: string, ref: string): Promise<string> {
-    const encodedPath = encodeURIComponent(path);
-    const res = await this.fetchBitbucketApi(`/repositories/${owner}/${repo}/src/${encodeURIComponent(ref)}/${encodedPath}`, {
+    const res = await this.fetchBitbucketApi(`/repositories/${owner}/${repo}/src/${encodeURIComponent(ref)}/${encodePath(path)}`, {
       headers: { 'Accept': 'text/plain' }
     });
     return await res.text();
@@ -114,12 +139,24 @@ export class BitbucketService implements ProviderService {
     isSupportedFile: (path: string) => boolean
   ): Promise<{ path: string; content: string }[]> {
     try {
-      const res = await this.fetchBitbucketApi(`/repositories/${owner}/${repo}/src/${encodeURIComponent(commitSha)}/?pagelen=100&max_depth=5`);
-      const data = await res.json();
-
-      const files = Array.isArray(data.values)
-        ? data.values.filter((item: any) => item.type === 'commit_file' && isSupportedFile(item.path))
-        : [];
+      // The listing is paged: follow "next" (only on this Bitbucket host) up to MAX_SRC_PAGES.
+      const supported: string[] = [];
+      const origin = new URL(this.baseUrl).origin;
+      let next: string | null = `/repositories/${owner}/${repo}/src/${encodeURIComponent(commitSha)}/?pagelen=100&max_depth=10`;
+      for (let page = 0; next && page < MAX_SRC_PAGES; page++) {
+        const res = await this.fetchBitbucketApi(next);
+        const data = await res.json();
+        for (const item of Array.isArray(data?.values) ? data.values : []) {
+          if (item?.type === 'commit_file' && typeof item.path === 'string' && isSupportedFile(item.path)) {
+            supported.push(item.path);
+          }
+        }
+        next = typeof data?.next === 'string' && data.next.startsWith(`${origin}/`) ? data.next : null;
+      }
+      const files = capFilesToRead(supported, MAX_FILES_TO_READ).map((path) => ({ path }));
+      if (files.length < supported.length) {
+        console.warn(`[BitbucketService] Reading ${files.length} of ${supported.length} files (most security-relevant first).`);
+      }
 
       const results: { path: string; content: string }[] = [];
 

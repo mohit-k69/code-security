@@ -7,7 +7,7 @@
  * deterministic secret detector still sees every code file (fullRepositoryFiles).
  */
 
-import { isConfigFile, isSupabaseSql } from './ReviewFiles.ts';
+import { isConfigFile, isEnvFile, isSupabaseSql } from './ReviewFiles.ts';
 
 /** Folders that hold generated, vendored or third-party code, never the app's own. */
 const IGNORED_SEGMENTS = new Set([
@@ -80,4 +80,15 @@ export function selectProjectFiles<T extends { path: string; content: string }>(
   }
   const skipped = candidates.length - selected.length;
   return { selected, skipped, truncated: skipped > 0 };
+}
+
+/**
+ * At most `max` of these paths, to read file by file from a provider with a tight
+ * API rate limit. .env files come first (for the secret detector), then the most
+ * security-relevant files, then by path for a stable order.
+ */
+export function capFilesToRead(paths: string[], max: number): string[] {
+  if (paths.length <= max) return paths;
+  const rank = (path: string) => (isEnvFile(path) ? -1 : projectFilePriority(path));
+  return [...paths].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).slice(0, max);
 }

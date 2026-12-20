@@ -73,7 +73,7 @@ async function runAllTests() {
   await runTest('3. Clicking a GitLab project card triggers onSelectProject to open MR flow', () => {
     assert(gitlabListCode.includes('onClick={() => onSelectProject(project)}'), 'Card has onClick handler to select project');
     assert(gitlabWorkflowCode.includes('onSelectProject={selectProject}'), 'GitlabWorkflow passes selectProject to GitlabProjectList');
-    assert(gitlabWorkflowCode.includes('<GitlabMergeRequestList'), 'Selecting project displays GitlabMergeRequestList');
+    assert(gitlabWorkflowCode.includes('<PullRequestPicker'), 'Selecting project displays the merge request picker');
   });
 
   // 4. Zero projects shows the existing empty state
@@ -84,9 +84,9 @@ async function runAllTests() {
 
   // 5. API failure shows the existing error/retry state
   await runTest('5. API failure displays error message and Retry action', () => {
-    assert(gitlabWorkflowCode.includes('gitlabProjectsError || gitlabMRsError'), 'Error state conditionally rendered on API failure');
+    assert(gitlabWorkflowCode.includes('{gitlabProjectsError && !selectedProject && ('), 'Error state conditionally rendered on API failure');
     assert(gitlabWorkflowCode.includes('Retry'), 'Retry button present');
-    assert(gitlabWorkflowCode.includes('fetchGitlabProjects()'), 'Retry button re-fetches GitLab projects');
+    assert(gitlabWorkflowCode.includes('onClick={fetchGitlabProjects}'), 'Retry button re-fetches GitLab projects');
   });
 
   // 6. GitHub UI remains unchanged

@@ -1,16 +1,14 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { Loader2 } from 'lucide-react';
-import { useBitbucket, BitbucketRepo, BitbucketPullRequest } from '../../hooks/useBitbucket';
+import { useBitbucket } from '../../hooks/useBitbucket';
+import { useRepoScans, type RepoScanTarget } from '../../hooks/useRepoScans';
 import { User } from '../../hooks/useAuth';
 import { BitbucketHeader } from './bitbucket/BitbucketHeader';
 import { BitbucketConnectCard } from './bitbucket/BitbucketConnectCard';
 import { BitbucketRepoList } from './bitbucket/BitbucketRepoList';
-import { BitbucketPRList } from './bitbucket/BitbucketPRList';
-import { ReviewedItem, reviewedItemFromServerScan } from '../../lib/reviewsService';
-import { DAILY_LIMIT_REACHED_MESSAGE } from '../../lib/scanQuota';
-import { supabase } from '../../lib/supabase';
-import { trackEvent } from '../../lib/posthog';
+import { PullRequestPicker } from './shared/PullRequestPicker';
+import { ReviewedItem } from '../../lib/reviewsService';
 
 interface BitbucketWorkflowProps {
   user?: User | null;
@@ -41,7 +39,6 @@ export function BitbucketWorkflow({
   const [viewStyle, setViewStyle] = useState<'grid' | 'list'>('grid');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [linkError, setLinkError] = useState('');
-  const [analysisError, setAnalysisError] = useState('');
 
   const {
     bitbucketRepos,
@@ -51,12 +48,7 @@ export function BitbucketWorkflow({
     setBitbucketSearchQuery,
     selectedRepoFullName,
     selectedRepo,
-    bitbucketPRs,
-    isFetchingPRs,
-    bitbucketPRsError,
-    selectedPR,
     selectRepo,
-    selectPullRequest,
     fetchBitbucketRepos,
     isBitbucketConnected,
     bitbucketUsername,
@@ -66,75 +58,36 @@ export function BitbucketWorkflow({
     isDisconnecting,
   } = useBitbucket('bitbucket', user);
 
-  const handleAnalyzePR = async (repo: BitbucketRepo, pr: BitbucketPullRequest) => {
-    if (isLimitReached) {
-      setAnalysisError(DAILY_LIMIT_REACHED_MESSAGE);
-      return;
-    }
+  // The open repository, as the server identifies it ("workspace/slug"). Scans and
+  // the list use the same owner/repo, so each PR's "Scanned" status matches its scans.
+  const scanTarget = useMemo<RepoScanTarget | null>(() => {
+    if (!selectedRepo) return null;
+    const [workspace, slug] = selectedRepo.full_name.split('/');
+    const owner = workspace || selectedRepo.owner || selectedRepo.workspace;
+    const repo = slug || selectedRepo.name;
+    return {
+      key: `bitbucket:${selectedRepo.full_name}`,
+      provider: 'bitbucket',
+      request: { owner, repo },
+      name: selectedRepo.full_name,
+      repoOwner: owner,
+      repoName: repo,
+    };
+  }, [selectedRepo]);
 
-    setIsAnalyzing(true);
-    setAnalysisError('');
+  const scans = useRepoScans({
+    target: scanTarget,
+    isLimitReached,
+    reviewedItems,
+    setReviewedItems,
+    setAnalysisResult,
+    setIsAnalyzing,
+    onScanQuotaChanged,
+  });
+
+  const closeRepo = () => {
+    clearBitbucketSelection();
     setAnalysisResult(null);
-    trackEvent('analysis_started', { review_type: 'bitbucket', repo_full_name: repo.full_name, pr_id: pr.id });
-
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const headers = session?.access_token
-        ? { Authorization: `Bearer ${session.access_token}` }
-        : undefined;
-
-      const [owner, repoSlug] = repo.full_name.split('/');
-
-      const { data, error } = await supabase.functions.invoke('analyze-repository', {
-        headers,
-        body: {
-          provider: 'bitbucket',
-          owner: owner || repo.owner || repo.workspace,
-          repo: repoSlug || repo.name,
-          prNumber: pr.id,
-        }
-      });
-
-      if (error) {
-        let msg = error.message;
-        if (error.context) {
-          try {
-            const body = await error.context.json();
-            if (body?.error) msg = body.error;
-          } catch {}
-        }
-        throw new Error(msg);
-      }
-      if (data?.error) throw new Error(data.error);
-
-      if (data.report) {
-        setAnalysisResult(data.report);
-        setIsAnalyzing(false);
-
-        const findingCount = Array.isArray(data.report.findings) ? data.report.findings.length : 0;
-        trackEvent('analysis_completed', {
-          review_type: 'bitbucket',
-          verdict: data.report.verdict || 'NOT_VERIFIED',
-          finding_count: findingCount,
-        });
-
-        const repoName = repo.full_name;
-        // The server saved this scan; mirror it in the local history list.
-        const savedItem = reviewedItemFromServerScan(data, { name: repoName, reviewType: 'bitbucket', repoOwner: owner || repo.owner, repoName: repoSlug || repo.name, pr: pr.id });
-        if (savedItem) {
-          setReviewedItems((prev) => [savedItem, ...prev.filter((p) => p.id !== savedItem.id)]);
-        }
-      } else {
-        throw new Error('No report was returned from analysis');
-      }
-    } catch (err: any) {
-      console.error('Bitbucket analysis error:', err);
-      onScanQuotaChanged?.();
-      const errMsg = err.message || 'Analysis failed. Please try again.';
-      setAnalysisError(errMsg);
-      setIsAnalyzing(false);
-      trackEvent('analysis_failed', { review_type: 'bitbucket', error: errMsg });
-    }
   };
 
   return (
@@ -147,8 +100,7 @@ export function BitbucketWorkflow({
       <BitbucketHeader
         onBack={() => {
           if (selectedRepoFullName) {
-            clearBitbucketSelection();
-            setAnalysisError('');
+            closeRepo();
           } else {
             setActiveWorkflow('sync');
           }
@@ -157,10 +109,10 @@ export function BitbucketWorkflow({
         setIsSearchExpanded={setIsSearchExpanded}
         searchQuery={bitbucketSearchQuery}
         setSearchQuery={setBitbucketSearchQuery}
-        onRefresh={fetchBitbucketRepos}
-        isFetching={isFetchingRepos || isFetchingPRs}
-        title={selectedRepo ? selectedRepo.name : 'Bitbucket Repositories'}
-        subtitle={selectedRepo ? 'Select a pull request to start security review' : 'Select a repository to review'}
+        onRefresh={selectedRepo ? scans.reload : fetchBitbucketRepos}
+        isFetching={isFetchingRepos || scans.isLoading}
+        title={selectedRepo ? selectedRepo.full_name : 'Bitbucket Repositories'}
+        subtitle={selectedRepo ? 'Scan the whole project or one pull request. Each scan uses 1 of your daily scans.' : 'Select a repository to review'}
         viewStyle={viewStyle}
         setViewStyle={setViewStyle}
         showSearch={!selectedRepoFullName}
@@ -170,16 +122,27 @@ export function BitbucketWorkflow({
         bitbucketUsername={bitbucketUsername || user?.bitbucketUsername || null}
       />
 
-      {/* Error state */}
-      {(bitbucketReposError || bitbucketPRsError || analysisError) && (
-        <div className="mb-6 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between">
-          <span>{bitbucketReposError || bitbucketPRsError || analysisError}</span>
+      {/* A failed scan (or the daily limit) */}
+      {scans.scanError && (
+        <div role="alert" className="mb-4 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between gap-3">
+          <span>{scans.scanError}</span>
           <button
             type="button"
-            onClick={() => {
-              setAnalysisError('');
-              fetchBitbucketRepos();
-            }}
+            onClick={scans.clearScanError}
+            className="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-800 rounded-lg text-xs font-medium cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Repositories could not be loaded */}
+      {bitbucketReposError && !selectedRepo && (
+        <div className="mb-6 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between">
+          <span>{bitbucketReposError}</span>
+          <button
+            type="button"
+            onClick={fetchBitbucketRepos}
             className="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-800 rounded-lg text-xs font-medium cursor-pointer"
           >
             Retry
@@ -200,19 +163,23 @@ export function BitbucketWorkflow({
           bitbucketUsername={bitbucketUsername || user?.bitbucketUsername || null}
         />
       ) : selectedRepo ? (
-        <BitbucketPRList
-          repo={selectedRepo}
-          pullRequests={bitbucketPRs}
-          isFetching={isFetchingPRs}
-          onBackToRepos={() => {
-            clearBitbucketSelection();
-            setAnalysisError('');
-          }}
-          onSelectPullRequest={selectPullRequest}
-          selectedPR={selectedPR}
-          onAnalyzePR={handleAnalyzePR}
-          isAnalyzing={isAnalyzing}
-        />
+        // Keyed by repository so each one opens on the "Needs review" tab.
+        <div key={selectedRepo.full_name}>
+          <PullRequestPicker
+            repoName={selectedRepo.full_name}
+            list={scans.list}
+            isLoading={scans.isLoading}
+            error={scans.listError}
+            onRetry={scans.reload}
+            onBack={closeRepo}
+            onScan={(item) => scans.scan(item.number)}
+            onScanProject={() => scans.scan('project')}
+            onOpenReport={scans.openReport}
+            scanning={scans.scanning}
+            isLimitReached={isLimitReached}
+            showHeader={false}
+          />
+        </div>
       ) : bitbucketReposError && bitbucketRepos.length === 0 ? (
         null
       ) : (

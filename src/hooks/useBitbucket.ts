@@ -199,10 +199,11 @@ export function useBitbucket(activeWorkflow: string, user?: User | null) {
     }
   }, []);
 
+  // Opening a repository shows the shared pull request picker, which loads its own list.
   const selectRepo = useCallback((repo: BitbucketRepo) => {
     setSelectedRepoFullName(repo.full_name);
-    fetchBitbucketPRs(repo.full_name);
-  }, [fetchBitbucketPRs]);
+    setSelectedPR(null);
+  }, []);
 
   const selectPullRequest = useCallback((pr: BitbucketPullRequest) => {
     setSelectedPR(pr);
