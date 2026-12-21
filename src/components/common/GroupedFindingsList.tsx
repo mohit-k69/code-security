@@ -5,6 +5,8 @@ import {
   groupFindingsByRule,
   getGroupBadge,
   getRealWorldScenario,
+  getFindingCode,
+  QUOTE_NOT_FOUND_NOTE,
   getImpactSectionTitle,
   getCodingAgentPrompt,
 } from '../../lib/findingsGrouping';
@@ -178,7 +180,7 @@ export function GroupedFindingsList({
 
                   const issueKey = `${group.id}-${occIdx}`;
                   const isIssueExpanded = Boolean(expandedIssueKeys[issueKey]);
-                  const snippet = finding.evidence?.[0]?.snippet || finding.snippet || finding.code;
+                  const snippet = getFindingCode(finding);
                   const explanation = finding.description || finding.message || 'Issue detected in source code.';
                   const scenario = getRealWorldScenario(finding);
                   const impactTitle = getImpactSectionTitle(finding);
@@ -252,6 +254,13 @@ export function GroupedFindingsList({
                               </div>
                             )}
                           </div>
+
+                          {/* The scanner quoted code that is not in the file */}
+                          {finding.quoteNotFound && (
+                            <p className="text-[13px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                              {QUOTE_NOT_FOUND_NOTE}
+                            </p>
+                          )}
 
                           {/* Problematic Code Snippet */}
                           {snippet && (

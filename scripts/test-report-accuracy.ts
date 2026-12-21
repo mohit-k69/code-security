@@ -8,12 +8,15 @@
  */
 import assert from 'assert';
 import { detectPastedLanguage, pastedSnippetFileName, fenceLanguageForFile } from '../src/lib/pastedCodeLanguage';
-import { getRealWorldScenario } from '../src/lib/findingsGrouping';
+import { getRealWorldScenario, getFindingCode, getCodingAgentPrompt, QUOTE_NOT_FOUND_NOTE } from '../src/lib/findingsGrouping';
 import { generateRemediationMarkdown } from '../src/components/workflows/SecurityReportPanel';
 import { CheckpointRunner } from '../supabase/functions/analyze-repository/services/CheckpointRunner.ts';
 import { FindingAggregator } from '../supabase/functions/analyze-repository/orchestrator/aggregator/FindingAggregator.ts';
 import { ReportGenerator } from '../supabase/functions/analyze-repository/orchestrator/report/ReportGenerator.ts';
 import { CryptographySpec } from '../supabase/functions/analyze-repository/prompts/specifications/CryptographySpec.ts';
+import { preciseCwes, quoteInFile, codeExcerpt } from '../supabase/functions/analyze-repository/services/FindingText.ts';
+import { checkReportText } from '../supabase/functions/analyze-repository/evals/ReportTextChecks.ts';
+import { CryptographyEvalDataset } from '../supabase/functions/analyze-repository/evals/datasets/CryptographyEvalDataset.ts';
 
 console.log('=== Report accuracy ===\n');
 
@@ -150,9 +153,11 @@ console.log('\n--- 2. Impact text matches the finding ---');
     assert(/same nonce/i.test(text), `${cwes.join(',')} should get the nonce text, got: ${text}`);
     assert(!/password-reset|guessable/i.test(text), `${cwes.join(',')} must not get the guessable-token text`);
   }
-  // No CWE: the description's words decide, and "plaintexts" must not win over "nonce reuse".
-  const noCwe = getRealWorldScenario(nonce([]));
-  assert(/same nonce/i.test(noCwe), `no CWE should still get the nonce text, got: ${noCwe}`);
+  // No CWE: the description's words are not used to guess ("plaintexts" once picked the
+  // "readable passwords" text for this very finding), so there is no impact text at all.
+  assert.strictEqual(getRealWorldScenario(nonce([])), '', 'no CWE: no guessed impact');
+  // The app's own pattern rules name their problem exactly.
+  assert(/inject malicious sql/i.test(getRealWorldScenario({ category: 'security', rule: 'SEC-009', message: 'x' })), 'SEC-009 is SQL');
 
   // A real weak-randomness finding still gets the guessable-token text.
   const token: any = { category: 'security', rule: 'X', description: 'Reset token uses Math.random().', cwes: ['CWE-330', 'CWE-338'] };
@@ -175,7 +180,50 @@ console.log('\n--- 2. Impact text matches the finding ---');
   assert(!md.includes('```javascript'), 'no javascript block for Python code');
   assert(md.includes(own), 'the scanner\'s impact is in the download');
   assert(!/password-reset/i.test(md), 'no password-reset text in the download');
+  assert(!md.includes('**Finding:**'), 'the Finding line that repeats the Location is gone');
   console.log('  [PASS] the downloaded report uses the python block and the scanner\'s impact');
+
+  // No impact text: the section is left out, not filled.
+  const bare = { ...nonce([]), primaryLocation: { file: 'snippet.py', line: 138 }, suggestion: 'x' };
+  const bareMd = generateRemediationMarkdown({ repository: { name: 'paste_snippet' } }, [bare]);
+  assert(!bareMd.includes('#### Security Impact'), 'no impact section without an impact');
+  assert(!getCodingAgentPrompt(bare).includes('EXPLOIT SCENARIO'), 'no exploit section in the fix prompt either');
+
+  // Proof: the real lines win over the quote; a quote not in the file gets a note everywhere.
+  const proof = { ...bare, codeExcerpt: '137| \n138| def _compute_nonce(self):\n139|     return h[:12]', evidence: [{ snippet: 'def _compute_nonce' }], quoteNotFound: true };
+  assert(getFindingCode(proof).startsWith('137|'), 'real file lines are shown as the code');
+  assert.strictEqual(getFindingCode({ evidence: [{ snippet: 'q' }] }), 'q', 'older scans still show the quote');
+  const proofMd = generateRemediationMarkdown({ repository: { name: 'paste_snippet' } }, [proof]);
+  assert(proofMd.includes('138| def _compute_nonce'), 'download shows the real lines');
+  assert(proofMd.includes(QUOTE_NOT_FOUND_NOTE), 'download warns about the missing quote');
+  assert(getCodingAgentPrompt(proof).includes(QUOTE_NOT_FOUND_NOTE), 'fix prompt warns about the missing quote');
+  console.log('  [PASS] empty impact is left out; real code lines and the missing-quote note are shown');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 2b. Backend helpers
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n--- 2b. Precise CWEs, quote check, code excerpt ---');
+{
+  assert.deepStrictEqual(preciseCwes(['CWE-323', 'CWE-330']), ['CWE-323']);
+  assert.deepStrictEqual(preciseCwes(['cwe-330', 'CWE-338']), ['CWE-338']);
+  assert.deepStrictEqual(preciseCwes(['CWE-200', 'CWE-209', 'CWE-209']), ['CWE-209']);
+  assert.deepStrictEqual(preciseCwes(['CWE-330']), ['CWE-330'], 'a broad CWE alone is kept');
+  assert.deepStrictEqual(preciseCwes(['nonsense', '79']), ['CWE-79']);
+
+  const file = 'line one\n  const token = Math.random();\n  return token;\n}';
+  assert.strictEqual(quoteInFile(file, 'const token = Math.random();'), true);
+  assert.strictEqual(quoteInFile(file, 'const token = crypto.randomUUID();'), false);
+  assert.strictEqual(quoteInFile(file, "const key = '***REDACTED***';"), undefined, 'redacted quotes are not judged');
+  assert.strictEqual(quoteInFile(file, '}'), undefined, 'nothing distinctive: not judged');
+  assert.strictEqual(quoteInFile(undefined, 'const token'), undefined);
+
+  const lines = Array.from({ length: 10 }, (_, i) => `l${i + 1}`).join('\n');
+  assert.strictEqual(codeExcerpt(lines, 5), '3| l3\n4| l4\n5| l5\n6| l6\n7| l7');
+  assert.strictEqual(codeExcerpt(lines, 1), '1| l1\n2| l2\n3| l3');
+  assert.strictEqual(codeExcerpt(lines, 99), undefined);
+  assert.strictEqual(codeExcerpt('a\n\n\nb', 1), '1| a', 'blank edge lines are trimmed');
+  console.log('  [PASS] broad CWEs give way, made-up quotes are caught, excerpts are numbered');
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -199,7 +247,7 @@ class EnvelopeCipher:
   const finding = (withImpact: boolean) => ({
     criterionId: CryptographySpec.criteria[0].id,
     vulnerabilityClass: 'CRYPTOGRAPHIC_FAILURE',
-    cwes: ['CWE-323'],
+    cwes: ['CWE-330', 'CWE-323'],
     primaryLocation: { file: 'snippet.py', line: 4 },
     title: 'Deterministic AES-GCM nonce',
     severity: 'critical',
@@ -208,32 +256,76 @@ class EnvelopeCipher:
     suggestion: 'Use os.urandom(12) in encrypt(); the nonce is already stored per row.',
     evidence: [{ file: 'snippet.py', line: 4, snippet: 'def _compute_nonce(self, tenant_id: str, purpose: str) -> bytes:', explanation: 'Same inputs, same nonce.' }],
   });
-  const answer = (withImpact: boolean) => JSON.stringify({
-    verdict: 'FAIL', applicability: 'APPLICABLE', confidence: 0.95, summary: 'Nonce reuse.', findings: [finding(withImpact)],
-  });
+  const answer = (withImpact: boolean, quote?: string) => {
+    const f: any = finding(withImpact);
+    if (quote) f.evidence[0].snippet = quote;
+    return JSON.stringify({ verdict: 'FAIL', applicability: 'APPLICABLE', confidence: 0.95, summary: 'Nonce reuse.', findings: [f] });
+  };
 
-  const run = async (withImpact: boolean) => {
-    const provider: any = { name: 'fake', generateContent: async () => ({ text: answer(withImpact) }) };
+  const run = async (withImpact: boolean, quote?: string) => {
+    const provider: any = { name: 'fake', generateContent: async () => ({ text: answer(withImpact, quote) }) };
     return new CheckpointRunner(provider, 'fake-model').run(pkg, 'framework', CryptographySpec);
   };
 
   const withImpact = await run(true);
   assert.strictEqual(withImpact.status, 'completed', `check should complete: ${withImpact.error ?? ''}`);
   assert.strictEqual(withImpact.findings[0].impact, 'Someone with a copy of the database can compare secrets of one tenant.');
+  assert.deepStrictEqual(withImpact.findings[0].cwes, ['CWE-323'], 'the broad CWE-330 is dropped');
+  assert(withImpact.findings[0].codeExcerpt?.includes('6|         return hashlib.sha256(material).digest()[:12]'),
+    `the real line that proves the bug is shown, got: ${withImpact.findings[0].codeExcerpt}`);
+  assert.strictEqual(withImpact.findings[0].quoteNotFound, undefined, 'a real quote is not flagged');
+
+  const madeUp = await run(true, 'nonce = hashlib.md5(tenant_id).digest()');
+  assert.strictEqual(madeUp.findings[0].quoteNotFound, true, 'a quote that is not in the file is flagged');
 
   const aggregated = new FindingAggregator().aggregate([withImpact]);
   assert.strictEqual(aggregated[0].impact, withImpact.findings[0].impact, 'the merge step keeps the impact');
+  assert.strictEqual(aggregated[0].codeExcerpt, withImpact.findings[0].codeExcerpt, 'the merge step keeps the excerpt');
   const report: any = new ReportGenerator().generate([withImpact], aggregated, 1, {
     owner: 'u', name: 'paste_snippet', prNumber: 0, commitSha: 'paste', provider: 'paste',
   } as any);
   const all = [...report.findings.critical, ...report.findings.warning, ...report.findings.info];
   assert.strictEqual(all[0].impact, withImpact.findings[0].impact, 'the report keeps the impact');
+  assert.strictEqual(all[0].codeExcerpt, withImpact.findings[0].codeExcerpt, 'the report keeps the excerpt');
+  const madeUpReport: any = new ReportGenerator().generate([madeUp], new FindingAggregator().aggregate([madeUp]), 1, {
+    owner: 'u', name: 'paste_snippet', prNumber: 0, commitSha: 'paste', provider: 'paste',
+  } as any);
+  assert.strictEqual(madeUpReport.findings.critical[0].quoteNotFound, true, 'the report keeps the missing-quote flag');
 
   // An answer without an impact is still accepted: the check must not fail over it.
   const withoutImpact = await run(false);
   assert.strictEqual(withoutImpact.status, 'completed', `answer without impact should still complete: ${withoutImpact.error ?? ''}`);
   assert.strictEqual('impact' in withoutImpact.findings[0], false);
-  console.log('  [PASS] impact goes parser → merge → report; a missing impact does not fail the check');
+  console.log('  [PASS] impact, excerpt and missing-quote flag go parser → merge → report; precise CWEs only');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4. Eval wording checks
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n--- 4. Evals check the report wording ---');
+{
+  const scenario = CryptographyEvalDataset.scenarios.find(s => s.id === 'CRYPTO-FAIL-NONCE-REUSE')!;
+  assert(scenario, 'the vault nonce scenario is in the crypto dataset');
+  const result = (f: Record<string, unknown>): any => ({ findings: [{ criterionId: 'CRYPTO-C4', ...f }] });
+
+  const good = checkReportText(scenario, result({
+    impact: 'Anyone with a copy of the database can compare secrets encrypted for the same tenant and purpose.',
+    suggestion: 'The nonce is already stored with each secret. Generate it with os.urandom(12) in encrypt().',
+  }));
+  assert.deepStrictEqual(good, [], `a correct finding has no wording issues, got ${good.join('; ')}`);
+
+  const bad = checkReportText(scenario, result({
+    impact: 'An attacker can work out a valid password-reset link.',
+    suggestion: 'Use os.urandom(12) and persist the nonce alongside the ciphertext.',
+    quoteNotFound: true,
+  }));
+  assert.strictEqual(bad.length, 3, `wrong impact, needless fix step and made-up quote are all caught, got ${bad.join('; ')}`);
+  assert.deepStrictEqual(checkReportText({}, result({ suggestion: 'x' })), ['finding 1 (CRYPTO-C4): no impact text']);
+  // The wording a real run produced, and wording that is fine.
+  const impact = 'Anyone with a copy of the database can compare secrets encrypted for the same tenant.';
+  assert.strictEqual(checkReportText(scenario, result({ impact, suggestion: 'Use a fresh nonce, and persist or return that nonce with the ciphertext.' })).length, 1);
+  assert.strictEqual(checkReportText(scenario, result({ impact, suggestion: 'encrypt() already returns the nonce and it is already stored; only generate it with os.urandom(12).' })).length, 0);
+  console.log('  [PASS] wrong impact, needless fix steps, made-up quotes and missing impact are counted');
 }
 
 console.log('\nAll report accuracy tests passed.');

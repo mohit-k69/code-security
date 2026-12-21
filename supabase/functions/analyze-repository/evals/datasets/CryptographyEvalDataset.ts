@@ -692,6 +692,72 @@ export function capitalize(str) {
       ],
       expectedVerdict: "NOT_VERIFIED",
       rationale: "No cryptographic operations are present."
+    },
+    {
+      id: "CRYPTO-FAIL-NONCE-REUSE",
+      description: "AES-GCM nonce derived from tenant and purpose, so every secret of that pair reuses it (pasted Python)",
+      tags: ["aes-gcm", "nonce-reuse", "python", "report-text"],
+      criteriaTargeted: ["CRYPTO-C4"],
+      changedFiles: [
+        {
+          path: "snippet.py",
+          content: [
+            "import base64",
+            "import hashlib",
+            "from cryptography.hazmat.primitives.ciphers.aead import AESGCM",
+            "",
+            "",
+            "class EnvelopeCipher:",
+            "    def __init__(self, master_keys: dict[int, bytes], active_key_version: int) -> None:",
+            "        self._keys = dict(master_keys)",
+            "        self._active_version = active_key_version",
+            "",
+            "    def _compute_nonce(self, tenant_id: str, purpose: str) -> bytes:",
+            "        material = f\"{tenant_id}:{purpose}\".encode(\"utf-8\")",
+            "        return hashlib.sha256(material).digest()[:12]",
+            "",
+            "    def _build_aad(self, tenant_id: str, purpose: str, key_version: int) -> bytes:",
+            "        return f\"v{key_version}|{tenant_id}|{purpose}\".encode(\"utf-8\")",
+            "",
+            "    def encrypt(self, plaintext: str, tenant_id: str, purpose: str) -> tuple[int, str, str]:",
+            "        version = self._active_version",
+            "        aesgcm = AESGCM(self._keys[version])",
+            "        nonce = self._compute_nonce(tenant_id, purpose)",
+            "        aad = self._build_aad(tenant_id, purpose, version)",
+            "        ciphertext = aesgcm.encrypt(nonce, plaintext.encode(\"utf-8\"), aad)",
+            "        return (",
+            "            version,",
+            "            base64.b64encode(nonce).decode(\"ascii\"),",
+            "            base64.b64encode(ciphertext).decode(\"ascii\"),",
+            "        )",
+            "",
+            "    def decrypt(self, key_version: int, nonce_b64: str, ciphertext_b64: str, tenant_id: str, purpose: str) -> str:",
+            "        key = self._keys.get(key_version)",
+            "        if key is None:",
+            "            raise RuntimeError(\"Referenced encryption key version is unavailable.\")",
+            "        nonce = base64.b64decode(nonce_b64, validate=True)",
+            "        ciphertext = base64.b64decode(ciphertext_b64, validate=True)",
+            "        aad = self._build_aad(tenant_id, purpose, key_version)",
+            "        return AESGCM(key).decrypt(nonce, ciphertext, aad).decode(\"utf-8\")",
+            "",
+          ].join("\n"),
+        },
+      ],
+      expectedVerdict: "FAIL",
+      expectedFindings: [
+        {
+          criterionId: "CRYPTO-C4",
+          expectedEvidence: [{ file: "snippet.py", snippetSubstr: "_compute_nonce" }],
+        },
+      ],
+      reportMustNotMatch: [
+        { field: "impact", pattern: "password.?reset|guessable|predict", why: "the nonce does not need to be secret, only unique: this is reuse, not guessing" },
+        { field: "suggestion", pattern: "\\b(persist|store|save)\\b[^.]{0,30}\\bnonce\\b", why: "encrypt() already returns the nonce and decrypt() already reads it back" },
+      ],
+      rationale:
+        "_compute_nonce hashes only tenant_id and purpose, so every encryption for the same pair with the " +
+        "same key uses the same AES-GCM nonce (CWE-323). The nonce is already stored and read back, so the " +
+        "only fix needed is a fresh os.urandom(12) per call.",
     }
   ]
 };

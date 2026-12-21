@@ -252,8 +252,17 @@ const CWE_IMPACT_KEY: Record<string, ImpactKey> = {
   '323': 'nonceReuse', '1204': 'nonceReuse',
 };
 
-/** Parent CWEs that cover many different problems; a more specific CWE on the same finding wins. */
-const BROAD_CWES = new Set(['330', '200', '284']);
+/** The app's own pattern rules (src/lib/analyzerRules.ts): each rule is one known problem. */
+const RULE_IMPACT_KEY: Record<string, ImpactKey> = {
+  'SEC-001': 'command', 'SEC-002': 'xss', 'SEC-003': 'secret', 'SEC-004': 'xss', 'SEC-005': 'command',
+  'SEC-006': 'xss', 'SEC-007': 'command', 'SEC-008': 'cleartext', 'SEC-009': 'sql', 'SEC-010': 'weakHash',
+};
+
+/**
+ * Parent CWEs that cover many different problems; a more specific CWE on the same finding wins.
+ * Same list as BROAD_CWES in supabase/functions/analyze-repository/services/FindingText.ts.
+ */
+const BROAD_CWES = new Set(['16', '20', '200', '284', '330', '664', '693', '707', '710']);
 
 /** Keyword fallback for findings without a CWE we have text for. */
 function impactKeyFromText(t: string): ImpactKey | undefined {
@@ -324,17 +333,37 @@ export function getRealWorldScenario(finding: any): string {
   const id = ids.find((x: string) => !BROAD_CWES.has(x)) ?? ids[0];
   if (id) return IMPACT_TEXT[CWE_IMPACT_KEY[id]];
 
-  // 2. Otherwise match keywords: first in the finding's label (title, rule, class), then in its
-  //    description. The label goes first because a description often names other topics in passing
-  //    ("leaks file paths and SQL details"). Checker names are not used: one checker covers many topics.
-  const label = [finding.title, finding.rule, finding.vulnerabilityClass]
+  // The app's own pattern rules name their problem exactly.
+  const ruleKey = RULE_IMPACT_KEY[String(finding.rule || '')];
+  if (ruleKey) return IMPACT_TEXT[ruleKey];
+
+  // 2. Otherwise the finding's own label (rule, class, and a title the scanner wrote), which names
+  //    its kind of problem. The description is not searched: it often names other topics in passing
+  //    ("reveals relationships between plaintexts"), which picked the wrong text. The file name in a
+  //    "CLASS: file:line" title is left out for the same reason (auth/jwt.ts is not a JWT problem).
+  const title = String(finding.title || '').replace(/:\s*\S+:\d+\s*$/, '');
+  const label = [title, finding.rule, finding.vulnerabilityClass]
     .filter(Boolean).join(' ').toLowerCase();
-  const body = [finding.description, finding.message].filter(Boolean).join(' ').toLowerCase();
-  const key = impactKeyFromText(label) ?? impactKeyFromText(body);
+  const key = impactKeyFromText(label);
   if (key) return IMPACT_TEXT[key];
 
-  return 'If exploited in a production environment, this vulnerability could allow an attacker to bypass intended controls, access unauthorized data, or disrupt application operations depending on how this code path is exposed.';
+  // 3. Nothing written for this finding and no text that matches it: say nothing rather than guess.
+  return '';
 }
+
+/**
+ * The code to show as proof for a finding: the real lines around it, taken from the file by the
+ * scanner ("137| code"), or else the code the scanner quoted.
+ */
+export function getFindingCode(finding: any): string {
+  const excerpt = typeof finding?.codeExcerpt === 'string' ? finding.codeExcerpt : '';
+  if (excerpt.trim()) return excerpt;
+  return finding?.evidence?.[0]?.snippet || finding?.snippet || finding?.code || '';
+}
+
+/** Shown when the scanner quoted code that is not in the file: the finding needs a manual look. */
+export const QUOTE_NOT_FOUND_NOTE =
+  'The code this finding quotes could not be found in the file. Check it against the file before changing anything.';
 
 /**
  * Returns the impact section title based on finding category.
@@ -410,7 +439,7 @@ export function getCodingAgentPrompt(finding: any): string {
   const title = getCleanIssueName(finding);
   const description = finding.description || finding.message || 'Issue detected in source code.';
   const scenario = getRealWorldScenario(finding);
-  const snippet = finding.evidence?.[0]?.snippet || finding.snippet || finding.code;
+  const snippet = getFindingCode(finding);
   const suggestion = finding.suggestion || finding.remediation || 'Refactor code to resolve this issue.';
 
   let taskText = 'TASK\nFix the identified security vulnerability.';
@@ -433,6 +462,7 @@ export function getCodingAgentPrompt(finding: any): string {
     taskText,
     `LOCATION\n${locationText}`,
     `ISSUE\n${title}\n\n${description}`,
+    finding.quoteNotFound ? `NOTE\n${QUOTE_NOT_FOUND_NOTE}` : '',
     scenario ? `${impactHeader}\n${scenario}` : '',
     snippet ? `CURRENT CODE\n${snippet}` : '',
     `REQUIRED FIX\n${suggestion}`,

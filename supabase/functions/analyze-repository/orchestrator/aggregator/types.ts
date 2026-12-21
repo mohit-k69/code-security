@@ -26,6 +26,12 @@ export interface AggregatedFinding {
   /** What could happen if exploited (drawn from the highest-confidence finding), when the model gave one */
   impact?: string;
 
+  /** Real file lines around the finding (from the highest-confidence finding) */
+  codeExcerpt?: string;
+
+  /** True when the highest-confidence finding's quoted code was not found in its file */
+  quoteNotFound?: boolean;
+
   /** The canonical actionable fix (drawn from the highest-confidence finding) */
   suggestion: string;
   

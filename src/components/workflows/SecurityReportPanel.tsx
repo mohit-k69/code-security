@@ -17,6 +17,8 @@ import {
   getFailedChecks,
   getPasteVerdict,
   describeFailedChecks,
+  getFindingCode,
+  QUOTE_NOT_FOUND_NOTE,
 } from '../../lib/findingsGrouping';
 import { fenceLanguageForFile } from '../../lib/pastedCodeLanguage';
 
@@ -149,7 +151,7 @@ export function generateRemediationMarkdown(report: any, findings: any[]): strin
     const displayTitle = getFindingDisplayTitle(finding);
     const file = finding.primaryLocation?.file || finding.file || 'source';
     const line = finding.primaryLocation?.line || finding.line;
-    const snippet = finding.evidence?.[0]?.snippet || finding.snippet || finding.code;
+    const snippet = getFindingCode(finding);
     const description = finding.description || finding.message || 'Issue detected in source code.';
     const scenario = getRealWorldScenario(finding);
     const impactTitle = getImpactSectionTitle(finding);
@@ -159,7 +161,9 @@ export function generateRemediationMarkdown(report: any, findings: any[]): strin
 
     lines.push(`### Task ${num}: ${name} (${badge})`);
     lines.push(``);
-    lines.push(`- **Finding:** ${displayTitle}`);
+    // The display title is "CLASS: file:line", the same as the heading plus Location: show it
+    // only when the scanner gave a title of its own.
+    if (!displayTitle.endsWith(`${file}${line ? `:${line}` : ''}`)) lines.push(`- **Finding:** ${displayTitle}`);
     lines.push(`- **Location:** \`${file}${line ? `:${line}` : ''}\``);
     if (cwes) lines.push(`- **CWE:** ${cwes}`);
     lines.push(``);
@@ -170,13 +174,20 @@ export function generateRemediationMarkdown(report: any, findings: any[]): strin
       lines.push(``);
     }
 
+    if (finding.quoteNotFound) {
+      lines.push(`> **Note:** ${QUOTE_NOT_FOUND_NOTE}`);
+      lines.push(``);
+    }
+
     lines.push(`#### Issue Description`);
     lines.push(description);
     lines.push(``);
 
-    lines.push(`#### ${impactTitle}`);
-    lines.push(scenario);
-    lines.push(``);
+    if (scenario) {
+      lines.push(`#### ${impactTitle}`);
+      lines.push(scenario);
+      lines.push(``);
+    }
 
     lines.push(`#### Required Fix`);
     lines.push(suggestion);

@@ -146,6 +146,8 @@ export class ReportGenerator {
         primaryLocation: f.primaryLocation,
         evidence: f.evidence,
         ...(f.impact ? { impact: f.impact } : {}),
+        ...(f.codeExcerpt ? { codeExcerpt: f.codeExcerpt } : {}),
+        ...(f.quoteNotFound ? { quoteNotFound: true } : {}),
         suggestion: f.suggestion,
         cwes: f.cwes,
         contributingCheckpoints: f.contributingCheckpoints,

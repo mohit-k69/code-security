@@ -32,6 +32,14 @@ export interface EvalScenario {
   expectedVerdict: "PASS" | "FAIL" | "NOT_VERIFIED";
   expectedFindings?: ExpectedFinding[]; // Omitted when PASS implies no findings should be generated
   rationale: string;                  // Why this verdict/finding is expected
+  /** Words a finding's text must not contain for this code (checked on every finding, case-insensitive). */
+  reportMustNotMatch?: ReportTextRule[];
+}
+
+export interface ReportTextRule {
+  field: "impact" | "suggestion" | "description";
+  pattern: string;                    // Regular expression source
+  why: string;                        // Shown when it matches
 }
 
 export interface EvalDataset {
@@ -54,6 +62,7 @@ export interface ScenarioResult {
   falseNegatives: number;
   
   groundingScore: number;    // Percentage of findings that had accurate file/line/snippet evidence
+  textIssues: string[];      // Report wording problems (see ReportTextChecks.ts); not part of success
   executionTimeMs: number;
   success: boolean;          // True if verdict matches AND falsePositives == 0 AND falseNegatives == 0
   error?: string;            // If the runner threw an exception
@@ -81,6 +90,7 @@ export interface EvalReport {
     falseNegativeRate: number; // FN / Total Scenarios
     
     averageGroundingAccuracy: number; // Average of grounding scores across all scenarios
+    totalTextIssues: number;  // Report wording problems across all scenarios
     averageExecutionTimeMs: number;
   };
 
