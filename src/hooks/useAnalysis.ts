@@ -5,6 +5,7 @@ import { type ReviewedItem, fetchUserReviews, saveUserReview, getCachedUserRevie
 import { type ScanQuota, fetchScanQuota, readFunctionError, isDailyLimitError, dailyLimitMessage } from '../lib/scanQuota';
 import { type User } from './useAuth';
 import { trackEvent } from '../lib/posthog';
+import { getFailedChecks, getPasteVerdict } from '../lib/findingsGrouping';
 import { PreflightResult } from '../lib/upload/types';
 
 export type { ReviewedItem, ScanQuota };
@@ -178,7 +179,8 @@ export function useAnalysis(user?: User | null) {
 
     const applyPasteVerdict = (res: any) => {
       if (!res || reviewType !== 'paste') return res;
-      return { ...res, reviewType: 'paste', verdict: getFindingCount(res) === 0 ? 'PASS' : 'FAIL' };
+      // FAIL if anything was found; PASS only if every check finished.
+      return { ...res, reviewType: 'paste', verdict: getPasteVerdict(getFindingCount(res), getFailedChecks(res)) };
     };
 
     try {

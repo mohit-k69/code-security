@@ -21,6 +21,7 @@ import { FindingGuardrail } from "./FindingGuardrail.ts";
 import { VulnerabilityClass } from "../orchestrator/types/VulnerabilityClass.ts";
 import { ProviderError } from "../orchestrator/providers/ProviderError.ts";
 import { SECURITY_REVIEW_FRAMEWORK } from "../prompts/SecurityReviewFramework.ts";
+import { numberLines, stripLineNumbers, findFile, snapLine } from "./LineNumbers.ts";
 
 /** Helper to encode ArrayBuffer to hex string */
 type ScanKind = "pr" | "project" | "paste";
@@ -181,30 +182,55 @@ export class CheckpointRunner {
       console.log("═".repeat(80) + "\n");
       // ─── END DIAGNOSTIC ───────────────────────────────────────
 
-      // 2. Execute LLM Call (provider handles retries and timeouts)
-      const llmStartTime = Date.now();
-      const response: ProviderResponse = await this.provider.generateContent(
-        frameworkPrompt,
-        userPrompt,
-        this.model
-      );
-      const llmDurationMs = Date.now() - llmStartTime;
+      // 2. Call the model and check its answer. A check that fails quickly (rate limit, provider
+      //    busy, malformed answer) is tried once more, so one hiccup does not leave a gap in the
+      //    report. Not retried: a missing/invalid key, a timeout, or a first try that already
+      //    took long (the scan has to finish within the edge function's time limit).
+      const attempt = async (): Promise<CheckpointResult> => {
+        const llmStartTime = Date.now();
+        const response: ProviderResponse = await this.provider.generateContent(
+          frameworkPrompt,
+          userPrompt,
+          this.model
+        );
+        const llmDurationMs = Date.now() - llmStartTime;
+        return await this.validateResponse(
+          response.text,
+          sanitizedPackage,
+          spec,
+          this.provider.name,
+          startTime,
+          llmDurationMs,
+          response.usage
+        );
+      };
 
-      // 3. Parse and Validate Response
-      const result = await this.validateResponse(
-        response.text,
-        sanitizedPackage,
-        spec,
-        this.provider.name,
-        startTime,
-        llmDurationMs,
-        response.usage
-      );
-      return result;
+      try {
+        return await attempt();
+      } catch (firstErr: any) {
+        if (!this.shouldRetry(firstErr, startTime)) throw firstErr;
+        console.warn(`[CheckpointRunner] ${spec.id} failed (${firstErr?.message}); trying once more.`);
+        await new Promise(resolve => setTimeout(resolve, this.retryDelayMs));
+        return await attempt();
+      }
     } catch (err: any) {
       // Return a structured error, letting the orchestrator decide if it ruins the whole run
       return this.buildErrorResult(spec, this.provider.name, startTime, err.message);
     }
+  }
+
+  /** Wait before the second try; tests set it to 0. */
+  public retryDelayMs = 2000;
+
+  /** Longest first try after which there is no second one (keeps the scan inside the time limit). */
+  private static readonly RETRY_BUDGET_MS = 25000;
+
+  private shouldRetry(err: any, startTime: number): boolean {
+    if (performance.now() - startTime > CheckpointRunner.RETRY_BUDGET_MS) return false;
+    if (err instanceof ProviderError) {
+      return err.type !== "AUTH_FAILURE" && err.type !== "TIMEOUT";
+    }
+    return true; // malformed or incomplete answer from the model
   }
 
   // ─── Private Methods ────────────────────────────────────────────
@@ -246,13 +272,13 @@ ${criteriaBlock}${checkRules}
     const reviewedFilesBlock = sanitizedPackage.changedFiles
       .map(f => {
         if (f.deleted) return `--- ${f.path} [DELETED] ---`;
-        return `--- ${f.path} ---\n${f.content || "(no content)"}`;
+        return `--- ${f.path} ---\n${f.content ? numberLines(f.content) : "(no content)"}`;
       })
       .join("\n\n");
 
     const dependencyBlock = sanitizedPackage.dependencies.length > 0
       ? sanitizedPackage.dependencies
-          .map(d => `--- ${d.path} ---\n${d.content}`)
+          .map(d => `--- ${d.path} ---\n${numberLines(d.content ?? "")}`)
           .join("\n\n")
       : "(no dependency files)";
 
@@ -274,6 +300,8 @@ ${dependencyBlock}
 ## Required Output JSON Schema
 
 Respond with one JSON object matching this schema and nothing else: no text before or after it, no code fence.
+
+Each code line above is shown as "<line number>| <code>". The number is not part of the code: give it as "line", and quote only the code after "| " in "snippet".
 
 {
   "verdict": "PASS" | "FAIL" | "NOT_VERIFIED",
@@ -375,6 +403,7 @@ Respond with one JSON object matching this schema and nothing else: no text befo
 
     const validSeverities = ["critical", "warning", "info"];
     const validatedFindings: CheckpointFinding[] = [];
+    const reviewedFiles = [...sanitizedPackage.changedFiles, ...sanitizedPackage.dependencies];
 
     const allowedClasses = Object.values(VulnerabilityClass) as string[];
 
@@ -427,16 +456,22 @@ Respond with one JSON object matching this schema and nothing else: no text befo
             throw new Error(`${ePrefix}: missing explanation.`);
           }
 
+          const snippet = stripLineNumbers(e.snippet);
           validatedEvidence.push({
             file: e.file,
-            line: e.line,
-            snippet: e.snippet,
+            line: snapLine(findFile(reviewedFiles, e.file)?.content, e.line, snippet),
+            snippet,
             explanation: e.explanation,
           });
         }
       }
 
-      const findingId = await this.generateFindingId(f.vulnerabilityClass, f.primaryLocation.file, f.primaryLocation.line);
+      // Move the reported line to the quoted code if the line it names holds none of it.
+      const primaryFile = findFile(reviewedFiles, f.primaryLocation.file);
+      const primarySnippet = validatedEvidence.find(e => findFile(reviewedFiles, e.file) === primaryFile)?.snippet ?? "";
+      const primaryLine = snapLine(primaryFile?.content, f.primaryLocation.line, primarySnippet);
+
+      const findingId = await this.generateFindingId(f.vulnerabilityClass, f.primaryLocation.file, primaryLine);
 
       validatedFindings.push({
         findingId,
@@ -445,7 +480,7 @@ Respond with one JSON object matching this schema and nothing else: no text befo
         cwes: Array.isArray(f.cwes) ? f.cwes.filter((c: any) => typeof c === "string") : [],
         primaryLocation: {
           file: f.primaryLocation.file,
-          line: f.primaryLocation.line
+          line: primaryLine
         },
         title: f.title,
         severity: f.severity,

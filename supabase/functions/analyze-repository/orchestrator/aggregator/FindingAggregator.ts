@@ -1,5 +1,50 @@
 import type { CheckpointResult, CheckpointFinding, CheckpointEvidence } from "../../services/CheckpointRunner.ts";
 import type { AggregatedFinding } from "./types.ts";
+import type { VulnerabilityClass } from "../types/VulnerabilityClass.ts";
+
+/** "cwe-209", "CWE-209", "209" -> "CWE-209" (or null). */
+function normalizeCwe(raw: unknown): string | null {
+  const m = String(raw ?? "").match(/(\d+)/);
+  return m ? `CWE-${m[1]}` : null;
+}
+
+/** Broad CWEs that many unrelated problems share: never a reason on their own to merge two findings. */
+const BROAD_CWES = new Set(["CWE-20", "CWE-16", "CWE-200", "CWE-284", "CWE-664", "CWE-693", "CWE-707", "CWE-710"]);
+
+/** A CWE that names one kind of bug: the finding is that kind, whatever class the model picked. */
+const CLASS_FROM_SPECIFIC_CWE: Record<string, string> = {
+  "CWE-89": "SQL_INJECTION", "CWE-564": "SQL_INJECTION",
+  "CWE-79": "XSS", "CWE-80": "XSS",
+  "CWE-22": "PATH_TRAVERSAL", "CWE-23": "PATH_TRAVERSAL", "CWE-36": "PATH_TRAVERSAL",
+  "CWE-918": "SSRF",
+};
+
+/** CWEs that say which class fits better when the model chose a catch-all class. */
+const CLASS_FROM_CWE_FOR_CATCH_ALL: Record<string, string> = {
+  "CWE-639": "AUTHORIZATION_FAILURE", "CWE-862": "AUTHORIZATION_FAILURE", "CWE-863": "AUTHORIZATION_FAILURE",
+  "CWE-285": "AUTHORIZATION_FAILURE", "CWE-566": "AUTHORIZATION_FAILURE", "CWE-284": "AUTHORIZATION_FAILURE",
+  "CWE-209": "INSECURE_CONFIGURATION", "CWE-215": "INSECURE_CONFIGURATION", "CWE-497": "INSECURE_CONFIGURATION",
+  "CWE-942": "INSECURE_CONFIGURATION",
+};
+const CATCH_ALL_CLASSES = new Set(["BUSINESS_LOGIC_FLAW", "UNKNOWN", "INPUT_VALIDATION"]);
+
+/**
+ * Pick the class that matches the finding's own CWE ids. The model sometimes files an IDOR under
+ * BUSINESS_LOGIC_FLAW or a stack-trace leak under AUTH_BYPASS; the CWE it gives is more precise.
+ * Runs after the checkers' guardrails, so it changes only how the finding is labelled and grouped.
+ */
+export function classFromCwes(vulnerabilityClass: string, cwes: string[] | undefined): string {
+  const ids = (cwes || []).map(normalizeCwe).filter((c): c is string => Boolean(c));
+  for (const id of ids) {
+    if (CLASS_FROM_SPECIFIC_CWE[id]) return CLASS_FROM_SPECIFIC_CWE[id];
+  }
+  if (CATCH_ALL_CLASSES.has(vulnerabilityClass)) {
+    for (const id of ids) {
+      if (CLASS_FROM_CWE_FOR_CATCH_ALL[id]) return CLASS_FROM_CWE_FOR_CATCH_ALL[id];
+    }
+  }
+  return vulnerabilityClass;
+}
 
 export class FindingAggregator {
   
@@ -14,7 +59,13 @@ export class FindingAggregator {
     for (const result of results) {
       if (!result.findings) continue; // Skip errors or empty
       for (const finding of result.findings) {
-        flattenedItems.push({ finding, parentResult: result });
+        const vulnerabilityClass = classFromCwes(finding.vulnerabilityClass, finding.cwes);
+        flattenedItems.push({
+          finding: vulnerabilityClass === finding.vulnerabilityClass
+            ? finding
+            : { ...finding, vulnerabilityClass: vulnerabilityClass as VulnerabilityClass },
+          parentResult: result,
+        });
       }
     }
 
@@ -61,6 +112,18 @@ export class FindingAggregator {
         const isSameLine = lineDiff === 0;
         const isNearby = lineDiff <= 3;
         const isSameClass = f1.vulnerabilityClass === f2.vulnerabilityClass;
+
+        // Specific CWE ids both findings name (broad ones like CWE-20 are ignored).
+        const specificCwes = (f: CheckpointFinding) =>
+          new Set((f.cwes || []).map(normalizeCwe).filter((c): c is string => Boolean(c) && !BROAD_CWES.has(c!)));
+        const f1Cwes = specificCwes(f1);
+        const f2Cwes = specificCwes(f2);
+        const sharesSpecificCwe = [...f1Cwes].some(c => f2Cwes.has(c));
+        // Two checkers reporting the same specific CWE within 2 lines are describing one problem
+        // (e.g. a stack-trace leak reported by both the auth and the config check). One checker
+        // reporting two findings did so on purpose, so those stay separate.
+        const fromDifferentCheckers = cluster.every(c => c.parentResult.checkpointId !== item.parentResult.checkpointId);
+        const sameProblemFromTwoCheckers = sharesSpecificCwe && lineDiff <= 2 && fromDifferentCheckers;
 
         // 1. SECRET_EXPOSURE specific deduplication
         if (f1.vulnerabilityClass === "SECRET_EXPOSURE" && f2.vulnerabilityClass === "SECRET_EXPOSURE") {
@@ -129,9 +192,13 @@ export class FindingAggregator {
         if (isSameClass) {
           if (isSameLine) {
             if (f1.vulnerabilityClass === "JWT_SECURITY") {
+              // With CWE ids on both, they decide: same id = same problem (jwt.decode with no
+              // signature check, CWE-347), different ids = different problems (CWE-347 vs no
+              // expiry, CWE-613). Without them, fall back to whether each one is about expiry.
+              const bothHaveCwes = f1Cwes.size > 0 && f2Cwes.size > 0;
               const f1IsExp = /expir/i.test(f1.title + ' ' + f1.description);
               const f2IsExp = /expir/i.test(f2.title + ' ' + f2.description);
-              if (f1IsExp === f2IsExp) {
+              if (bothHaveCwes ? sharesSpecificCwe : f1IsExp === f2IsExp) {
                 matchedCluster = cluster;
                 break;
               }
@@ -145,13 +212,17 @@ export class FindingAggregator {
           } else if (isNearby && computeSemanticSimilarity(f1.description, f2.description) > 0.65) {
             matchedCluster = cluster;
             break;
+          } else if (sameProblemFromTwoCheckers) {
+            matchedCluster = cluster;
+            break;
           }
           continue;
         }
 
-        // 3. Different classes on the exact same line with shared CWEs
+        // 3. Different classes on the exact same line with shared CWEs, or the same specific CWE
+        //    from two checkers within 2 lines
         const sameCwe = Boolean(f1.cwes?.length && f2.cwes?.length && f1.cwes.some(c => f2.cwes?.includes(c)));
-        if (isSameLine && sameCwe) {
+        if ((isSameLine && sameCwe) || sameProblemFromTwoCheckers) {
           matchedCluster = cluster;
           break;
         }

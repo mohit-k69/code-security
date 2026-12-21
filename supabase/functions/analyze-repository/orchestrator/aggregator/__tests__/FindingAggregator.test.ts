@@ -422,3 +422,62 @@ Deno.test("FindingAggregator - Regression: Same secret represented differently b
   assertEquals(aggregated.length, 1, "Should merge findings that share the exact same underlying secret value");
 });
 
+
+// ─── Cases seen in real scans of the 12-flaw test file ───────────────────────
+
+Deno.test("FindingAggregator - Stack-trace leak reported by two checkers on lines 79 and 80 merges to 1", () => {
+  const aggregator = new FindingAggregator();
+  const f1 = createFinding("1", "BUSINESS_LOGIC_FLAW", "Stack trace returned to client",
+    "The global error handler returns err.stack to clients.", "snippet.js", 79,
+    "app.use((err, req, res, next) => {", ["CWE-209"]);
+  const f2 = createFinding("2", "INSECURE_CONFIGURATION", "Verbose errors",
+    "Stack traces are exposed in error responses.", "snippet.js", 80,
+    "res.status(500).json({ error: err.message, stack: err.stack });", ["CWE-209"]);
+  const aggregated = aggregator.aggregate([wrapFinding(f1), wrapFinding(f2)]);
+  assertEquals(aggregated.length, 1);
+  assertEquals(aggregated[0].contributingCheckpoints.length, 2);
+});
+
+Deno.test("FindingAggregator - jwt.decode reported by two checkers on one line merges even if only one mentions expiration", () => {
+  const aggregator = new FindingAggregator();
+  const f1 = createFinding("1", "JWT_SECURITY", "Token not verified",
+    "Uses jwt.decode, so signature, expiration and issuer are never checked.", "snippet.js", 19,
+    "const payload = jwt.decode(token);", ["CWE-347"]);
+  const f2 = createFinding("2", "JWT_SECURITY", "Signature not checked",
+    "jwt.decode parses claims without checking the signature.", "snippet.js", 19,
+    "const payload = jwt.decode(token);", ["CWE-347"]);
+  assertEquals(aggregator.aggregate([wrapFinding(f1), wrapFinding(f2)]).length, 1);
+});
+
+Deno.test("FindingAggregator - JWT findings on one line with different CWEs stay separate", () => {
+  const aggregator = new FindingAggregator();
+  const f1 = createFinding("1", "JWT_SECURITY", "Token not verified", "jwt.decode skips the signature check.",
+    "auth.js", 12, "return jwt.sign({ id }, key);", ["CWE-347"]);
+  const f2 = createFinding("2", "JWT_SECURITY", "No expiry", "Token is signed without expiresIn.",
+    "auth.js", 12, "return jwt.sign({ id }, key);", ["CWE-613"]);
+  assertEquals(aggregator.aggregate([wrapFinding(f1), wrapFinding(f2)]).length, 2);
+});
+
+Deno.test("FindingAggregator - One checker reporting the same CWE on two nearby lines keeps both", () => {
+  const aggregator = new FindingAggregator();
+  const f1 = createFinding("1", "SQL_INJECTION", "Query 1", "User id concatenated into users query.",
+    "db.js", 10, "db.query('SELECT * FROM users WHERE id=' + id)", ["CWE-89"]);
+  const f2 = createFinding("2", "SQL_INJECTION", "Query 2", "Order filter concatenated into orders query.",
+    "db.js", 11, "db.query('SELECT * FROM orders WHERE s=' + s)", ["CWE-89"]);
+  assertEquals(aggregator.aggregate([createMockResult([f1, f2])]).length, 2);
+});
+
+Deno.test("FindingAggregator - IDOR filed as BUSINESS_LOGIC_FLAW is labelled AUTHORIZATION_FAILURE from its CWE", () => {
+  const aggregator = new FindingAggregator();
+  const f = createFinding("1", "BUSINESS_LOGIC_FLAW", "Order readable by anyone",
+    "Order fetched by id without an owner check.", "snippet.js", 55,
+    "db.query('SELECT * FROM orders WHERE id = $1', [req.params.id])", ["CWE-639"]);
+  assertEquals(aggregator.aggregate([wrapFinding(f)])[0].vulnerabilityClass, "AUTHORIZATION_FAILURE");
+});
+
+Deno.test("FindingAggregator - Specific classes are not relabelled by catch-all CWEs", () => {
+  const aggregator = new FindingAggregator();
+  const f = createFinding("1", "AUTH_BYPASS", "Admin route open", "Admin route has no auth middleware.",
+    "routes.js", 5, "router.get('/admin', handler)", ["CWE-862"]);
+  assertEquals(aggregator.aggregate([wrapFinding(f)])[0].vulnerabilityClass, "AUTH_BYPASS");
+});

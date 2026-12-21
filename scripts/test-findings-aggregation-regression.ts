@@ -8,6 +8,7 @@ import {
   getImpactSectionTitle,
   generateRemediationMarkdown,
 } from '../src/components/workflows/SecurityReportPanel';
+import { getFailedChecks, getPasteVerdict, describeFailedChecks } from '../src/lib/findingsGrouping';
 
 console.log('==================================================================');
 console.log('   AUTOMATED REGRESSION TEST SUITE: FINDINGS AGGREGATION & CATEGORIES');
@@ -334,6 +335,57 @@ console.log('\n--- Test 7: Impact text matches CWE ids exactly ---');
   console.log('  [PASS] CWE-798 and CWE-79 get their own impact text');
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Test 8: Impact text follows the finding's CWE, not words in its description or the checker name
+// (cases seen in real scans of the 12-flaw test file)
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n--- Test 8: Impact text follows the CWE ---');
+{
+  const f = (cwes: string[], cls: string, description: string, checks: string[]): any => ({
+    category: 'security', rule: cls, vulnerabilityClass: cls, title: `${cls}: snippet.js:10`,
+    description, cwes, contributingCheckpoints: checks,
+  });
+  const cases: Array<[any, RegExp, RegExp]> = [
+    [f(['CWE-256', 'CWE-522'], 'CRYPTOGRAPHIC_FAILURE', 'Stores the password directly, unlike MD5 which would at least hash it.', ['SEC-CRYPTO-001']), /readable form/i, /md5/i],
+    [f(['CWE-613'], 'JWT_SECURITY', 'jwt.sign is called without expiresIn.', ['SEC-SESSION-001']), /never expire/i, /forge/i],
+    [f(['CWE-330', 'CWE-338'], 'CRYPTOGRAPHIC_FAILURE', 'Reset token is an MD5 of email and Date.now().', ['SEC-CRYPTO-001']), /guessable/i, /rainbow/i],
+    [f(['CWE-209'], 'INSECURE_CONFIGURATION', 'Returns err.stack, leaking file paths and SQL details.', ['SEC-AUTH-001']), /internal details/i, /inject malicious sql/i],
+    [f(['CWE-639'], 'BUSINESS_LOGIC_FLAW', 'Download route serves any file id without an owner check.', ['SEC-FILE-001']), /owns the record/i, /traversal/i],
+    [f(['CWE-942'], 'INSECURE_CONFIGURATION', 'CORS allows any origin.', ['SEC-CONFIG-001']), /any website/i, /bypass intended controls/i],
+    [f(['CWE-204'], 'AUTH_BYPASS', 'Login says whether the email exists.', ['SEC-AUTH-001']), /account exists/i, /bypass intended controls/i],
+    [f([], 'JWT_SECURITY', 'Token signature is not verified (jwt.decode).', ['SEC-SESSION-001']), /forge/i, /never expire/i],
+    [f([], 'INSECURE_CONFIGURATION', 'Error handler exposes the stack trace and SQL text.', ['SEC-CONFIG-001']), /internal details/i, /inject malicious sql/i],
+  ];
+  for (const [finding, want, notWant] of cases) {
+    const text = getRealWorldScenario(finding);
+    assert(want.test(text), `${finding.cwes.join(',') || finding.description} should match ${want}, got: ${text}`);
+    assert(!notWant.test(text), `${finding.cwes.join(',') || finding.description} must not match ${notWant}`);
+  }
+  console.log(`  [PASS] ${cases.length} findings get the impact text for their own problem`);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Test 9: A check that could not run is reported, and "nothing found" is then not a PASS
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n--- Test 9: Failed checks are shown and block PASS ---');
+{
+  const report: any = {
+    checkpoints: [
+      { checkpointId: 'SEC-AUTH-001', checkpointName: 'Authentication', status: 'completed' },
+      { checkpointId: 'SEC-SESSION-001', checkpointName: 'Session security', status: 'error', error: 'RATE_LIMIT' },
+    ],
+  };
+  const failed = getFailedChecks(report);
+  assert.deepStrictEqual(failed, [{ id: 'SEC-SESSION-001', name: 'Session security' }]);
+  assert.strictEqual(getPasteVerdict(0, failed), 'NOT_VERIFIED', 'nothing found + a failed check is not PASS');
+  assert.strictEqual(getPasteVerdict(2, failed), 'FAIL');
+  assert.strictEqual(getPasteVerdict(0, []), 'PASS');
+  assert(/1 check couldn't run \(Session security\)/.test(describeFailedChecks(failed)));
+  assert.strictEqual(describeFailedChecks([]), '');
+  assert.deepStrictEqual(getFailedChecks({}), [], 'old reports without checkpoints show nothing');
+  console.log('  [PASS] failed checks are named and keep the verdict from PASS');
+}
+
 console.log('\n==================================================================');
-console.log('   ALL 7 FINDINGS AGGREGATION & CATEGORY REGRESSION TESTS PASSED!');
+console.log('   ALL 9 FINDINGS AGGREGATION & CATEGORY REGRESSION TESTS PASSED!');
 console.log('==================================================================\n');

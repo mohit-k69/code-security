@@ -14,6 +14,9 @@ import {
   getCategoryBadge,
   getFindingDisplayTitle,
   getCodingAgentPrompt,
+  getFailedChecks,
+  getPasteVerdict,
+  describeFailedChecks,
 } from '../../lib/findingsGrouping';
 
 export {
@@ -309,9 +312,13 @@ export function SecurityReportPanel({
     effectiveVerdict = 'PASS';
   }
 
-  // If Paste Review and security vulnerabilities detected -> FAIL, otherwise PASS
+  // Checks that errored: their part of the review is missing, so "nothing found" is not a pass.
+  const failedChecks = getFailedChecks(report);
+  const failedChecksNote = describeFailedChecks(failedChecks);
+
+  // Paste review: FAIL if anything was found, PASS only if every check finished
   if (isPasteReview) {
-    effectiveVerdict = securityCount > 0 ? 'FAIL' : 'PASS';
+    effectiveVerdict = getPasteVerdict(securityCount, failedChecks);
   }
 
   // Filtered findings by active category tab
@@ -392,7 +399,9 @@ export function SecurityReportPanel({
                   ? 'No security vulnerabilities detected.'
                   : effectiveVerdict === 'FAIL'
                     ? `${securityCount} security ${securityCount === 1 ? 'vulnerability' : 'vulnerabilities'} detected.`
-                    : 'Additional context is required to verify security.'}
+                    : failedChecks.length > 0
+                      ? 'Not every check could run.'
+                      : 'Additional context is required to verify security.'}
               </p>
             </div>
           </div>
@@ -413,6 +422,17 @@ export function SecurityReportPanel({
             </button>
           )}
         </div>
+
+        {failedChecksNote && (
+          <div
+            role="status"
+            data-testid="failed-checks-note"
+            className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-600" />
+            <span>{failedChecksNote}</span>
+          </div>
+        )}
 
         {/* Separated Top Summary: never calls quality/style issues security vulnerabilities */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">

@@ -139,9 +139,14 @@ class PartiallyFailingProvider implements ILLMProvider {
     this.failOnCall = failOnCall;
   }
 
+  private failingCheckpoint: string | null = null;
+
+  // The check that receives the Nth call keeps failing, including the runner's one retry.
   public async generateContent(systemPrompt: string, userPrompt: string, model?: string): Promise<any> {
     this.callCount++;
-    if (this.callCount === this.failOnCall) {
+    const checkpointId = userPrompt.match(/\*\*Checkpoint ID:\*\* (\S+)/)?.[1] ?? "";
+    if (this.callCount === this.failOnCall) this.failingCheckpoint = checkpointId;
+    if (checkpointId === this.failingCheckpoint) {
       throw new ProviderError("UNAVAILABLE", this.name, "Mock random failure");
     }
     return {

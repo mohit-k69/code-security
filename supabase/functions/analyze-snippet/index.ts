@@ -221,7 +221,11 @@ export async function handleRequest(req: Request): Promise<Response> {
 
     let report: any = executionResult.report;
     if (reviewType === 'paste') {
-      report = { ...report, reviewType: 'paste', verdict: countFindings(report) === 0 ? 'PASS' : 'FAIL' };
+      // FAIL if anything was found; PASS only if every check finished (a check that errored
+      // leaves part of the code unreviewed, so "nothing found" is not a pass).
+      const checkFailed = (report?.checkpoints ?? []).some((c: any) => c?.status === 'error');
+      const verdict = countFindings(report) > 0 ? 'FAIL' : checkFailed ? 'NOT_VERIFIED' : 'PASS';
+      report = { ...report, reviewType: 'paste', verdict };
     }
 
     let reviewId: string | null = null;
