@@ -415,10 +415,11 @@ export function getPasteVerdict(securityCount: number, failedChecks: FailedCheck
   return failedChecks.length > 0 ? 'NOT_VERIFIED' : 'PASS';
 }
 
-/** "1 check couldn't run (Session security)." for the report header. */
+/**
+ * Note for a report where part of the scan didn't finish. It never names the checks or says how many
+ * there are: which areas Cody scans is not shared in reports.
+ */
 export function describeFailedChecks(failedChecks: FailedCheck[]): string {
-  const n = failedChecks.length;
-  if (n === 0) return '';
-  const names = failedChecks.map(c => c.name).join(', ');
-  return `${n} ${n === 1 ? "check couldn't" : "checks couldn't"} run (${names}), so this report may be missing issues. Scan again to complete it.`;
+  if (failedChecks.length === 0) return '';
+  return "Part of the scan couldn't finish, so this report may be missing issues. Scan again to complete it.";
 }

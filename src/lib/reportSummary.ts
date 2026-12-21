@@ -1,13 +1,16 @@
 /**
  * Report summary model: turns a scan report into the four blocks the results view shows.
  *
- *   1. Verdict     - badge, one-line headline, counts. From the existing verdict, never written by AI.
+ *   1. Verdict     - badge and one-line headline. From the existing verdict, never written by AI.
  *   2. Issues      - one numbered item per security finding: plain title, one-line why, file:line, code.
  *   3. Story       - ONE "what could happen" for the whole scan, built from fixed plain-English
  *                    sentences. Issues are told as one chain only when they put the same thing at risk;
  *                    otherwise they are listed as separate risks, so the story never invents a link.
  *   4. Fix prompt  - ONE prompt to paste into an AI coding tool, split into parts when it would be
  *                    too long to apply safely, plus the steps a coding tool cannot do.
+ *
+ * Reports never name Cody's checks or say how many there are: that would show what the scan
+ * does not look for.
  *
  * Pure functions with no AI call and no network: the same report always gives the same text.
  */
@@ -17,6 +20,7 @@ import {
   getCleanIssueName,
   getImpactKey,
   getFailedChecks,
+  describeFailedChecks,
   type FailedCheck,
 } from './findingsGrouping';
 
@@ -248,11 +252,19 @@ export interface RiskStory {
   more: number;
 }
 
+/** Something only the user can do, as a title and one bullet per step. */
+export interface HumanTask {
+  title: string;
+  /** Short reason, shown under the title. */
+  why: string | null;
+  steps: string[];
+}
+
 export interface FixPlan {
   /** One prompt per part; more than one when the fixes would be too many to apply safely at once. */
   parts: string[];
-  /** Steps no coding tool can do (rotating a leaked key). */
-  humanSteps: string[];
+  /** Tasks no coding tool can do (replacing a leaked key). */
+  humanTasks: HumanTask[];
 }
 
 export interface ReportContext {
@@ -273,11 +285,10 @@ export interface ReportModel {
   issues: ReportIssue[];
   /** Code quality, style and performance notes: never in the verdict, story or fix prompt. */
   otherNotes: any[];
-  counts: { now: number; soon: number; look: number; files: number };
   story: RiskStory | null;
   fix: FixPlan | null;
+  /** Checks that didn't finish. Only used to say the scan is incomplete; never shown by name. */
   failedChecks: FailedCheck[];
-  checkedAreas: string[];
   /** A line on what this scan could not see (pasted code). */
   caveat: string | null;
   fileLink?: ReportContext['fileLink'];
@@ -627,20 +638,31 @@ function renderPart(items: FixItem[], part: number, parts: number, kind: ScanKin
   return `${head.join('\n')}\n\n${body}\n\n${rules.join('\n')}`;
 }
 
-function buildHumanSteps(issues: ReportIssue[]): string[] {
-  const steps: string[] = [];
-  const secretFiles = Array.from(new Set(issues.filter(i => i.key === 'secret').map(i => i.file).filter(Boolean))) as string[];
+function buildHumanTasks(issues: ReportIssue[]): HumanTask[] {
+  const tasks: HumanTask[] = [];
   if (issues.some(i => i.key === 'secret')) {
-    const where = secretFiles.length ? ` in ${joinList(secretFiles.slice(0, 3))}${secretFiles.length > 3 ? ` and ${secretFiles.length - 3} more` : ''}` : '';
-    steps.push(
-      `Treat the secret key${where} as already leaked. Create a new key in that service's dashboard, delete the old one, ` +
-      "and put the new key in your hosting provider's environment variables. Moving it out of the code doesn't undo the leak."
-    );
+    const files = Array.from(new Set(issues.filter(i => i.key === 'secret').map(i => i.file).filter(Boolean))) as string[];
+    const where = files.length ? ` (${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''})` : '';
+    tasks.push({
+      title: `Replace the leaked secret key${where}`,
+      why: "Moving the key out of the code doesn't undo the leak.",
+      steps: [
+        "Open that service's dashboard and create a new key.",
+        'Delete the old key so it stops working.',
+        "Add the new key to your hosting provider's environment variables.",
+      ],
+    });
   }
   if (issues.some(i => i.key === 'plaintext' || i.key === 'weakHash')) {
-    steps.push('Passwords already saved the old way stay exposed until each user logs in again or resets it. Consider asking users to reset their passwords.');
+    tasks.push({
+      title: 'Protect passwords that are already saved',
+      why: 'Passwords saved before the fix stay exposed until they are changed.',
+      steps: [
+        'Ask your users to reset their passwords, or force a reset at their next login.',
+      ],
+    });
   }
-  return steps;
+  return tasks;
 }
 
 export function buildFixPlan(issues: ReportIssue[], kind: ScanKind): FixPlan | null {
@@ -648,7 +670,7 @@ export function buildFixPlan(issues: ReportIssue[], kind: ScanKind): FixPlan | n
   const parts = splitIntoParts(buildFixItems(issues));
   return {
     parts: parts.map((items, i) => renderPart(items, i + 1, parts.length, kind)),
-    humanSteps: buildHumanSteps(issues),
+    humanTasks: buildHumanTasks(issues),
   };
 }
 
@@ -663,8 +685,7 @@ function verdictText(
   status: ReportStatus,
   kind: ScanKind,
   issues: ReportIssue[],
-  failedChecks: FailedCheck[],
-  totalChecks: number
+  failedChecks: FailedCheck[]
 ): { badge: string; headline: string } {
   if (status === 'fail') {
     const badge = kind === 'pr' ? "Don't merge yet" : kind === 'paste' ? "Don't use this code yet" : "Don't ship yet";
@@ -678,7 +699,7 @@ function verdictText(
   if (status === 'pass') {
     return {
       badge: kind === 'pr' ? 'Safe to merge' : kind === 'paste' ? 'Looks safe' : 'Safe to ship',
-      headline: 'No security problems found in what we checked.',
+      headline: 'No security problems found.',
     };
   }
   const badge = "Couldn't fully check";
@@ -686,11 +707,7 @@ function verdictText(
     return { badge, headline: `We found ${issues.length === 1 ? '1 possible problem' : `${issues.length} possible problems`} but couldn't confirm ${issues.length === 1 ? 'it' : 'them'}.` };
   }
   if (failedChecks.length) {
-    const n = failedChecks.length;
-    const what = totalChecks > n
-      ? `${n} of ${totalChecks} checks couldn't`
-      : `${n} ${n === 1 ? "check couldn't" : "checks couldn't"}`;
-    return { badge, headline: `${what} run. Nothing found in the rest.` };
+    return { badge, headline: "Part of the scan couldn't finish. Scan again to complete it." };
   }
   return { badge, headline: "We couldn't confirm this code is safe from what we could see." };
 }
@@ -709,15 +726,8 @@ export function buildReportModel(
   const issues = buildIssues(findings);
   const otherNotes = (findings || []).filter(f => !isSecurity(f));
   const failedChecks = getFailedChecks(report);
-  const checkpoints: any[] = Array.isArray(report?.checkpoints) ? report.checkpoints : [];
-  const checkedAreas = Array.from(new Set(
-    checkpoints
-      .filter(c => c?.status !== 'error')
-      .map(c => String(c?.checkpointName || c?.checkpointId || '').trim())
-      .filter(Boolean)
-  ));
   const status: ReportStatus = verdict === 'FAIL' ? 'fail' : verdict === 'PASS' ? 'pass' : 'unverified';
-  const { badge, headline } = verdictText(status, ctx.kind, issues, failedChecks, checkpoints.length);
+  const { badge, headline } = verdictText(status, ctx.kind, issues, failedChecks);
 
   return {
     status,
@@ -728,16 +738,9 @@ export function buildReportModel(
     scopeLabel: ctx.scopeLabel || null,
     issues,
     otherNotes,
-    counts: {
-      now: issues.filter(i => i.tier === 'now').length,
-      soon: issues.filter(i => i.tier === 'soon').length,
-      look: issues.filter(i => i.tier === 'look').length,
-      files: new Set(issues.map(i => i.file).filter(Boolean)).size,
-    },
     story: buildRiskStory(issues),
     fix: buildFixPlan(issues, ctx.kind),
     failedChecks,
-    checkedAreas,
     caveat: ctx.kind === 'paste'
       ? "We only saw this code. Problems that depend on the rest of your app (like login checks) can't be confirmed here."
       : null,
@@ -762,6 +765,9 @@ export function getScopeLabel(report: any, kind: ScanKind, fallbackName?: string
 
 // ─── Markdown export ─────────────────────────────────────────────────────────
 
+/** Shown with a pass: honest about limits without saying what the scan covers. */
+export const PASS_DISCLAIMER = "No scan can promise code is 100% safe. Scan again after big changes.";
+
 function fence(code: string, lang = ''): string {
   const ticks = code.includes('```') ? '````' : '```';
   return `${ticks}${lang}\n${code}\n${ticks}`;
@@ -778,16 +784,8 @@ export function buildReportMarkdown(model: ReportModel, targetName: string, gene
   lines.push(`**Scanned:** \`${targetName}\`${model.scopeLabel ? ` · ${model.scopeLabel}` : ''}${dateStr ? ` · ${dateStr}` : ''}  `);
   lines.push(`**Verdict:** ${verdictLabel} · ${model.badge}  `);
   lines.push(`**${model.headline}**`, '');
-  if (model.issues.length) {
-    const parts = (['now', 'soon', 'look'] as Tier[])
-      .filter(t => model.counts[t] > 0)
-      .map(t => `${model.counts[t]} ${TIER_LABEL[t].toLowerCase()}`);
-    const files = model.counts.files ? ` in ${model.counts.files} ${model.counts.files === 1 ? 'file' : 'files'}` : '';
-    lines.push(`Security issues: ${model.issues.length} (${parts.join(', ')})${files}`, '');
-  }
-  if (model.failedChecks.length) {
-    lines.push(`> ⚠️ ${model.failedChecks.length} ${model.failedChecks.length === 1 ? "check couldn't" : "checks couldn't"} run (${model.failedChecks.map(c => c.name).join(', ')}), so this report may be missing issues.`, '');
-  }
+  const incomplete = describeFailedChecks(model.failedChecks);
+  if (incomplete) lines.push(`> ⚠️ ${incomplete}`, '');
   if (model.caveat) lines.push(`> ${model.caveat}`, '');
 
   if (model.issues.length) {
@@ -823,10 +821,15 @@ export function buildReportMarkdown(model: ReportModel, targetName: string, gene
       lines.push('Paste this into your AI coding tool (Cursor, Lovable, Claude, v0…).', '');
       lines.push(fence(part, 'text'), '');
     });
-    if (model.fix.humanSteps.length) {
+    if (model.fix.humanTasks.length) {
       lines.push("## Do this yourself (your AI tool can't)", '');
-      model.fix.humanSteps.forEach(s => lines.push(`- ${s}`));
-      lines.push('');
+      for (const task of model.fix.humanTasks) {
+        lines.push(`**${task.title}**  `);
+        if (task.why) lines.push(`_${task.why}_`);
+        lines.push('');
+        task.steps.forEach(step => lines.push(`- [ ] ${step}`));
+        lines.push('');
+      }
     }
   }
 
@@ -841,8 +844,6 @@ export function buildReportMarkdown(model: ReportModel, targetName: string, gene
     lines.push('');
   }
 
-  if (model.checkedAreas.length) {
-    lines.push('## What we checked', '', model.checkedAreas.join(' · '), '');
-  }
+  if (model.status === 'pass') lines.push(PASS_DISCLAIMER, '');
   return lines.join('\n');
 }

@@ -313,7 +313,8 @@ export function runScript(cmd: string) {
   ]);
 
   assert(md.includes('octocat/hello-world'), 'Markdown must preserve repo name');
-  assert(md.includes('Security issues: 1 (1 fix now)'), 'Markdown must count security issues only');
+  assert(md.includes('### 1. [Fix now]'), 'Markdown must list the security issue first');
+  assert(!md.includes('### 2.'), 'Quality notes must not be numbered as security issues');
   assert(md.includes('## Other notes (1)'), 'Markdown must keep quality notes apart from security');
   assert(md.includes('SQL_INJECTION'), 'Markdown must list SQL injection');
 
@@ -380,10 +381,12 @@ console.log('\n--- Test 9: Failed checks are shown and block PASS ---');
   assert.strictEqual(getPasteVerdict(0, failed), 'NOT_VERIFIED', 'nothing found + a failed check is not PASS');
   assert.strictEqual(getPasteVerdict(2, failed), 'FAIL');
   assert.strictEqual(getPasteVerdict(0, []), 'PASS');
-  assert(/1 check couldn't run \(Session security\)/.test(describeFailedChecks(failed)));
+  const note = describeFailedChecks(failed);
+  assert(/Part of the scan couldn't finish/.test(note), 'the note says the scan is incomplete');
+  assert(!/Session security|\d/.test(note), 'the note names no check and gives no count');
   assert.strictEqual(describeFailedChecks([]), '');
   assert.deepStrictEqual(getFailedChecks({}), [], 'old reports without checkpoints show nothing');
-  console.log('  [PASS] failed checks are named and keep the verdict from PASS');
+  console.log('  [PASS] failed checks keep the verdict from PASS without naming the checks');
 }
 
 console.log('\n==================================================================');

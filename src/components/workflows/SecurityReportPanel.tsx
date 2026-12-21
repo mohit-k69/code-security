@@ -23,7 +23,6 @@ import {
   getFindingDisplayTitle,
   getFailedChecks,
   getPasteVerdict,
-  describeFailedChecks,
 } from '../../lib/findingsGrouping';
 
 export {

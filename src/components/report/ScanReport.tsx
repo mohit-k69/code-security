@@ -7,7 +7,6 @@ import {
   Copy,
   Download,
   ExternalLink,
-  ShieldCheck,
   UserRound,
 } from 'lucide-react';
 import {
@@ -15,6 +14,7 @@ import {
   type ReportModel,
   type Tier,
   TIER_LABEL,
+  PASS_DISCLAIMER,
   buildSingleFixPrompt,
 } from '../../lib/reportSummary';
 import { getCleanIssueName, getRealWorldScenario, describeFailedChecks } from '../../lib/findingsGrouping';
@@ -88,7 +88,8 @@ function VerdictHeader({
       ? { icon: <Check className="w-5 h-5 text-emerald-600" />, circle: 'bg-emerald-100', text: 'text-emerald-700', tag: 'border-emerald-200 text-emerald-700' }
       : { icon: <AlertTriangle className="w-5 h-5 text-amber-600" />, circle: 'bg-amber-100', text: 'text-amber-800', tag: 'border-amber-200 text-amber-800' };
   const verdictLabel = model.verdict === 'NOT_VERIFIED' ? 'NOT VERIFIED' : model.verdict;
-  const failedNote = describeFailedChecks(model.failedChecks);
+  // When nothing was found, the headline already says the scan didn't finish.
+  const failedNote = model.status === 'unverified' && model.issues.length === 0 ? '' : describeFailedChecks(model.failedChecks);
   const parts = model.fix?.parts.length ?? 0;
 
   return (
@@ -124,26 +125,8 @@ function VerdictHeader({
         )}
       </div>
 
-      {model.issues.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 text-xs" data-testid="report-counts">
-          <span className="font-semibold text-gray-900 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-full">
-            {model.issues.length} {model.issues.length === 1 ? 'issue' : 'issues'}
-          </span>
-          {(['now', 'soon', 'look'] as Tier[]).filter(t => model.counts[t] > 0).map(t => (
-            <span key={t} className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border ${TIER_STYLE[t].pill}`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${TIER_STYLE[t].dot}`} aria-hidden="true" />
-              {model.counts[t]} {TIER_LABEL[t].toLowerCase()}
-            </span>
-          ))}
-          {model.counts.files > 0 && (
-            <span className="text-gray-600 bg-white border border-gray-200 px-2 py-0.5 rounded-full">
-              {model.counts.files} {model.counts.files === 1 ? 'file' : 'files'}
-            </span>
-          )}
-        </div>
-      )}
-
       {model.scopeLabel && <p className="text-xs text-gray-500 truncate" title={model.scopeLabel}>{model.scopeLabel}</p>}
+      {model.status === 'pass' && <p className="text-xs text-gray-500">{PASS_DISCLAIMER}</p>}
 
       {failedNote && (
         <div role="status" data-testid="failed-checks-note" className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
@@ -347,22 +330,30 @@ function FixSection({ model, part, setPart, copied, onCopy }: {
       </div>
       <p className="mt-2 text-xs text-gray-500">When your AI tool is done, scan again to confirm the fixes worked.</p>
 
-      {fix.humanSteps.length > 0 && (
-        <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4" data-testid="report-human-steps">
+      {fix.humanTasks.length > 0 && (
+        <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4" data-testid="report-human-steps">
           <p className="flex items-center gap-1.5 text-sm font-semibold text-amber-900">
             <UserRound className="w-4 h-4" />
             Do this yourself (your AI tool can't)
           </p>
-          <ul className="mt-1.5 list-disc pl-5 space-y-1 text-sm text-amber-900 leading-relaxed">
-            {fix.humanSteps.map((s, i) => <li key={i}>{s}</li>)}
-          </ul>
+          <div className="mt-3 space-y-3">
+            {fix.humanTasks.map((task, i) => (
+              <div key={i} className={i > 0 ? 'pt-3 border-t border-amber-200/70' : ''}>
+                <p className="text-sm font-semibold text-gray-900 break-words">{task.title}</p>
+                {task.why && <p className="mt-0.5 text-xs text-amber-900/80">{task.why}</p>}
+                <ul className="mt-2 list-disc pl-5 space-y-1 text-sm text-gray-800 leading-relaxed marker:text-amber-600">
+                  {task.steps.map((step, j) => <li key={j}>{step}</li>)}
+                </ul>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </section>
   );
 }
 
-// ─── Footer: other notes and coverage ────────────────────────────────────────
+// ─── Footer: other notes ─────────────────────────────────────────────────────
 
 function OtherNotes({ notes }: { notes: any[] }) {
   const [open, setOpen] = useState(false);
@@ -392,26 +383,6 @@ function OtherNotes({ notes }: { notes: any[] }) {
             );
           })}
         </ul>
-      )}
-    </section>
-  );
-}
-
-function Coverage({ model }: { model: ReportModel }) {
-  if (!model.checkedAreas.length) return null;
-  return (
-    <section data-testid="report-coverage">
-      <SectionTitle>What we checked</SectionTitle>
-      <div className="flex flex-wrap gap-1.5">
-        {model.checkedAreas.map(area => (
-          <span key={area} className="inline-flex items-center gap-1 text-xs text-gray-700 bg-white border border-gray-200 px-2 py-0.5 rounded-full">
-            <ShieldCheck className="w-3 h-3 text-emerald-600" />
-            {area}
-          </span>
-        ))}
-      </div>
-      {model.status === 'pass' && (
-        <p className="mt-2 text-xs text-gray-500">This covers what we checked. It isn't a guarantee that the code has no problems.</p>
       )}
     </section>
   );
@@ -469,7 +440,6 @@ export function ScanReport({ model, onDownload, downloaded }: ScanReportProps) {
       {model.story && <StorySection model={model} />}
       {model.fix && <FixSection model={model} part={part} setPart={setPart} copied={copied} onCopy={copy} />}
       {model.otherNotes.length > 0 && <OtherNotes notes={model.otherNotes} />}
-      <Coverage model={model} />
     </div>
   );
 }

@@ -111,8 +111,11 @@ test('fix prompt: one part for a small scan, with scope, anchors and checks', ()
   assert(p.includes('File: app/api/orders/[id]/route.ts (line 12)'));
   assert((p.match(/Done when:/g) || []).length === 3);
   assert(p.includes("If a fix needs a decision I haven't given you, stop and ask me."));
-  assert.strictEqual(plan.humanSteps.length, 1, 'a leaked key needs a human step');
-  assert(/src\/lib\/payments\.ts/.test(plan.humanSteps[0]));
+  assert.strictEqual(plan.humanTasks.length, 1, 'a leaked key needs a human task');
+  const task = plan.humanTasks[0];
+  assert(/src\/lib\/payments\.ts/.test(task.title));
+  assert(task.steps.length >= 3, 'each duty is its own bullet');
+  assert(task.steps.every(s => s.length <= 80 && !/\. [A-Z]/.test(s)), 'each bullet is one short step');
 });
 
 test('the same problem in many places becomes one fix', () => {
@@ -141,23 +144,31 @@ test('verdict text: PR fail, clean pass, partial check, paste caveat', () => {
   const fail = buildReportModel(report, [secret, idor, xss], 'FAIL', { kind: 'pr' });
   assert.strictEqual(fail.badge, "Don't merge yet");
   assert.strictEqual(fail.headline, "Signed-in users can reach other users' data.", 'headline comes from issue 1');
-  assert.deepStrictEqual(fail.counts, { now: 2, soon: 1, look: 0, files: 3 });
 
   const pass = buildReportModel(report, [quality], 'PASS', { kind: 'project' });
   assert.strictEqual(pass.badge, 'Safe to ship');
   assert.strictEqual(pass.story, null);
   assert.strictEqual(pass.fix, null);
   assert.strictEqual(pass.otherNotes.length, 1);
-  assert.deepStrictEqual(pass.checkedAreas, ['Secrets', 'Authentication']);
 
   const partial = buildReportModel({ checkpoints: [...report.checkpoints, { checkpointName: 'Sessions', status: 'error' }] }, [], 'NOT_VERIFIED', { kind: 'upload' });
   assert.strictEqual(partial.badge, "Couldn't fully check");
-  assert.strictEqual(partial.headline, "1 of 3 checks couldn't run. Nothing found in the rest.");
-  assert.deepStrictEqual(partial.checkedAreas, ['Secrets', 'Authentication']);
+  assert.strictEqual(partial.headline, "Part of the scan couldn't finish. Scan again to complete it.");
 
   const paste = buildReportModel({}, [idor], 'FAIL', { kind: 'paste' });
   assert(paste.caveat && /only saw this code/.test(paste.caveat));
   assert(paste.fix!.parts[0].includes('find these lines in my project'));
+});
+
+test("reports never name the checks or say how many there are", () => {
+  const checkpoints = ['Secrets', 'Authentication', 'Sessions'].map((n, i) => ({ checkpointId: `SEC-${n.toUpperCase()}-00${i}`, checkpointName: n, status: i === 2 ? 'error' : 'completed' }));
+  const leaks = /Secrets|Authentication|Sessions|SEC-|\b[0-9]+ (of [0-9]+ )?checks?\b|What we checked/;
+  for (const [findings, verdict] of [[[], 'NOT_VERIFIED'], [[idor], 'FAIL'], [[], 'PASS']] as const) {
+    const model = buildReportModel({ checkpoints }, [...findings], verdict, { kind: 'project' });
+    assert(!('checkedAreas' in model), 'the model carries no list of checks');
+    const shown = JSON.stringify({ ...model, failedChecks: undefined, issues: undefined }) + buildReportMarkdown(model, 'acme/shop');
+    assert(!leaks.test(shown), `${verdict}: check names or counts leaked: ${shown.match(leaks)?.[0]}`);
+  }
 });
 
 test('scan kind and GitHub links', () => {

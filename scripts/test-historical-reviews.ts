@@ -75,7 +75,7 @@ const mdDoc = generateRemediationMarkdown(sampleReport, [
 assert(mdDoc.includes('# Cody security report'), 'Markdown title missing');
 assert(mdDoc.includes('demo-service'), 'Repo name missing from markdown');
 assert(mdDoc.includes('[Fix now]'), 'Severity missing from markdown');
-assert(mdDoc.includes('Security issues: 2 (2 fix now)'), 'Counts missing from markdown');
+assert(mdDoc.includes('### 2. [Fix now]'), 'Both issues missing from markdown');
 assert(mdDoc.includes('CWE-798'), 'CWE missing from markdown');
 assert(mdDoc.includes('## What could happen'), 'Story missing from markdown');
 assert(mdDoc.includes('## Fix prompt'), 'Fix prompt missing from markdown');
