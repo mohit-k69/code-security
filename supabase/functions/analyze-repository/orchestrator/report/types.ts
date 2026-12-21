@@ -30,6 +30,8 @@ export interface ReportFinding {
   vulnerabilityClass: VulnerabilityClass;
   primaryLocation: Location;
   evidence: CheckpointEvidence[];
+  /** What could happen if exploited, written for this code; absent for older scans and the secret detector */
+  impact?: string;
   suggestion: string;
   cwes: string[];
   contributingCheckpoints: string[];

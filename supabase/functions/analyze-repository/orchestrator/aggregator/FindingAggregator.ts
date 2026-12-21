@@ -308,6 +308,7 @@ export class FindingAggregator {
         confidence: maxConfidence,
         cwes: Array.from(cwes),
         description: canonicalFinding.description,
+        ...(canonicalFinding.impact ? { impact: canonicalFinding.impact } : {}),
         suggestion: canonicalFinding.suggestion,
         evidence: Array.from(uniqueEvidence.values()),
         contributingCheckpoints: Array.from(contributingCheckpoints),

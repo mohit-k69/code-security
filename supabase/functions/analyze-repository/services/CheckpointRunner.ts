@@ -91,6 +91,8 @@ export interface CheckpointFinding {
   title: string;
   severity: "critical" | "warning" | "info";
   description: string;
+  /** What could happen if exploited, written by the model for this code. Optional: older answers lack it. */
+  impact?: string;
   suggestion: string;
   evidence: CheckpointEvidence[];
 }
@@ -320,6 +322,7 @@ Each code line above is shown as "<line number>| <code>". The number is not part
       "title": "<short title>",
       "severity": "critical" | "warning" | "info",
       "description": "<what is wrong and the concrete risk>",
+      "impact": "<what could happen if this flaw in this code is exploited>",
       "suggestion": "<concrete, implementable fix>",
       "evidence": [
         {
@@ -485,6 +488,8 @@ Each code line above is shown as "<line number>| <code>". The number is not part
         title: f.title,
         severity: f.severity,
         description: f.description,
+        // Not required: a missing impact must not fail the whole check; the report falls back.
+        ...(typeof f.impact === "string" && f.impact.trim() ? { impact: f.impact.trim() } : {}),
         suggestion: f.suggestion,
         evidence: validatedEvidence,
       });

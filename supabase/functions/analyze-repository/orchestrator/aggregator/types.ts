@@ -23,6 +23,9 @@ export interface AggregatedFinding {
   /** The canonical description (drawn from the highest-confidence finding) */
   description: string;
   
+  /** What could happen if exploited (drawn from the highest-confidence finding), when the model gave one */
+  impact?: string;
+
   /** The canonical actionable fix (drawn from the highest-confidence finding) */
   suggestion: string;
   

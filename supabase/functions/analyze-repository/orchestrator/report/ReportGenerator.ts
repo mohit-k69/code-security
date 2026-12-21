@@ -145,6 +145,7 @@ export class ReportGenerator {
         vulnerabilityClass: f.vulnerabilityClass,
         primaryLocation: f.primaryLocation,
         evidence: f.evidence,
+        ...(f.impact ? { impact: f.impact } : {}),
         suggestion: f.suggestion,
         cwes: f.cwes,
         contributingCheckpoints: f.contributingCheckpoints,

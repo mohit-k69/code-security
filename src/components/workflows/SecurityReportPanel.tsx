@@ -18,6 +18,7 @@ import {
   getPasteVerdict,
   describeFailedChecks,
 } from '../../lib/findingsGrouping';
+import { fenceLanguageForFile } from '../../lib/pastedCodeLanguage';
 
 export {
   type FindingGroup,
@@ -45,7 +46,7 @@ interface SecurityReportPanelProps {
 /**
  * Safely wraps code snippets in markdown code fences.
  */
-function safeCodeFence(code: string, lang = 'javascript'): string {
+function safeCodeFence(code: string, lang = ''): string {
   if (!code) return '';
   const fence = code.includes('```') ? '````' : '```';
   return `${fence}${lang}\n${code}\n${fence}`;
@@ -165,7 +166,7 @@ export function generateRemediationMarkdown(report: any, findings: any[]): strin
 
     if (snippet) {
       lines.push(`#### Relevant Code`);
-      lines.push(safeCodeFence(snippet));
+      lines.push(safeCodeFence(snippet, fenceLanguageForFile(file)));
       lines.push(``);
     }
 

@@ -57,6 +57,7 @@ Every finding has:
 - **vulnerabilityClass**: exactly one value from the allowed list. Never invent a class.
 - **primaryLocation**: the file and line of the root cause, meaning the dangerous operation or decision, not the line where input is first read.
 - **description**: what is wrong and the concrete risk (what an attacker can do).
+- **impact**: one or two plain sentences on what could happen if this flaw in this code is exploited: who could do it, what they need (for example a copy of the database or a logged-in account) and which data or action is at risk. Describe only what this code allows; never a generic attack it does not allow.
 - **suggestion**: a concrete, implementable fix. Generic advice such as "follow best practices" is not acceptable.
 - **evidence**: at least one entry with file, line, snippet and an explanation of why it proves the issue.
 
