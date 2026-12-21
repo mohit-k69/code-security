@@ -251,6 +251,10 @@ export function mergePreflightFindingsIntoReport(
       message: pf.description,
       line: pf.line || 1,
       rule: `SEC-PREFLIGHT-${pf.rule}`,
+      // The CWE picks the matching "what could happen" text in the report. Only where it fits exactly:
+      // a suspicious URL or prompt text has no stock text that describes it, so the report says nothing.
+      ...(pf.category === 'secret' ? { cwes: ['CWE-798'] }
+        : pf.category === 'command_execution' ? { cwes: ['CWE-78'] } : {}),
       suggestion,
       snippet: pf.maskedSnippet || '[Masked sensitive snippet]',
       file: pf.fileName,

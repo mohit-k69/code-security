@@ -355,7 +355,6 @@ console.log('\n--- Test 8: Impact text follows the CWE ---');
     [f(['CWE-942'], 'INSECURE_CONFIGURATION', 'CORS allows any origin.', ['SEC-CONFIG-001']), /any website/i, /bypass intended controls/i],
     [f(['CWE-204'], 'AUTH_BYPASS', 'Login says whether the email exists.', ['SEC-AUTH-001']), /account exists/i, /bypass intended controls/i],
     [f([], 'JWT_SECURITY', 'Token signature is not verified (jwt.decode).', ['SEC-SESSION-001']), /forge/i, /never expire/i],
-    [f([], 'INSECURE_CONFIGURATION', 'Error handler exposes the stack trace and SQL text.', ['SEC-CONFIG-001']), /internal details/i, /inject malicious sql/i],
   ];
   for (const [finding, want, notWant] of cases) {
     const text = getRealWorldScenario(finding);
@@ -363,6 +362,12 @@ console.log('\n--- Test 8: Impact text follows the CWE ---');
     assert(!notWant.test(text), `${finding.cwes.join(',') || finding.description} must not match ${notWant}`);
   }
   console.log(`  [PASS] ${cases.length} findings get the impact text for their own problem`);
+
+  // No CWE and a label that names no problem: the description's words are not used to guess
+  // ("stack trace and SQL text" could pick either text), so the report says nothing.
+  const noLabel = f([], 'INSECURE_CONFIGURATION', 'Error handler exposes the stack trace and SQL text.', ['SEC-CONFIG-001']);
+  assert.strictEqual(getRealWorldScenario(noLabel), '', 'no guessed impact from description words');
+  console.log('  [PASS] no CWE and no matching label: no impact text instead of a guess');
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

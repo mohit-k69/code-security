@@ -18,6 +18,7 @@ import { SanitizedContextPackage } from "./types.ts";
 import type { ReviewSpecification } from "../prompts/specifications/ReviewSpecification.ts";
 import type { ILLMProvider, TokenUsage, ProviderResponse } from "../orchestrator/providers/ILLMProvider.ts";
 import { FindingGuardrail } from "./FindingGuardrail.ts";
+import { preciseCwes, quoteInFile, codeExcerpt } from "./FindingText.ts";
 import { VulnerabilityClass } from "../orchestrator/types/VulnerabilityClass.ts";
 import { ProviderError } from "../orchestrator/providers/ProviderError.ts";
 import { SECURITY_REVIEW_FRAMEWORK } from "../prompts/SecurityReviewFramework.ts";
@@ -91,6 +92,12 @@ export interface CheckpointFinding {
   title: string;
   severity: "critical" | "warning" | "info";
   description: string;
+  /** What could happen if exploited, written by the model for this code. Optional: older answers lack it. */
+  impact?: string;
+  /** The real file lines around primaryLocation, numbered ("12| code"), taken by the app, not the model. */
+  codeExcerpt?: string;
+  /** Set when none of the model's quoted code can be found in the file it names. */
+  quoteNotFound?: boolean;
   suggestion: string;
   evidence: CheckpointEvidence[];
 }
@@ -320,7 +327,8 @@ Each code line above is shown as "<line number>| <code>". The number is not part
       "title": "<short title>",
       "severity": "critical" | "warning" | "info",
       "description": "<what is wrong and the concrete risk>",
-      "suggestion": "<concrete, implementable fix>",
+      "impact": "<what could happen if this flaw in this code is exploited>",
+      "suggestion": "<only the changes this code is missing; a step the code already takes is named as already done, never asked for>",
       "evidence": [
         {
           "file": "<file path>",
@@ -473,11 +481,17 @@ Each code line above is shown as "<line number>| <code>". The number is not part
 
       const findingId = await this.generateFindingId(f.vulnerabilityClass, f.primaryLocation.file, primaryLine);
 
+      // Proof comes from the file, not from the model: the real lines around the finding, and a
+      // flag when the model's quote is nowhere in the file it names.
+      const excerpt = codeExcerpt(primaryFile?.content, primaryLine);
+      const quoteChecks = validatedEvidence.map(e => quoteInFile(findFile(reviewedFiles, e.file)?.content, e.snippet));
+      const quoteNotFound = quoteChecks.length > 0 && quoteChecks.every(found => found === false);
+
       validatedFindings.push({
         findingId,
         criterionId: f.criterionId,
         vulnerabilityClass: f.vulnerabilityClass as VulnerabilityClass,
-        cwes: Array.isArray(f.cwes) ? f.cwes.filter((c: any) => typeof c === "string") : [],
+        cwes: preciseCwes(Array.isArray(f.cwes) ? f.cwes.filter((c: any) => typeof c === "string") : []),
         primaryLocation: {
           file: f.primaryLocation.file,
           line: primaryLine
@@ -485,6 +499,10 @@ Each code line above is shown as "<line number>| <code>". The number is not part
         title: f.title,
         severity: f.severity,
         description: f.description,
+        // Not required: a missing impact must not fail the whole check; the report falls back.
+        ...(typeof f.impact === "string" && f.impact.trim() ? { impact: f.impact.trim() } : {}),
+        ...(excerpt ? { codeExcerpt: excerpt } : {}),
+        ...(quoteNotFound ? { quoteNotFound: true } : {}),
         suggestion: f.suggestion,
         evidence: validatedEvidence,
       });

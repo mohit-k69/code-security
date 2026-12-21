@@ -3,6 +3,7 @@ import type { ReviewSpecification, CheckpointResult } from "../services/Checkpoi
 import type { SanitizedContextPackage } from "../services/types.ts";
 import type { EvalDataset, EvalReport, ScenarioResult, ExpectedFinding } from "./types.ts";
 import type { ILLMProvider } from "../orchestrator/providers/ILLMProvider.ts";
+import { checkReportText } from "./ReportTextChecks.ts";
 
 export class EvalRunner {
   private checkpointRunner: CheckpointRunner;
@@ -79,6 +80,7 @@ export class EvalRunner {
         falsePositives: 0,
         falseNegatives: scenario.expectedFindings?.length || 0,
         groundingScore: 0,
+        textIssues: [],
         executionTimeMs: 0,
         success: false,
         error: err.message,
@@ -160,6 +162,7 @@ export class EvalRunner {
       falsePositives,
       falseNegatives,
       groundingScore: finalGroundingScore,
+      textIssues: checkReportText(scenario, actualResult),
       executionTimeMs: actualResult.execution.executionTimeMs,
       success,
       ...(actualResult.status === "error" ? { error: actualResult.error ?? "checkpoint error" } : {}),
@@ -178,6 +181,7 @@ export class EvalRunner {
     let totalFalsePositives = 0;
     let totalFalseNegatives = 0;
     let totalGrounding = 0;
+    let totalTextIssues = 0;
     let totalExecutionTime = 0;
     let verdictMatches = 0;
     let detectionSuccesses = 0;
@@ -192,6 +196,7 @@ export class EvalRunner {
       totalFalsePositives += result.falsePositives;
       totalFalseNegatives += result.falseNegatives;
       totalGrounding += result.groundingScore;
+      totalTextIssues += result.textIssues?.length ?? 0;
       totalExecutionTime += result.executionTimeMs;
     }
 
@@ -211,6 +216,7 @@ export class EvalRunner {
         falsePositiveRate: totalScenarios > 0 ? (totalFalsePositives / totalScenarios) : 0,
         falseNegativeRate: totalScenarios > 0 ? (totalFalseNegatives / totalScenarios) : 0,
         averageGroundingAccuracy: totalScenarios > 0 ? (totalGrounding / totalScenarios) : 0,
+        totalTextIssues,
         averageExecutionTimeMs: totalScenarios > 0 ? (totalExecutionTime / totalScenarios) : 0,
       },
       scenarioResults,

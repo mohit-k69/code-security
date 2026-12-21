@@ -204,7 +204,7 @@ export function getGroupBadge(group: FindingGroup): { label: string; className: 
 export type ImpactKey =
   | 'plaintext' | 'predictable' | 'noExpiry' | 'accessControl' | 'cors' | 'infoLeak' | 'enumeration'
   | 'cleartext' | 'clientStorage' | 'jwt' | 'weakHash' | 'sql' | 'xss' | 'traversal' | 'ssrf'
-  | 'command' | 'secret' | 'dos';
+  | 'command' | 'secret' | 'dos' | 'nonceReuse';
 
 const IMPACT_TEXT: Record<ImpactKey, string> = {
   plaintext: 'Passwords or tokens are kept in readable form. Anyone who gets a copy of the database (a leak, a backup, an insider) can read them directly and log in as your users, and on other sites where they reuse the same password.',
@@ -224,6 +224,7 @@ const IMPACT_TEXT: Record<ImpactKey, string> = {
   ssrf: 'An attacker could supply a malicious URL to force the server to issue requests to internal network services or cloud metadata endpoints (e.g., 169.254.169.254). This can expose internal microservices, private cluster APIs, and cloud environment credentials not accessible from the public internet.',
   command: 'An attacker could inject and execute arbitrary commands or code on the underlying server or host system, potentially gaining shell access, reading filesystem data, or pivoting into internal infrastructure.',
   secret: 'If this hardcoded secret or API key is committed to version control, anyone with access to the repository can extract the credential. An attacker could use the exposed key to perform unauthorized API calls, access private cloud services, exfiltrate data, or incur substantial unexpected billing charges.',
+  nonceReuse: 'The same nonce (IV) is used more than once with the same encryption key. Anyone who gets a copy of the encrypted data (a database leak, a backup, an insider) can compare the encrypted values: knowing or guessing one of them can reveal the others, and with AES-GCM they can also create fake encrypted values that the app accepts as genuine.',
   dos: 'Specially crafted inputs could consume excessive CPU or memory resources, causing server degradation or making the application unavailable to legitimate users.',
 };
 
@@ -248,12 +249,27 @@ const CWE_IMPACT_KEY: Record<string, ImpactKey> = {
   '78': 'command', '77': 'command', '94': 'command', '95': 'command',
   '798': 'secret', '259': 'secret', '321': 'secret', '312': 'secret',
   '400': 'dos', '1333': 'dos', '770': 'dos',
+  '323': 'nonceReuse', '1204': 'nonceReuse',
 };
+
+/** The app's own pattern rules (src/lib/analyzerRules.ts): each rule is one known problem. */
+const RULE_IMPACT_KEY: Record<string, ImpactKey> = {
+  'SEC-001': 'command', 'SEC-002': 'xss', 'SEC-003': 'secret', 'SEC-004': 'xss', 'SEC-005': 'command',
+  'SEC-006': 'xss', 'SEC-007': 'command', 'SEC-008': 'cleartext', 'SEC-009': 'sql', 'SEC-010': 'weakHash',
+};
+
+/**
+ * Parent CWEs that cover many different problems; a more specific CWE on the same finding wins.
+ * Same list as BROAD_CWES in supabase/functions/analyze-repository/services/FindingText.ts.
+ */
+const BROAD_CWES = new Set(['16', '20', '200', '284', '330', '664', '693', '707', '710']);
 
 /** Keyword fallback for findings without a CWE we have text for. */
 function impactKeyFromText(t: string): ImpactKey | undefined {
   if (!t) return undefined;
   const has = (...words: string[]) => words.some(w => t.includes(w));
+  // Before 'plaintext': nonce-reuse descriptions often mention plaintexts.
+  if (has('nonce reuse', 'reused nonce', 'reuses the same nonce', 'same nonce', 'iv reuse', 'reused iv', 'static iv', 'fixed iv', 'deterministic nonce')) return 'nonceReuse';
   if (has('plaintext', 'plain text', 'cleartext password', 'unhashed')) return 'plaintext';
   if (has('expiration', 'expiry', 'expiresin', 'never expire')) return 'noExpiry';
   if (has('predictable', 'math.random', 'guessable', 'insecure random')) return 'predictable';
@@ -279,27 +295,36 @@ function impactKeyFromText(t: string): ImpactKey | undefined {
  */
 export function getImpactKey(finding: any): ImpactKey | undefined {
   // 1. The finding's own CWE ids are the most reliable signal: use the first one we have text for.
-  for (const raw of finding.cwes || []) {
-    const id = String(raw).toUpperCase().match(/CWE-(\d+)/)?.[1];
-    const key = id ? CWE_IMPACT_KEY[id] : undefined;
-    if (key) return key;
-  }
+  //    Broad parent CWEs (e.g. CWE-330 "insufficient randomness") are used only when no more
+  //    specific CWE has text, so ['CWE-330', 'CWE-323'] still gets the nonce-reuse text.
+  const ids = (finding.cwes || [])
+    .map((raw: unknown) => String(raw).toUpperCase().match(/CWE-(\d+)/)?.[1])
+    .filter((id: string | undefined): id is string => !!id && !!CWE_IMPACT_KEY[id]);
+  const id = ids.find((x: string) => !BROAD_CWES.has(x)) ?? ids[0];
+  if (id) return CWE_IMPACT_KEY[id];
 
-  // 2. Otherwise match keywords: first in the finding's label (title, rule, class), then in its
-  //    description. The label goes first because a description often names other topics in passing
-  //    ("leaks file paths and SQL details"). Checker names are not used: one checker covers many topics.
-  const label = [finding.title, finding.rule, finding.vulnerabilityClass]
+  // The app's own pattern rules name their problem exactly.
+  const ruleKey = RULE_IMPACT_KEY[String(finding.rule || '')];
+  if (ruleKey) return ruleKey;
+
+  // 2. Otherwise the finding's own label (rule, class, and a title the scanner wrote), which names
+  //    its kind of problem. The description is not searched: it often names other topics in passing
+  //    ("reveals relationships between plaintexts"), which picked the wrong text. The file name in a
+  //    "CLASS: file:line" title is left out for the same reason (auth/jwt.ts is not a JWT problem).
+  const title = String(finding.title || '').replace(/:\s*\S+:\d+\s*$/, '');
+  const label = [title, finding.rule, finding.vulnerabilityClass]
     .filter(Boolean).join(' ').toLowerCase();
-  const body = [finding.description, finding.message].filter(Boolean).join(' ').toLowerCase();
-  return impactKeyFromText(label) ?? impactKeyFromText(body);
+  return impactKeyFromText(label);
 }
 
 /**
  * Returns real-world exploitation scenario or maintainability consequence
  */
 export function getRealWorldScenario(finding: any): string {
-  if (finding.scenario && typeof finding.scenario === 'string' && finding.scenario.trim().length > 10) {
-    return finding.scenario.trim();
+  // The scanner's own impact, written for this code, always comes first. The stock texts
+  // below are only a fallback for findings that have none (older scans, secret detector).
+  for (const own of [finding.impact, finding.scenario]) {
+    if (typeof own === 'string' && own.trim().length > 10) return own.trim();
   }
 
   const cat = finding.category || getCategoryFromRule(finding.rule);
@@ -330,8 +355,23 @@ export function getRealWorldScenario(finding: any): string {
   const key = getImpactKey(finding);
   if (key) return IMPACT_TEXT[key];
 
-  return 'If exploited in a production environment, this vulnerability could allow an attacker to bypass intended controls, access unauthorized data, or disrupt application operations depending on how this code path is exposed.';
+  // 3. Nothing written for this finding and no text that matches it: say nothing rather than guess.
+  return '';
 }
+
+/**
+ * The code to show as proof for a finding: the real lines around it, taken from the file by the
+ * scanner ("137| code"), or else the code the scanner quoted.
+ */
+export function getFindingCode(finding: any): string {
+  const excerpt = typeof finding?.codeExcerpt === 'string' ? finding.codeExcerpt : '';
+  if (excerpt.trim()) return excerpt;
+  return finding?.evidence?.[0]?.snippet || finding?.snippet || finding?.code || '';
+}
+
+/** Shown when the scanner quoted code that is not in the file: the finding needs a manual look. */
+export const QUOTE_NOT_FOUND_NOTE =
+  'The code this finding quotes could not be found in the file. Check it against the file before changing anything.';
 
 /**
  * Returns the impact section title based on finding category.

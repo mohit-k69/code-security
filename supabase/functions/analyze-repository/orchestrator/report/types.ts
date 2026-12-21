@@ -30,6 +30,12 @@ export interface ReportFinding {
   vulnerabilityClass: VulnerabilityClass;
   primaryLocation: Location;
   evidence: CheckpointEvidence[];
+  /** What could happen if exploited, written for this code; absent for older scans and the secret detector */
+  impact?: string;
+  /** Real file lines around the finding, numbered ("12| code"), taken from the file by the app */
+  codeExcerpt?: string;
+  /** True when the scanner's quoted code was not found in the file */
+  quoteNotFound?: boolean;
   suggestion: string;
   cwes: string[];
   contributingCheckpoints: string[];

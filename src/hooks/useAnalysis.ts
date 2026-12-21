@@ -7,6 +7,7 @@ import { type User } from './useAuth';
 import { trackEvent } from '../lib/posthog';
 import { getFailedChecks, getPasteVerdict } from '../lib/findingsGrouping';
 import { PreflightResult } from '../lib/upload/types';
+import { pastedSnippetFileName } from '../lib/pastedCodeLanguage';
 
 export type { ReviewedItem, ScanQuota };
 
@@ -283,7 +284,7 @@ export function useAnalysis(user?: User | null) {
 
     const files = [
       ...Array.from(fileContents.entries()).map(([fileName, content]) => ({ name: fileName, content })),
-      ...(pastedCode.trim() ? [{ name: 'snippet.js', content: pastedCode }] : [])
+      ...(pastedCode.trim() ? [{ name: pastedSnippetFileName(pastedCode), content: pastedCode }] : [])
     ];
 
     await runSnippetScan(reviewType, displayName, files, allCode);

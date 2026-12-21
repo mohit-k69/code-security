@@ -194,4 +194,22 @@ test('markdown export follows the same four blocks', () => {
   assert(!md.includes(LIVE_KEY));
 });
 
+test('story and proof use only the scan\'s own text and code', () => {
+  const unknown = { category: 'security', severity: 'critical', title: 'ODD_THING', description: 'Odd thing in the code.', primaryLocation: { file: 'a.ts', line: 3 } };
+  assert.strictEqual(buildRiskStory(buildIssues([unknown])), null, 'no text for it: no guessed story');
+  const withImpact = { ...unknown, impact: 'Someone can read every order in the shop. More detail.' };
+  const story = buildRiskStory(buildIssues([withImpact]))!;
+  assert(story.lines[0].startsWith('Someone can read every order in the shop [1]'), story.lines[0]);
+
+  const excerpt = ['10| a()', '11| b()', '12| c()', '13| bad()', '14| d()', '15| e()', '16| f()'].join('\n');
+  const real = { ...secret, codeExcerpt: excerpt, primaryLocation: { file: 'x.ts', line: 13 }, quoteNotFound: true };
+  const issue = buildIssues([real])[0];
+  assert(issue.quoteNotFound);
+  const prompt = buildFixPlan([issue], 'pr')!.parts[0];
+  assert(prompt.includes('12| c()\n') && prompt.includes('13| bad()') && prompt.includes('14| d()'), 'prompt shows the lines around the flagged one');
+  assert(!prompt.includes('10| a()'), prompt);
+  assert(prompt.includes('could not be found in the file'));
+  assert(prompt.includes('the number before "|" is the line number'));
+});
+
 console.log(`\n  ${passed} report summary tests passed\n`);

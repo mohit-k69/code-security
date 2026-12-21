@@ -17,7 +17,7 @@ import {
   PASS_DISCLAIMER,
   buildSingleFixPrompt,
 } from '../../lib/reportSummary';
-import { getCleanIssueName, getRealWorldScenario, describeFailedChecks } from '../../lib/findingsGrouping';
+import { getCleanIssueName, describeFailedChecks, QUOTE_NOT_FOUND_NOTE } from '../../lib/findingsGrouping';
 
 /** Issues shown before "Show more": enough for a typical scan, short enough to scan in seconds. */
 const VISIBLE_ISSUES = 5;
@@ -157,6 +157,34 @@ function VerdictHeader({
 
 // ─── Block 2: issues ─────────────────────────────────────────────────────────
 
+const NUMBERED = /^(\d+)\| ?(.*)$/;
+
+/** The issue's code. Real file lines ("12| code") get a line-number gutter, with the flagged line marked. */
+function CodeProof({ code, line }: { code: string; line: number | null }) {
+  const lines = code.split('\n');
+  const numbered = lines.every(l => NUMBERED.test(l));
+  return (
+    <pre className="mt-2.5 rounded-lg bg-gray-900 border border-gray-800 py-2.5 overflow-x-auto text-xs leading-relaxed">
+      {numbered ? (
+        <code className="font-mono text-gray-100 block min-w-max">
+          {lines.map((l, i) => {
+            const [, n, text] = l.match(NUMBERED)!;
+            const hit = line !== null && Number(n) === line;
+            return (
+              <span key={i} className={`flex pr-3 ${hit ? 'bg-red-500/15' : ''}`} data-flagged={hit || undefined}>
+                <span className={`select-none w-12 shrink-0 text-right pr-3 border-l-2 ${hit ? 'border-red-400 text-red-200' : 'border-transparent text-gray-500'}`}>{n}</span>
+                <span className="whitespace-pre">{text || ' '}</span>
+              </span>
+            );
+          })}
+        </code>
+      ) : (
+        <code className="font-mono text-gray-100 whitespace-pre block px-3">{code}</code>
+      )}
+    </pre>
+  );
+}
+
 function IssueCard({ issue, model, copied, onCopy }: {
   key?: React.Key;
   issue: ReportIssue;
@@ -195,11 +223,12 @@ function IssueCard({ issue, model, copied, onCopy }: {
             )
           )}
           {issue.why && <p className="mt-1.5 text-sm text-gray-700 leading-relaxed">{issue.why}</p>}
-          {issue.snippet && (
-            <pre className="mt-2.5 rounded-lg bg-gray-900 border border-gray-800 p-3 overflow-x-auto text-xs leading-relaxed">
-              <code className="font-mono text-gray-100 whitespace-pre">{issue.snippet}</code>
-            </pre>
+          {issue.quoteNotFound && (
+            <p className="mt-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5" data-testid="quote-not-found">
+              {QUOTE_NOT_FOUND_NOTE}
+            </p>
           )}
+          {issue.snippet && <CodeProof code={issue.snippet} line={issue.line} />}
 
           <button
             type="button"
@@ -218,7 +247,7 @@ function IssueCard({ issue, model, copied, onCopy }: {
                 {cwes.length > 0 && <span className="text-gray-500"> · {cwes.join(', ')}</span>}
               </p>
               {f.description && f.description.trim() !== issue.why && <p className="leading-relaxed">{f.description}</p>}
-              <p className="leading-relaxed text-gray-600">{getRealWorldScenario(f)}</p>
+              {issue.impact && <p className="leading-relaxed text-gray-600">{issue.impact}</p>}
               {suggestion && (
                 <p className="leading-relaxed"><span className="font-semibold text-gray-900">Suggested fix: </span>{suggestion}</p>
               )}

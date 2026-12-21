@@ -21,8 +21,12 @@ import {
   getImpactKey,
   getFailedChecks,
   describeFailedChecks,
+  getFindingCode,
+  getRealWorldScenario,
+  QUOTE_NOT_FOUND_NOTE,
   type FailedCheck,
 } from './findingsGrouping';
+import { fenceLanguageForFile } from './pastedCodeLanguage';
 
 // ─── Plain-English text per kind of problem ─────────────────────────────────
 
@@ -199,6 +203,15 @@ export const PLAIN_ISSUES: Record<ImpactKey, PlainIssue> = {
     doneWhen: 'the key is read from an environment variable and no longer appears in any file.',
     change: 'Read the key from an environment variable on the server instead. Browser code must never hold a secret key.',
   },
+  nonceReuse: {
+    title: 'Encrypted data reuses the same nonce',
+    headline: 'Your encrypted data could be read or faked.',
+    risk: 'Someone who gets a copy of the encrypted data compares values to read them, or makes fake ones the app accepts',
+    assets: ['data', 'accounts'],
+    fixTitle: 'Use a fresh random nonce for every encryption',
+    doneWhen: 'each encryption uses a new random nonce, stored next to the encrypted value.',
+    change: 'Generate a new random nonce (IV) for every encryption with a secure random source, and store it with the encrypted value.',
+  },
   dos: {
     title: 'Some inputs can freeze your app',
     headline: 'Crafted input could take your app offline.',
@@ -235,8 +248,12 @@ export interface ReportIssue {
   why: string;
   file: string | null;
   line: number | null;
-  /** Offending code with anything that looks like a live secret masked. */
+  /** Offending code with anything that looks like a live secret masked: the real file lines ("12| code") when the scanner gave them. */
   snippet: string | null;
+  /** What could happen, as the scanner wrote it for this code (or stock text for its kind); null when there is none. */
+  impact: string | null;
+  /** The scanner quoted code that is not in the file: the finding needs a look by hand. */
+  quoteNotFound: boolean;
   /** The scanner's own name for the issue, for the technical details. */
   technicalName: string;
   finding: any;
@@ -354,7 +371,7 @@ function joinList(items: string[]): string {
 }
 
 function getSnippet(finding: any): string | null {
-  const raw = finding?.evidence?.[0]?.snippet || finding?.snippet || finding?.code;
+  const raw = getFindingCode(finding);
   if (!raw || typeof raw !== 'string' || !raw.trim()) return null;
   // Trim shared indentation and blank edges so the proof reads cleanly.
   const lines = raw.replace(/\t/g, '  ').split('\n');
@@ -421,6 +438,8 @@ export function buildIssues(findings: any[]): ReportIssue[] {
       file: finding.primaryLocation?.file || finding.file || null,
       line,
       snippet: getSnippet(finding),
+      impact: maskSecrets(getRealWorldScenario(finding)) || null,
+      quoteNotFound: finding.quoteNotFound === true,
       technicalName,
       finding,
     };
@@ -487,13 +506,17 @@ export function buildRiskStory(issues: ReportIssue[]): RiskStory | null {
   if (!issues.length) return null;
   const urgent = issues.filter(i => i.tier !== 'look');
   const pool = urgent.length ? urgent : issues;
-  const groups = groupIssues(pool).slice(0, MAX_STORY_GROUPS);
+  // Each line comes from the issue's own text: our plain text for its kind, or else the impact the
+  // scanner wrote for it. An issue with neither is left out of the story rather than guessed at.
+  const sentence = (g: IssueGroup): string => {
+    if (g.key) return capitalize(PLAIN_ISSUES[g.key].risk);
+    const own = g.issues.map(i => i.impact).find(Boolean);
+    return own ? capitalize(firstSentence(own).replace(/[.!?…]+$/, '')) : '';
+  };
+  const groups = groupIssues(pool).filter(g => sentence(g)).slice(0, MAX_STORY_GROUPS);
+  if (!groups.length) return null;
   const covered = groups.reduce((n, g) => n + g.issues.length, 0);
   const more = issues.length - covered;
-
-  const sentence = (g: IssueGroup) => g.key
-    ? capitalize(PLAIN_ISSUES[g.key].risk)
-    : `"${g.issues[0].technicalName}" could let someone get around your app's protections`;
 
   const assets = new Set<Asset>();
   groups.forEach(g => groupAssets(g).forEach(a => assets.add(a)));
@@ -585,11 +608,31 @@ function indent(text: string, pad: string): string {
   return text.split('\n').map(l => (l ? pad + l : l)).join('\n');
 }
 
-function codeLines(snippet: string | null, maxLines = 3): string | null {
+const NUMBERED_LINE = /^(\d+)\| ?/;
+
+/**
+ * Up to maxLines of the issue's code for the fix prompt. When the snippet is real numbered file
+ * lines ("12| code"), the lines around the flagged line are taken, so the spot itself is always in.
+ */
+function codeLines(snippet: string | null, maxLines = 3, line: number | null = null): string | null {
   if (!snippet) return null;
   const lines = snippet.split('\n');
-  const shown = lines.slice(0, maxLines).join('\n');
-  return lines.length > maxLines ? `${shown}\n…` : shown;
+  let start = 0;
+  if (line && lines.every(l => NUMBERED_LINE.test(l))) {
+    const at = lines.findIndex(l => Number(l.match(NUMBERED_LINE)![1]) === line);
+    if (at >= 0) start = Math.max(0, Math.min(at - Math.floor((maxLines - 1) / 2), lines.length - maxLines));
+  }
+  const shown = lines.slice(start, start + maxLines);
+  return `${start > 0 ? '…\n' : ''}${shown.join('\n')}${start + maxLines < lines.length ? '\n…' : ''}`;
+}
+
+/** The flagged line's code, without its line number, for one-line mentions. */
+function flaggedLine(issue: ReportIssue): string | null {
+  if (!issue.snippet) return null;
+  const lines = issue.snippet.split('\n');
+  const own = issue.line ? lines.find(l => Number(l.match(NUMBERED_LINE)?.[1]) === issue.line) : undefined;
+  const pick = own ?? lines.find(l => l.replace(NUMBERED_LINE, '').trim());
+  return pick ? pick.replace(NUMBERED_LINE, '').trim() || null : null;
 }
 
 function locationLabel(issue: ReportIssue, kind: ScanKind): string {
@@ -602,13 +645,14 @@ function renderItem(item: FixItem, index: number, kind: ScanKind): string {
   if (item.issues.length === 1) {
     const issue = item.issues[0];
     out.push(`   File: ${locationLabel(issue, kind)}`);
-    const code = codeLines(issue.snippet);
+    const code = codeLines(issue.snippet, 3, issue.line);
     if (code) out.push('   Current code:', indent(code, '     '));
+    if (issue.quoteNotFound) out.push(`   Note: ${QUOTE_NOT_FOUND_NOTE}`);
   } else {
     out.push('   Same problem in these places:');
     for (const issue of item.issues) {
-      const first = issue.snippet ? issue.snippet.split('\n').find(l => l.trim())?.trim() : null;
-      out.push(`   - ${locationLabel(issue, kind)}${first ? `: ${first}` : ''}`);
+      const first = flaggedLine(issue);
+      out.push(`   - ${locationLabel(issue, kind)}${first ? `: ${first}` : ''}${issue.quoteNotFound ? ' (check this one by hand: its quoted code was not found in the file)' : ''}`);
     }
   }
   out.push(`   Change: ${indent(item.change, '   ').trimStart()}`);
@@ -623,6 +667,9 @@ function renderPart(items: FixItem[], part: number, parts: number, kind: ScanKin
     "Don't refactor, rename, restyle or touch unrelated code.",
     'Line numbers are from before your edits; use the quoted code to find each spot.',
   ];
+  if (items.some(item => item.issues.some(i => i.snippet && NUMBERED_LINE.test(i.snippet)))) {
+    head.push('In "Current code", the number before "|" is the line number, not part of the code.');
+  }
   if (parts > 1) head.push(`This is part ${part} of ${parts}. Do only these fixes now; I'll send the rest after.`);
   if (kind === 'pr') head.push('These issues are in the changes on my current branch.');
   if (kind === 'paste') head.push('The quoted code comes from a snippet I had checked; find these lines in my project.');
@@ -795,7 +842,9 @@ export function buildReportMarkdown(model: ReportModel, targetName: string, gene
       const loc = issue.file ? `${issue.file}${issue.line ? `:${issue.line}` : ''}` : null;
       if (loc) lines.push(`\`${loc}\`  `);
       if (issue.why) lines.push(issue.why);
-      if (issue.snippet) lines.push('', fence(issue.snippet));
+      if (issue.impact && issue.impact !== issue.why) lines.push('', `**What could happen:** ${issue.impact}`);
+      if (issue.quoteNotFound) lines.push('', `> **Note:** ${QUOTE_NOT_FOUND_NOTE}`);
+      if (issue.snippet) lines.push('', fence(issue.snippet, fenceLanguageForFile(issue.file)));
       const cwes = Array.isArray(issue.finding.cwes) && issue.finding.cwes.length ? ` · ${issue.finding.cwes.join(', ')}` : '';
       lines.push('', `<sub>Technical: ${issue.technicalName}${cwes}</sub>`, '');
     }

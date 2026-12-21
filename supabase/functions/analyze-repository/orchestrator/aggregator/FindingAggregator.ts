@@ -1,15 +1,13 @@
 import type { CheckpointResult, CheckpointFinding, CheckpointEvidence } from "../../services/CheckpointRunner.ts";
 import type { AggregatedFinding } from "./types.ts";
 import type { VulnerabilityClass } from "../types/VulnerabilityClass.ts";
+import { BROAD_CWES, preciseCwes } from "../../services/FindingText.ts";
 
 /** "cwe-209", "CWE-209", "209" -> "CWE-209" (or null). */
 function normalizeCwe(raw: unknown): string | null {
   const m = String(raw ?? "").match(/(\d+)/);
   return m ? `CWE-${m[1]}` : null;
 }
-
-/** Broad CWEs that many unrelated problems share: never a reason on their own to merge two findings. */
-const BROAD_CWES = new Set(["CWE-20", "CWE-16", "CWE-200", "CWE-284", "CWE-664", "CWE-693", "CWE-707", "CWE-710"]);
 
 /** A CWE that names one kind of bug: the finding is that kind, whatever class the model picked. */
 const CLASS_FROM_SPECIFIC_CWE: Record<string, string> = {
@@ -306,8 +304,11 @@ export class FindingAggregator {
         primaryLocation: canonicalFinding.primaryLocation,
         severity: maxSeverity,
         confidence: maxConfidence,
-        cwes: Array.from(cwes),
+        cwes: preciseCwes(Array.from(cwes)),
         description: canonicalFinding.description,
+        ...(canonicalFinding.impact ? { impact: canonicalFinding.impact } : {}),
+        ...(canonicalFinding.codeExcerpt ? { codeExcerpt: canonicalFinding.codeExcerpt } : {}),
+        ...(canonicalFinding.quoteNotFound ? { quoteNotFound: true } : {}),
         suggestion: canonicalFinding.suggestion,
         evidence: Array.from(uniqueEvidence.values()),
         contributingCheckpoints: Array.from(contributingCheckpoints),

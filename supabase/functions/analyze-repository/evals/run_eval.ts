@@ -78,17 +78,25 @@ async function main() {
     }
   }
 
+  // Report wording: not part of "passed", so scores stay comparable with earlier runs.
+  const textLines = reports.flatMap((r) => r.scenarioResults.flatMap((s) => (s.textIssues ?? []).map((t) => `  ${s.scenarioId.padEnd(16)} ${t}`)));
+  if (textLines.length > 0) {
+    console.log("\n─── Report wording issues ──────────────────────────\n");
+    textLines.forEach((l) => console.log(l));
+  }
+
   console.log("\n─── Score per check ────────────────────────────────\n");
-  console.log("  check            spec  scenarios  passed  verdict%  FP  FN  errors");
-  let total = 0, passed = 0, verdicts = 0, fp = 0, fn = 0, errors = 0;
+  console.log("  check            spec  scenarios  passed  verdict%  FP  FN  errors  text");
+  let total = 0, passed = 0, verdicts = 0, fp = 0, fn = 0, errors = 0, text = 0;
   for (const r of reports) {
     const m = r.metrics;
     const errs = r.scenarioResults.filter((s) => s.error).length;
     total += m.totalScenarios; passed += m.passedScenarios; fp += m.totalFalsePositives; fn += m.totalFalseNegatives; errors += errs;
+    text += m.totalTextIssues ?? 0;
     verdicts += r.scenarioResults.filter((s) => s.verdictMatch).length;
-    console.log(`  ${r.datasetId.padEnd(16)} ${String((r as any).specVersion).padEnd(5)} ${String(m.totalScenarios).padStart(9)}  ${String(m.passedScenarios).padStart(6)}  ${m.verdictAccuracy.toFixed(0).padStart(7)}%  ${String(m.totalFalsePositives).padStart(2)}  ${String(m.totalFalseNegatives).padStart(2)}  ${String(errs).padStart(6)}`);
+    console.log(`  ${r.datasetId.padEnd(16)} ${String((r as any).specVersion).padEnd(5)} ${String(m.totalScenarios).padStart(9)}  ${String(m.passedScenarios).padStart(6)}  ${m.verdictAccuracy.toFixed(0).padStart(7)}%  ${String(m.totalFalsePositives).padStart(2)}  ${String(m.totalFalseNegatives).padStart(2)}  ${String(errs).padStart(6)}  ${String(m.totalTextIssues ?? 0).padStart(4)}`);
   }
-  console.log(`  ${"TOTAL".padEnd(22)} ${String(total).padStart(9)}  ${String(passed).padStart(6)}  ${(total ? (verdicts / total) * 100 : 0).toFixed(0).padStart(7)}%  ${String(fp).padStart(2)}  ${String(fn).padStart(2)}  ${String(errors).padStart(6)}`);
+  console.log(`  ${"TOTAL".padEnd(22)} ${String(total).padStart(9)}  ${String(passed).padStart(6)}  ${(total ? (verdicts / total) * 100 : 0).toFixed(0).padStart(7)}%  ${String(fp).padStart(2)}  ${String(fn).padStart(2)}  ${String(errors).padStart(6)}  ${String(text).padStart(4)}`);
 
   if (out) {
     await Deno.writeTextFile(out, JSON.stringify({ model, provider: providerName, framework: FRAMEWORK_VERSION, reports }, null, 2));

@@ -57,7 +57,9 @@ Every finding has:
 - **vulnerabilityClass**: exactly one value from the allowed list. Never invent a class.
 - **primaryLocation**: the file and line of the root cause, meaning the dangerous operation or decision, not the line where input is first read.
 - **description**: what is wrong and the concrete risk (what an attacker can do).
-- **suggestion**: a concrete, implementable fix. Generic advice such as "follow best practices" is not acceptable.
+- **impact**: one or two plain sentences on what could happen if this flaw in this code is exploited: who could do it, what they need (for example a copy of the database or a logged-in account) and which data or action is at risk. Describe only what this code allows; never a generic attack it does not allow.
+- **cwes**: the CWE that names this flaw most precisely; add a second only when the flaw really is two weaknesses. Never add a broad parent next to a precise one (CWE-330 next to CWE-323 or CWE-338, CWE-200 next to CWE-209).
+- **suggestion**: a concrete, implementable fix for this code. Check the code first: say in a few words what is already in place, then list only the changes that are missing. A step the code already takes is not part of the fix, not even as "keep doing X" or "X or Y": write that it is already done (for example "encrypt() already returns the nonce and decrypt() reads it back"). Generic advice such as "follow best practices" is not acceptable.
 - **evidence**: at least one entry with file, line, snippet and an explanation of why it proves the issue.
 
 ## Severity
