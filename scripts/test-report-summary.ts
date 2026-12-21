@@ -1,0 +1,186 @@
+/**
+ * Report summary: verdict text, plain issues, one combined story, one fix prompt.
+ */
+import assert from 'assert';
+import {
+  buildIssues,
+  buildReportModel,
+  buildRiskStory,
+  buildFixPlan,
+  buildReportMarkdown,
+  maskSecrets,
+  getScanKind,
+  makeGithubFileLink,
+  MAX_FIXES_PER_PART,
+} from '../src/lib/reportSummary';
+
+let passed = 0;
+function test(name: string, fn: () => void) {
+  try {
+    fn();
+    passed++;
+    console.log(`  [PASS] ${name}`);
+  } catch (err: any) {
+    console.error(`  [FAIL] ${name}\n         ${err.message}`);
+    process.exit(1);
+  }
+}
+
+const f = (o: any) => ({ category: 'security', ...o });
+// Built from parts so push protection doesn't treat the test as a leaked key.
+const LIVE_KEY = ['sk', 'live', '51HxQ2bL9pZk3mT8vW4yR6nJ'].join('_');
+
+const secret = f({
+  title: 'Hardcoded Stripe key', description: 'A live Stripe secret key is in browser code. It ships to every visitor.',
+  cwes: ['CWE-798'], severity: 'critical', primaryLocation: { file: 'src/lib/payments.ts', line: 4 },
+  evidence: [{ snippet: `    const stripe = new Stripe("${LIVE_KEY}");` }],
+  suggestion: 'Move Stripe calls that need the secret key into a server route and read it from process.env.STRIPE_SECRET_KEY.',
+});
+const idor = f({
+  title: 'Missing ownership check', description: 'The order is fetched by id with no check that it belongs to the caller.',
+  cwes: ['CWE-639'], severity: 'critical', primaryLocation: { file: 'app/api/orders/[id]/route.ts', line: 12 },
+  evidence: [{ snippet: 'const order = await db.order.findUnique({ where: { id: params.id } });' }],
+});
+const xss = f({
+  title: 'Unsafe HTML', description: 'Bios are rendered as raw HTML.', cwes: ['CWE-79'], severity: 'warning',
+  primaryLocation: { file: 'components/ProfileCard.tsx', line: 28 },
+  evidence: [{ snippet: '<div dangerouslySetInnerHTML={{ __html: user.bio }} />' }],
+});
+const dos = f({ title: 'ReDoS', description: 'Catastrophic regex.', cwes: ['CWE-1333'], severity: 'warning', primaryLocation: { file: 'src/validate.ts', line: 3 } });
+const quality = { category: 'quality', rule: 'QUA-008', title: 'Deep nesting', description: 'Too deep.', file: 'src/a.ts', line: 9 };
+
+console.log('\n=== REPORT SUMMARY ===\n');
+
+test('issues are numbered by urgency, with plain titles, and exclude quality notes', () => {
+  const issues = buildIssues([xss, quality, secret, idor]);
+  assert.strictEqual(issues.length, 3);
+  assert.deepStrictEqual(issues.map(i => i.tier), ['now', 'now', 'soon']);
+  assert.deepStrictEqual(issues.map(i => i.n), [1, 2, 3]);
+  assert.strictEqual(issues[2].title, 'User content can run code in browsers');
+  assert.strictEqual(issues.find(i => i.key === 'secret')!.why, 'A live Stripe secret key is in browser code.');
+});
+
+test('live keys never reach the screen or the fix prompt', () => {
+  const issues = buildIssues([secret]);
+  assert(!issues[0].snippet!.includes(LIVE_KEY), 'snippet must be masked');
+  assert(issues[0].snippet!.startsWith('const stripe'), 'shared indentation is trimmed');
+  const prompt = buildFixPlan(issues, 'pr')!.parts[0];
+  assert(!prompt.includes(LIVE_KEY), 'prompt must be masked');
+  assert(maskSecrets('AKIAABCDEFGHIJKLMNOP').includes('••••'), 'AWS key masked');
+  assert.strictEqual(maskSecrets('const x = 1;'), 'const x = 1;', 'ordinary code unchanged');
+});
+
+test('issues that put the same thing at risk are told as one chain', () => {
+  const story = buildRiskStory(buildIssues([secret, idor, xss]))!;
+  assert.strictEqual(story.mode, 'linked');
+  assert.strictEqual(story.lines.length, 3);
+  assert(story.lines.every(l => /\[\d\]\.$/.test(l)), 'every sentence cites its issue');
+  assert(story.lines.slice(1).some(l => l.startsWith('The same person')), 'later steps continue the chain');
+  assert(/money taken/.test(story.bottomLine!) && /accounts taken over/.test(story.bottomLine!));
+});
+
+test('unrelated issues are listed as separate risks, not forced into one story', () => {
+  const story = buildRiskStory(buildIssues([secret, dos]))!;
+  assert.strictEqual(story.mode, 'separate');
+  assert(/separate problems/.test(story.intro!));
+});
+
+test('the story covers at most 3 kinds of problem and counts the rest', () => {
+  const extra = [
+    f({ cwes: ['CWE-89'], severity: 'critical', description: 'd', primaryLocation: { file: 'a.ts', line: 1 } }),
+    f({ cwes: ['CWE-918'], severity: 'critical', description: 'd', primaryLocation: { file: 'b.ts', line: 1 } }),
+  ];
+  const story = buildRiskStory(buildIssues([secret, idor, xss, ...extra]))!;
+  assert.strictEqual(story.lines.length, 3);
+  assert.strictEqual(story.more, 2);
+});
+
+test('one issue gives a one-line story', () => {
+  const story = buildRiskStory(buildIssues([idor]))!;
+  assert.strictEqual(story.mode, 'single');
+  assert.strictEqual(story.lines.length, 1);
+});
+
+test('fix prompt: one part for a small scan, with scope, anchors and checks', () => {
+  const plan = buildFixPlan(buildIssues([secret, idor, xss]), 'pr')!;
+  assert.strictEqual(plan.parts.length, 1);
+  const p = plan.parts[0];
+  assert(p.startsWith('Fix 3 security issues in this project. Make ONLY the changes below.'));
+  assert(p.includes('Line numbers are from before your edits'));
+  assert(p.includes('These issues are in the changes on my current branch.'));
+  assert(p.includes('File: app/api/orders/[id]/route.ts (line 12)'));
+  assert((p.match(/Done when:/g) || []).length === 3);
+  assert(p.includes("If a fix needs a decision I haven't given you, stop and ask me."));
+  assert.strictEqual(plan.humanSteps.length, 1, 'a leaked key needs a human step');
+  assert(/src\/lib\/payments\.ts/.test(plan.humanSteps[0]));
+});
+
+test('the same problem in many places becomes one fix', () => {
+  const many = Array.from({ length: 4 }, (_, i) => f({ ...idor, primaryLocation: { file: `app/api/r${i}.ts`, line: 5 + i } }));
+  const p = buildFixPlan(buildIssues(many), 'project')!.parts;
+  assert.strictEqual(p.length, 1);
+  assert(p[0].startsWith('Fix 1 security issue'));
+  assert(p[0].includes('Same problem in these places:'));
+  assert(p[0].includes('Apply the same fix at each place listed.'));
+});
+
+test('large scans split the fix prompt into parts', () => {
+  const kinds = ['CWE-798', 'CWE-639', 'CWE-79', 'CWE-89', 'CWE-918', 'CWE-78', 'CWE-22'];
+  const many = kinds.map((c, i) => f({ cwes: [c], severity: 'critical', description: 'd', primaryLocation: { file: `src/f${i}.ts`, line: 1 } }));
+  const parts = buildFixPlan(buildIssues(many), 'project')!.parts;
+  assert(parts.length >= 3, `7 fixes in 7 files need 3 parts, got ${parts.length}`);
+  assert(parts[0].includes('This is part 1 of 3'));
+  parts.forEach(p => assert((p.match(/^\d+\) /gm) || []).length <= MAX_FIXES_PER_PART));
+});
+
+test('verdict text: PR fail, clean pass, partial check, paste caveat', () => {
+  const report = { checkpoints: [
+    { checkpointName: 'Secrets', status: 'completed' },
+    { checkpointName: 'Authentication', status: 'completed' },
+  ] };
+  const fail = buildReportModel(report, [secret, idor, xss], 'FAIL', { kind: 'pr' });
+  assert.strictEqual(fail.badge, "Don't merge yet");
+  assert.strictEqual(fail.headline, "Signed-in users can reach other users' data.", 'headline comes from issue 1');
+  assert.deepStrictEqual(fail.counts, { now: 2, soon: 1, look: 0, files: 3 });
+
+  const pass = buildReportModel(report, [quality], 'PASS', { kind: 'project' });
+  assert.strictEqual(pass.badge, 'Safe to ship');
+  assert.strictEqual(pass.story, null);
+  assert.strictEqual(pass.fix, null);
+  assert.strictEqual(pass.otherNotes.length, 1);
+  assert.deepStrictEqual(pass.checkedAreas, ['Secrets', 'Authentication']);
+
+  const partial = buildReportModel({ checkpoints: [...report.checkpoints, { checkpointName: 'Sessions', status: 'error' }] }, [], 'NOT_VERIFIED', { kind: 'upload' });
+  assert.strictEqual(partial.badge, "Couldn't fully check");
+  assert.strictEqual(partial.headline, "1 of 3 checks couldn't run. Nothing found in the rest.");
+  assert.deepStrictEqual(partial.checkedAreas, ['Secrets', 'Authentication']);
+
+  const paste = buildReportModel({}, [idor], 'FAIL', { kind: 'paste' });
+  assert(paste.caveat && /only saw this code/.test(paste.caveat));
+  assert(paste.fix!.parts[0].includes('find these lines in my project'));
+});
+
+test('scan kind and GitHub links', () => {
+  assert.strictEqual(getScanKind({ scope: 'project' }, 'github'), 'project');
+  assert.strictEqual(getScanKind({}, 'gitlab'), 'pr');
+  assert.strictEqual(getScanKind({ repository: { name: 'paste_snippet' } }), 'paste');
+  assert.strictEqual(getScanKind({}, 'upload'), 'upload');
+  const link = makeGithubFileLink('acme', 'shop', 'abc1234')!;
+  assert.strictEqual(link('app/api/orders/[id]/route.ts', 12), 'https://github.com/acme/shop/blob/abc1234/app/api/orders/%5Bid%5D/route.ts#L12');
+  assert.strictEqual(makeGithubFileLink('acme', 'shop', 'not-a-sha'), undefined);
+});
+
+test('markdown export follows the same four blocks', () => {
+  const model = buildReportModel({}, [secret, idor, xss, quality], 'FAIL', { kind: 'pr', scopeLabel: 'PR #42 "Add checkout"' });
+  const md = buildReportMarkdown(model, 'acme/shop', '2026-12-21T10:00:00Z');
+  const order = ['# Cody security report', '## Issues', '## What could happen', '## Fix prompt', '## Do this yourself', '## Other notes (1)'];
+  let at = -1;
+  for (const h of order) {
+    const i = md.indexOf(h);
+    assert(i > at, `${h} missing or out of order`);
+    at = i;
+  }
+  assert(!md.includes(LIVE_KEY));
+});
+
+console.log(`\n  ${passed} report summary tests passed\n`);

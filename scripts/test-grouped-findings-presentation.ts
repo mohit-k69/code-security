@@ -183,50 +183,30 @@ async function runAllTests() {
     assert.strictEqual(groups[3].category, 'style');    // Style
   });
 
-  // Test 7: Reusable GroupedFindingsList component contract verification
-  await runTest('7. GroupedFindingsList.tsx provides category headers with always-visible individual occurrences and expandable details', () => {
-    const listPath = path.resolve('src/components/common/GroupedFindingsList.tsx');
-    const listCode = fs.readFileSync(listPath, 'utf8');
-
-    // Verify groupFindingsByRule is invoked
-    assert(listCode.includes('groupFindingsByRule(findings'), 'GroupedFindingsList must group findings by rule');
-
-    // Verify category header rendering
-    assert(listCode.includes('groups.map((group: FindingGroup'), 'Must map over groups');
-    assert(listCode.includes('group.rule'), 'Must display group rule');
-    assert(listCode.includes('group.totalOccurrences'), 'Must display occurrences count badge');
-    assert(listCode.includes('CIRCLED_NUMBERS'), 'Must use sequential category numbering (①, ②, etc.)');
-
-    // Verify individual occurrences are mapped and rendered visible by default under each category
-    assert(listCode.includes('group.findings.map((finding: any, occIdx: number)'), 'Must render all underlying findings inside each category');
-    assert(listCode.includes('occIdx + 1'), 'Underlying findings must be numbered sequentially');
-    assert(listCode.includes('locStr'), 'Must display location for each occurrence');
-    assert(listCode.includes('toggleIssue(issueKey)'), 'Must toggle individual issue on click');
-
-    // Verify expandable details per issue
-    assert(listCode.includes('getCodingAgentPrompt(finding)'), 'Must provide coding agent prompt per finding');
-    assert(listCode.includes('handleCopyPrompt'), 'Must provide prompt copy button per finding');
-
-    // Verify Expand all / Collapse all toggles
-    assert(listCode.includes('toggleExpandAll'), 'Must provide Expand all / Collapse all toggle');
+  // Test 7: Shared ScanReport component: verdict, issues with proof, one story, one fix prompt
+  await runTest('7. ScanReport.tsx renders the verdict, numbered issues with proof, one story and one fix prompt', () => {
+    const code = fs.readFileSync(path.resolve('src/components/report/ScanReport.tsx'), 'utf8');
+    assert(code.includes('function VerdictHeader'), 'Must render the verdict header');
+    assert(code.includes('function IssueCard'), 'Must render one card per issue');
+    assert(code.includes('issue.snippet'), 'Issue cards must show the offending code');
+    assert(code.includes('function StorySection'), 'Must render one combined story');
+    assert(code.includes('function FixSection'), 'Must render one fix prompt');
+    assert(code.includes('Copy just this fix'), 'Must keep a per-issue prompt as a fallback');
+    assert(!code.includes('getCodingAgentPrompt'), 'Per-issue prompts must not be shown by default');
   });
 
-  // Test 8: SecurityReportPanel uses GroupedFindingsList
-  await runTest('8. SecurityReportPanel.tsx delegates finding rendering to shared GroupedFindingsList', () => {
-    const panelPath = path.resolve('src/components/workflows/SecurityReportPanel.tsx');
-    const panelCode = fs.readFileSync(panelPath, 'utf8');
-
-    assert(panelCode.includes('<GroupedFindingsList'), 'SecurityReportPanel must render GroupedFindingsList');
-    assert(panelCode.includes('findings={displayedFindings}'), 'SecurityReportPanel must pass displayedFindings to GroupedFindingsList');
+  // Test 8: SecurityReportPanel uses ScanReport
+  await runTest('8. SecurityReportPanel.tsx renders the shared ScanReport', () => {
+    const panelCode = fs.readFileSync(path.resolve('src/components/workflows/SecurityReportPanel.tsx'), 'utf8');
+    assert(panelCode.includes('<ScanReport'), 'SecurityReportPanel must render ScanReport');
+    assert(panelCode.includes('buildReportModel(report, allFindings, effectiveVerdict'), 'SecurityReportPanel must build the model from every finding and its verdict');
   });
 
-  // Test 9: HistoricalReportView uses GroupedFindingsList
-  await runTest('9. HistoricalReportView.tsx renders Review history findings using shared GroupedFindingsList', () => {
-    const historyViewPath = path.resolve('src/components/analysis/HistoricalReportView.tsx');
-    const historyCode = fs.readFileSync(historyViewPath, 'utf8');
-
-    assert(historyCode.includes('<GroupedFindingsList'), 'HistoricalReportView must render GroupedFindingsList');
-    assert(historyCode.includes('findings={allFindings}'), 'HistoricalReportView must pass allFindings to GroupedFindingsList');
+  // Test 9: HistoricalReportView uses ScanReport
+  await runTest('9. HistoricalReportView.tsx renders Review history with the shared ScanReport', () => {
+    const historyCode = fs.readFileSync(path.resolve('src/components/analysis/HistoricalReportView.tsx'), 'utf8');
+    assert(historyCode.includes('<ScanReport'), 'HistoricalReportView must render ScanReport');
+    assert(historyCode.includes('buildReportModel(report, allFindings'), 'HistoricalReportView must pass allFindings to the model');
   });
 
   console.log('\n==================================================================');

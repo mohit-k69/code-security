@@ -201,7 +201,7 @@ export function getGroupBadge(group: FindingGroup): { label: string; className: 
 }
 
 
-type ImpactKey =
+export type ImpactKey =
   | 'plaintext' | 'predictable' | 'noExpiry' | 'accessControl' | 'cors' | 'infoLeak' | 'enumeration'
   | 'cleartext' | 'clientStorage' | 'jwt' | 'weakHash' | 'sql' | 'xss' | 'traversal' | 'ssrf'
   | 'command' | 'secret' | 'dos';
@@ -274,6 +274,27 @@ function impactKeyFromText(t: string): ImpactKey | undefined {
 }
 
 /**
+ * The kind of security problem a finding is, for its impact text and plain-English summary.
+ * Undefined when neither its CWE ids nor its wording match a known kind.
+ */
+export function getImpactKey(finding: any): ImpactKey | undefined {
+  // 1. The finding's own CWE ids are the most reliable signal: use the first one we have text for.
+  for (const raw of finding.cwes || []) {
+    const id = String(raw).toUpperCase().match(/CWE-(\d+)/)?.[1];
+    const key = id ? CWE_IMPACT_KEY[id] : undefined;
+    if (key) return key;
+  }
+
+  // 2. Otherwise match keywords: first in the finding's label (title, rule, class), then in its
+  //    description. The label goes first because a description often names other topics in passing
+  //    ("leaks file paths and SQL details"). Checker names are not used: one checker covers many topics.
+  const label = [finding.title, finding.rule, finding.vulnerabilityClass]
+    .filter(Boolean).join(' ').toLowerCase();
+  const body = [finding.description, finding.message].filter(Boolean).join(' ').toLowerCase();
+  return impactKeyFromText(label) ?? impactKeyFromText(body);
+}
+
+/**
  * Returns real-world exploitation scenario or maintainability consequence
  */
 export function getRealWorldScenario(finding: any): string {
@@ -306,20 +327,7 @@ export function getRealWorldScenario(finding: any): string {
     return 'Inconsistent code formatting and naming patterns reduce developer velocity and make diff inspection during pull requests noisier.';
   }
 
-  // 1. The finding's own CWE ids are the most reliable signal: use the first one we have text for.
-  for (const raw of finding.cwes || []) {
-    const id = String(raw).toUpperCase().match(/CWE-(\d+)/)?.[1];
-    const key = id ? CWE_IMPACT_KEY[id] : undefined;
-    if (key) return IMPACT_TEXT[key];
-  }
-
-  // 2. Otherwise match keywords: first in the finding's label (title, rule, class), then in its
-  //    description. The label goes first because a description often names other topics in passing
-  //    ("leaks file paths and SQL details"). Checker names are not used: one checker covers many topics.
-  const label = [finding.title, finding.rule, finding.vulnerabilityClass]
-    .filter(Boolean).join(' ').toLowerCase();
-  const body = [finding.description, finding.message].filter(Boolean).join(' ').toLowerCase();
-  const key = impactKeyFromText(label) ?? impactKeyFromText(body);
+  const key = getImpactKey(finding);
   if (key) return IMPACT_TEXT[key];
 
   return 'If exploited in a production environment, this vulnerability could allow an attacker to bypass intended controls, access unauthorized data, or disrupt application operations depending on how this code path is exposed.';
@@ -382,54 +390,6 @@ export function getFindingDisplayTitle(finding: any): string {
   }
 
   return rawTitle;
-}
-
-/**
- * Builds a structured, actionable prompt for an AI coding agent tailored by category.
- */
-export function getCodingAgentPrompt(finding: any): string {
-  const file = finding.primaryLocation?.file || finding.file || 'source file';
-  const lineNum = finding.primaryLocation?.line || finding.line;
-  const locationText = [
-    `File: ${file}`,
-    lineNum ? `Line: ${lineNum}` : null
-  ].filter(Boolean).join('\n');
-
-  const cat = finding.category || getCategoryFromRule(finding.rule);
-  const title = getCleanIssueName(finding);
-  const description = finding.description || finding.message || 'Issue detected in source code.';
-  const scenario = getRealWorldScenario(finding);
-  const snippet = finding.evidence?.[0]?.snippet || finding.snippet || finding.code;
-  const suggestion = finding.suggestion || finding.remediation || 'Refactor code to resolve this issue.';
-
-  let taskText = 'TASK\nFix the identified security vulnerability.';
-  let impactHeader = 'EXPLOIT SCENARIO';
-  if (cat === 'quality') {
-    taskText = 'TASK\nRefactor code to resolve the identified maintainability and readability issue.';
-    impactHeader = 'MAINTAINABILITY IMPACT';
-  } else if (cat === 'performance') {
-    taskText = 'TASK\nOptimize code to resolve the identified performance bottleneck.';
-    impactHeader = 'PERFORMANCE IMPACT';
-  } else if (cat === 'bestPractices') {
-    taskText = 'TASK\nRefactor code according to software engineering best practices.';
-    impactHeader = 'ENGINEERING RECOMMENDATION';
-  } else if (cat === 'style') {
-    taskText = 'TASK\nFormat code to maintain consistent style and formatting conventions.';
-    impactHeader = 'STYLE CONSISTENCY';
-  }
-
-  const sections: string[] = [
-    taskText,
-    `LOCATION\n${locationText}`,
-    `ISSUE\n${title}\n\n${description}`,
-    scenario ? `${impactHeader}\n${scenario}` : '',
-    snippet ? `CURRENT CODE\n${snippet}` : '',
-    `REQUIRED FIX\n${suggestion}`,
-    `REQUIREMENTS\n- Preserve existing application behavior.\n- Modify only what is necessary to address the issue.\n- Do not introduce new bugs or regressions.\n- Follow the existing project's coding patterns.\n- Do not modify unrelated files.`,
-    `VALIDATION\n- Verify the issue is resolved.\n- Verify the application builds and tests pass.\n- Verify existing functionality is preserved.`
-  ].filter(Boolean);
-
-  return sections.join('\n\n');
 }
 
 /** A check that ran but did not finish (provider error, rate limit, unreadable answer). */

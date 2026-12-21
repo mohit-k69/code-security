@@ -10,8 +10,9 @@ import {
   Layers
 } from 'lucide-react';
 import type { ReviewedItem } from '../../lib/reviewsService';
-import { GroupedFindingsList } from '../common/GroupedFindingsList';
-import { getFailedChecks, getPasteVerdict, describeFailedChecks } from '../../lib/findingsGrouping';
+import { ScanReport } from '../report/ScanReport';
+import { getFailedChecks, getPasteVerdict } from '../../lib/findingsGrouping';
+import { buildReportModel, getScanKind, makeGithubFileLink } from '../../lib/reportSummary';
 
 interface HistoricalReportViewProps {
   key?: React.Key;
@@ -110,7 +111,6 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
   let effectiveVerdict: 'PASS' | 'FAIL' | 'NOT_VERIFIED' | string = review.verdict || report?.verdict || 'PASS';
   // Checks that errored: their part of the review is missing, so "nothing found" is not a pass.
   const failedChecks = getFailedChecks(report);
-  const failedChecksNote = describeFailedChecks(failedChecks);
   if (isPasteReview) {
     effectiveVerdict = getPasteVerdict(totalFindings, failedChecks);
   } else if (review.verdict) {
@@ -253,6 +253,15 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
     );
   };
 
+  const normalizedVerdict: 'PASS' | 'FAIL' | 'NOT_VERIFIED' =
+    effectiveVerdict === 'PASS' || effectiveVerdict === 'FAIL' ? effectiveVerdict : 'NOT_VERIFIED';
+  const reportModel = buildReportModel(report, allFindings, normalizedVerdict, {
+    kind: isPasteReview ? 'paste' : getScanKind(report, reviewType),
+    // The summary bar above already names the PR or file.
+    scopeLabel: null,
+    fileLink: reviewType === 'github' ? makeGithubFileLink(repoOwner, repoName, commitSha) : undefined,
+  });
+
   return (
     <div className="flex-1 flex flex-col min-w-0 bg-white overflow-y-auto custom-scrollbar">
       <div className="w-full max-w-5xl px-3.5 sm:px-6 md:px-8 pt-4 pb-12 space-y-4 text-left">
@@ -340,26 +349,10 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
           </div>
         </div>
 
-        {failedChecksNote && (
-          <div
-            role="status"
-            data-testid="failed-checks-note"
-            className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 text-left"
-          >
-            <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-600" />
-            <span>{failedChecksNote}</span>
-          </div>
-        )}
-
-        {/* 3. Security Findings List */}
-        {totalFindings > 0 && (
-          <div className="pt-2 text-left">
-            <GroupedFindingsList
-              findings={allFindings}
-              title="Security Findings"
-            />
-          </div>
-        )}
+        {/* 3. Results: verdict, issues with proof, what could happen, fix prompt */}
+        <div className="pt-2 text-left" data-testid="history-scan-report">
+          <ScanReport model={reportModel} />
+        </div>
       </div>
     </div>
   );

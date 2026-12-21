@@ -1,5 +1,6 @@
 import assert from 'assert';
-import { getRealWorldScenario, getFindingDisplayTitle, getCleanIssueName, getCodingAgentPrompt, generateRemediationMarkdown } from '../src/components/workflows/SecurityReportPanel';
+import { getRealWorldScenario, getFindingDisplayTitle, getCleanIssueName, generateRemediationMarkdown } from '../src/components/workflows/SecurityReportPanel';
+import { buildIssues, buildSingleFixPrompt } from '../src/lib/reportSummary';
 
 console.log('=== RUNNING HISTORICAL REVIEWS TEST SUITE ===');
 
@@ -53,11 +54,11 @@ console.log('[PASS] Display title & Clean name formatted accurately');
 
 // Test 3: Coding Agent Prompts
 console.log('\n--- Test 3: Coding agent prompts preservation ---');
-const prompt = getCodingAgentPrompt(hardcodedApiKeyFinding);
-assert(prompt.includes('SECRET_EXPOSURE'), 'Prompt should include issue name');
-assert(prompt.includes('src/config.js'), 'Prompt should include file name');
-assert(prompt.includes('TASK'), 'Prompt should include TASK section');
-assert(prompt.includes('REQUIREMENTS'), 'Prompt should include REQUIREMENTS');
+const prompt = buildSingleFixPrompt(buildIssues([hardcodedApiKeyFinding])[0], 'pr');
+assert(prompt.includes('Move the secret key out of the code'), 'Prompt should name the fix');
+assert(prompt.includes('src/config.js (line 10)'), 'Prompt should include file and line');
+assert(prompt.includes('Make ONLY the changes below'), 'Prompt should scope the change');
+assert(prompt.includes('Rules'), 'Prompt should include the rules');
 console.log('[PASS] Coding agent prompt generated properly');
 
 // Test 4: Remediation Markdown Generation
@@ -71,11 +72,13 @@ const mdDoc = generateRemediationMarkdown(sampleReport, [
   { ...hardcodedApiKeyFinding, _severityLabel: 'CRITICAL' },
   { ...sqlInjectionFinding, _severityLabel: 'HIGH' }
 ]);
-assert(mdDoc.includes('# Security Vulnerability Remediation Guide'), 'Markdown title missing');
+assert(mdDoc.includes('# Cody security report'), 'Markdown title missing');
 assert(mdDoc.includes('demo-service'), 'Repo name missing from markdown');
-assert(mdDoc.includes('CRITICAL'), 'CRITICAL missing from markdown');
-assert(mdDoc.includes('HIGH'), 'HIGH missing from markdown');
+assert(mdDoc.includes('[Fix now]'), 'Severity missing from markdown');
+assert(mdDoc.includes('Security issues: 2 (2 fix now)'), 'Counts missing from markdown');
 assert(mdDoc.includes('CWE-798'), 'CWE missing from markdown');
+assert(mdDoc.includes('## What could happen'), 'Story missing from markdown');
+assert(mdDoc.includes('## Fix prompt'), 'Fix prompt missing from markdown');
 console.log('[PASS] Markdown report generated with all findings and metadata');
 
 // Test 5: Severity ranking logic

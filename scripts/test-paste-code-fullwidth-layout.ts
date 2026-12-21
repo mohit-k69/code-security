@@ -210,11 +210,10 @@ async function runAllTests() {
   });
 
   // 16. Existing report grouping remains unchanged
-  await runTest('16. Grouped findings component and hierarchy remain intact', () => {
-    const groupedListPath = path.resolve('src/components/common/GroupedFindingsList.tsx');
-    const groupedCode = fs.readFileSync(groupedListPath, 'utf8');
-    assert(groupedCode.includes('CIRCLED_NUMBERS'), 'Category numbering intact');
-    assert(groupedCode.includes('groupFindingsByRule'), 'Rule grouping intact');
+  await runTest('16. Results report component remains intact', () => {
+    const reportCode = fs.readFileSync(path.resolve('src/components/report/ScanReport.tsx'), 'utf8');
+    assert(reportCode.includes('export function ScanReport'), 'ScanReport component exists');
+    assert(reportCode.includes('Issues found'), 'Numbered issue list intact');
   });
 
   // 17. Responsive behavior remains functional
