@@ -62,9 +62,16 @@ Deno.test("CheckpointRunner - valid single CWE -> preserved", async () => {
 });
 
 Deno.test("CheckpointRunner - valid multiple CWEs -> preserved", async () => {
-  const runner = new CheckpointRunner(new MockProvider(createMockResponse(`"cwes": ["CWE-798", "CWE-20"],`)));
+  const runner = new CheckpointRunner(new MockProvider(createMockResponse(`"cwes": ["CWE-798", "CWE-321"],`)));
   const result = await runner.run(mockContext, "framework", mockSpec);
-  assertEquals(result.findings[0].cwes, ["CWE-798", "CWE-20"]);
+  assertEquals(result.findings[0].cwes, ["CWE-798", "CWE-321"]);
+});
+
+Deno.test("CheckpointRunner - broad CWE next to a precise one -> dropped; alone -> kept", async () => {
+  const both = new CheckpointRunner(new MockProvider(createMockResponse(`"cwes": ["CWE-798", "CWE-20"],`)));
+  assertEquals((await both.run(mockContext, "framework", mockSpec)).findings[0].cwes, ["CWE-798"]);
+  const alone = new CheckpointRunner(new MockProvider(createMockResponse(`"cwes": ["CWE-20"],`)));
+  assertEquals((await alone.run(mockContext, "framework", mockSpec)).findings[0].cwes, ["CWE-20"]);
 });
 
 Deno.test("CheckpointRunner - missing cwes -> normalized to []", async () => {
@@ -74,9 +81,9 @@ Deno.test("CheckpointRunner - missing cwes -> normalized to []", async () => {
 });
 
 Deno.test("CheckpointRunner - malformed/non-string CWE entries -> ignored", async () => {
-  const runner = new CheckpointRunner(new MockProvider(createMockResponse(`"cwes": ["CWE-798", 123, null, "CWE-20"],`)));
+  const runner = new CheckpointRunner(new MockProvider(createMockResponse(`"cwes": ["CWE-798", 123, null, "CWE-321"],`)));
   const result = await runner.run(mockContext, "framework", mockSpec);
-  assertEquals(result.findings[0].cwes, ["CWE-798", "CWE-20"]);
+  assertEquals(result.findings[0].cwes, ["CWE-798", "CWE-321"]);
 });
 
 Deno.test("CheckpointRunner - existing findings without a reliable CWE -> still valid", async () => {
