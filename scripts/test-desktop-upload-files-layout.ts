@@ -101,7 +101,9 @@ async function runAllTests() {
   // 4. Left and right panels fill available desktop viewport height
   await runTest('4. Both panels fill the available desktop viewport height (lg:h-full lg:flex-col)', () => {
     assert(appTsx.includes('lg:h-full lg:flex-col'), 'Left pane specifies lg:h-full lg:flex-col');
-    assert(appTsx.includes('isUploadMode ? \'h-full flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar\''),
+    assert(appTsx.includes('const isSplitPaneMode = isUploadMode || isRepoScanActive;'),
+      'Upload Files is a split-pane mode');
+    assert(appTsx.includes('isSplitPaneMode ? \'h-full flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar\''),
       'Left pane provides dedicated internal scrollbar for upload workflows');
   });
 

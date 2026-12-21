@@ -240,6 +240,13 @@ export default function App() {
   const [prefillEmail, setPrefillEmail] = useState<string>('');
   const [mobilePasteView, setMobilePasteView] = useState<'entry' | 'results'>('entry');
 
+  // A repository scan (PR or whole project) is running or its result is showing.
+  // It then uses the Upload Files 2-pane layout: no sidebar, repo & PRs left, results right.
+  const isGithubAnalysisActive = activeWorkflow === 'github' && selectedRepoId !== null && (isAnalyzing || Boolean(analysisResult?.verdict));
+  const isGitlabAnalysisActive = activeWorkflow === 'gitlab' && (isAnalyzing || Boolean(analysisResult?.verdict));
+  const isBitbucketAnalysisActive = activeWorkflow === 'bitbucket' && (isAnalyzing || Boolean(analysisResult?.verdict));
+  const isRepoScanActive = activeTab === 'new' && (isGithubAnalysisActive || isGitlabAnalysisActive || isBitbucketAnalysisActive);
+
   // Derived states
   const hasUploadedCode = uploadedFiles.length > 0;
   const hasPastedCode = pastedCode.trim().length > 0;
@@ -403,10 +410,10 @@ export default function App() {
 
   return (
     <div className="flex h-screen bg-white font-sans overflow-hidden relative">
-      {/* Desktop & Tablet Sidebar (hidden on mobile, and hidden in Paste Code / Upload Files full-width mode) */}
+      {/* Desktop & Tablet Sidebar (hidden on mobile, and hidden in the 2-pane modes: Paste Code, Upload Files, active repository scans) */}
       <div 
         id="desktop-sidebar-container"
-        className={`${activeTab === 'new' && (activeWorkflow === 'paste' || activeWorkflow === 'upload') ? 'hidden' : 'hidden md:flex'} h-full shrink-0 transition-all duration-150`}
+        className={`${(activeTab === 'new' && (activeWorkflow === 'paste' || activeWorkflow === 'upload')) || isRepoScanActive ? 'hidden' : 'hidden md:flex'} h-full shrink-0 transition-all duration-150`}
       >
         <Sidebar 
           activeTab={activeTab} 
@@ -507,19 +514,18 @@ export default function App() {
                 const isPasteCodeMode = activeTab === 'new' && activeWorkflow === 'paste';
                 const isUploadMode = activeTab === 'new' && activeWorkflow === 'upload';
                 const isFullWorkspaceMode = isPasteCodeMode || isUploadMode;
-                const isGithubAnalysisActive = activeWorkflow === 'github' && selectedRepoId !== null && (isAnalyzing || Boolean(analysisResult?.verdict));
-                const isGitlabAnalysisActive = activeWorkflow === 'gitlab' && (isAnalyzing || Boolean(analysisResult?.verdict));
-                const isBitbucketAnalysisActive = activeWorkflow === 'bitbucket' && (isAnalyzing || Boolean(analysisResult?.verdict));
+                // Upload Files and active repository scans share one 2-pane layout.
+                const isSplitPaneMode = isUploadMode || isRepoScanActive;
                 const isStandardAnalysisActive = activeWorkflow === 'upload' || activeWorkflow === 'paste';
                 const shouldShowResultsPanel = isStandardAnalysisActive || isGithubAnalysisActive || isGitlabAnalysisActive || isBitbucketAnalysisActive;
 
-                const leftContainerClass = isFullWorkspaceMode
+                const leftContainerClass = isFullWorkspaceMode || isRepoScanActive
                   ? `${isPasteCodeMode && mobilePasteView === 'results' ? 'hidden' : 'w-full'} lg:flex lg:w-[45%] lg:h-full lg:flex-col shrink-0 border-r border-gray-200`
                   : shouldShowResultsPanel
                     ? 'w-full lg:w-[35%] shrink-0 border-r border-gray-200'
                     : 'flex-1';
 
-                const rightContainerClass = isFullWorkspaceMode
+                const rightContainerClass = isFullWorkspaceMode || isRepoScanActive
                   ? `${isPasteCodeMode && mobilePasteView === 'entry' ? 'hidden' : 'w-full'} lg:flex h-full flex-1 min-w-0 lg:w-[55%] shrink-0`
                   : 'h-full flex flex-1 min-w-0 w-full lg:w-[65%] shrink-0';
 
@@ -531,7 +537,7 @@ export default function App() {
 
                 return (
                   <>
-                    <div className={`${isPasteCodeMode ? 'h-full flex flex-col overflow-hidden' : isUploadMode ? 'h-full flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar' : 'overflow-y-auto overflow-x-hidden custom-scrollbar'} relative bg-[#FAFAFA] transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${leftContainerClass}`}>
+                    <div className={`${isPasteCodeMode ? 'h-full flex flex-col overflow-hidden' : isSplitPaneMode ? 'h-full flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar' : 'overflow-y-auto overflow-x-hidden custom-scrollbar'} relative bg-[#FAFAFA] transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${leftContainerClass}`}>
                       {/* Scanning Line Animation during active analysis */}
                       {isAnalyzing && (
                         <div 
@@ -546,9 +552,9 @@ export default function App() {
                         </div>
                       )}
 
-                      <div className={`${isPasteCodeMode ? 'h-full flex-1 flex flex-col min-h-0 w-full p-4 sm:p-5 lg:p-6' : isUploadMode ? 'min-h-full flex flex-col items-center py-6 px-4 sm:px-6 md:px-8' : isGithubAnalysisActive ? 'min-h-full flex flex-col items-center py-8 px-4' : 'min-h-full flex flex-col items-center py-6 px-3 sm:py-8 sm:px-4 md:py-12 md:px-6'}`}>
+                      <div className={`${isPasteCodeMode ? 'h-full flex-1 flex flex-col min-h-0 w-full p-4 sm:p-5 lg:p-6' : isSplitPaneMode ? 'min-h-full flex flex-col items-center py-6 px-4 sm:px-6 md:px-8' : 'min-h-full flex flex-col items-center py-6 px-3 sm:py-8 sm:px-4 md:py-12 md:px-6'}`}>
                         <div 
-                          className={`w-full ${isPasteCodeMode ? 'max-w-full' : isUploadMode ? 'max-w-full' : isGithubAnalysisActive ? 'max-w-full' : activeWorkflow === 'github' ? 'max-w-6xl' : 'max-w-4xl'} ${isPasteCodeMode ? 'h-full flex-1 flex flex-col min-h-0' : 'space-y-4 sm:space-y-6 md:space-y-8 pb-10 sm:pb-20 md:pb-32'} mx-auto`}
+                          className={`w-full ${isPasteCodeMode ? 'max-w-full' : isUploadMode ? 'max-w-full' : isRepoScanActive ? 'max-w-full' : activeWorkflow === 'github' ? 'max-w-6xl' : 'max-w-4xl'} ${isPasteCodeMode ? 'h-full flex-1 flex flex-col min-h-0' : 'space-y-4 sm:space-y-6 md:space-y-8 pb-10 sm:pb-20 md:pb-32'} mx-auto`}
                           onClick={activeWorkflow === 'none' ? handleReturnHome : undefined}
                         >
                           {activeWorkflow === 'none' && (
