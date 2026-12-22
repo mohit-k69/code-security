@@ -1,14 +1,18 @@
 /**
- * Report summary model: turns a scan report into the four blocks the results view shows.
+ * Report model: turns a scan report into the sections the results view shows.
  *
- *   1. Verdict     - badge and one-line headline. From the existing verdict, never written by AI.
- *   2. Issues      - one numbered item per security finding: plain title, one-line why, file:line, code.
- *   3. Story       - ONE "what could happen" for the whole scan, built from fixed plain-English
- *                    sentences. Issues are told as one chain only when they put the same thing at risk;
- *                    otherwise they are listed as separate risks, so the story never invents a link.
- *   4. Fix prompt  - ONE prompt to paste into an AI coding tool, split into parts when it would be
- *                    too long to apply safely, plus the steps a coding tool cannot do.
+ *   1. Verdict      - badge, one line on what it means and what to do. From the existing verdict.
+ *   2. Issues       - one numbered card per security finding: plain title, type tag with its CWE,
+ *                     priority, the scanner's own 1-2 sentence explanation, file and line, and the
+ *                     faulty code as the scanner took it from the file.
+ *   3. What this means for you - written by the AI from all the issues (report.impactSummary), with
+ *                     each issue cited by number. Without it, each issue's own impact as the scanner
+ *                     wrote it. Never stock text: with neither, the section is left out.
+ *   4. Fix prompt   - ONE prompt for an AI coding tool, at most MAX_PROMPT_LINES lines, most urgent
+ *                     first; what doesn't fit waits for the next scan.
+ *   5. Things only you can do - steps a coding tool can't take (replace a leaked key...).
  *
+ * Every sentence about the code comes from the scanner's analysis of it (no source, no sentence).
  * Reports never name Cody's checks or say how many there are: that would show what the scan
  * does not look for.
  *
@@ -16,13 +20,13 @@
  */
 import {
   type ImpactKey,
+  BROAD_CWES,
   getCategoryFromRule,
   getCleanIssueName,
   getImpactKey,
   getFailedChecks,
   describeFailedChecks,
   getFindingCode,
-  getRealWorldScenario,
   QUOTE_NOT_FOUND_NOTE,
   type FailedCheck,
 } from './findingsGrouping';
@@ -30,206 +34,154 @@ import { fenceLanguageForFile } from './pastedCodeLanguage';
 
 // ─── Plain-English text per kind of problem ─────────────────────────────────
 
-type Asset = 'money' | 'accounts' | 'data' | 'server' | 'availability' | 'recon';
-
 interface PlainIssue {
   /** Issue title: what goes wrong, at most about 8 words. */
   title: string;
-  /** Verdict headline when this is the worst issue, at most about 15 words. */
-  headline: string;
-  /** One sentence for the story, without a final period (issue numbers are added after it). */
-  risk: string;
-  /** What is at risk, to decide whether issues belong in one story and to write the bottom line. */
-  assets: Asset[];
-  /** Fix prompt: title of the fix. */
+  /** Short name of the type of problem, shown as a small tag with the CWE. */
+  tag: string;
+  /** Fix heading in the prompt. */
   fixTitle: string;
-  /** Fix prompt: a check the user or the coding tool can run. */
+  /** How to tell the fix worked. */
   doneWhen: string;
-  /** Default change when the finding has no suggestion of its own. */
+  /** The usual change, used only when the scanner gave no fix of its own. */
   change: string;
 }
 
 export const PLAIN_ISSUES: Record<ImpactKey, PlainIssue> = {
   plaintext: {
     title: 'Passwords are stored in readable form',
-    headline: 'Passwords are stored where anyone with the database can read them.',
-    risk: 'Anyone who gets a copy of your database, through a leak, a backup or an insider, can read every password and log in as your users',
-    assets: ['accounts', 'data'],
+    tag: 'Plain-text passwords',
     fixTitle: 'Store passwords hashed, never readable',
     doneWhen: 'new passwords are saved as bcrypt or argon2 hashes, and login still works.',
     change: 'Hash passwords with bcrypt or argon2 before saving them, and compare with the library\'s verify function at login.',
   },
   predictable: {
     title: 'Secret tokens can be guessed',
-    headline: 'Someone could guess tokens like reset links and take over accounts.',
-    risk: 'Someone works out how your tokens are made and guesses valid ones, such as a password-reset link, to take over accounts',
-    assets: ['accounts'],
+    tag: 'Guessable tokens',
     fixTitle: 'Make tokens with a secure random source',
     doneWhen: 'tokens come from crypto.randomBytes or crypto.randomUUID (or your platform\'s secure equivalent).',
     change: 'Generate the token with a cryptographically secure random function instead of Math.random, dates or hashes of user data.',
   },
   noExpiry: {
     title: 'Login tokens never expire',
-    headline: 'A leaked login token would keep working forever.',
-    risk: 'A login token that leaks once keeps working forever, even after the user changes their password',
-    assets: ['accounts'],
+    tag: 'Tokens never expire',
     fixTitle: 'Make login tokens expire',
     doneWhen: 'tokens carry an expiry time and expired tokens are rejected.',
     change: 'Give every login token a short expiry time and reject expired tokens.',
   },
   accessControl: {
     title: "Users can reach other users' data",
-    headline: "Signed-in users can reach other users' data.",
-    risk: "Someone signs up, changes an ID in a request, and reads or changes other people's records",
-    assets: ['data'],
+    tag: 'Missing access check (IDOR)',
     fixTitle: 'Check that the record belongs to the signed-in user',
     doneWhen: "requesting another user's record returns 403 or 404.",
     change: "Get the signed-in user from the session (return 401 if there is none) and only return or change records that belong to that user.",
   },
   cors: {
     title: 'Any website can call your API',
-    headline: "Any website could call your API using your visitors' logins.",
-    risk: 'A malicious website your users visit can call your API from their browser and read the answers',
-    assets: ['data'],
+    tag: 'Open CORS',
     fixTitle: 'Only allow your own site to call your API',
     doneWhen: 'requests from websites not on your list get no CORS headers.',
     change: 'Replace the wildcard CORS origin with an explicit list of your own site addresses.',
   },
   infoLeak: {
     title: 'Errors reveal how your app works inside',
-    headline: 'Error messages give away details about how your app works inside.',
-    risk: 'Error messages show internal details that help someone plan a sharper attack',
-    assets: ['recon'],
+    tag: 'Information leak',
     fixTitle: 'Hide internal details in error responses',
     doneWhen: 'users see a short generic error; full details only go to server logs.',
     change: 'Return a short generic error message to the user and send the full error (stack trace, query, paths) only to server logs.',
   },
   enumeration: {
     title: 'Anyone can check who has an account',
-    headline: 'Anyone can find out which emails have an account.',
-    risk: 'Someone tests a list of emails to find your real users, then targets them with password guessing or phishing',
-    assets: ['accounts'],
+    tag: 'Account enumeration',
     fixTitle: 'Answer the same way whether or not an account exists',
     doneWhen: 'login and password-reset responses look the same for known and unknown emails.',
     change: 'Use the same message and status code for "wrong password" and "no such account", and for password resets.',
   },
   cleartext: {
     title: 'Data travels without encryption',
-    headline: 'Passwords and data travel unencrypted and can be read on the way.',
-    risk: 'Anyone on the same network, like public Wi-Fi, can read or change data on its way, including passwords',
-    assets: ['accounts', 'data'],
+    tag: 'Unencrypted connection',
     fixTitle: 'Send data over HTTPS only',
     doneWhen: 'no http:// addresses remain for API calls or logins.',
     change: 'Use https:// for every request that carries logins or user data.',
   },
   clientStorage: {
     title: 'Login tokens are stored where scripts can read them',
-    headline: "A single bad script could steal your users' login tokens.",
-    risk: 'Any script that sneaks onto the page can copy the stored login token and act as the user',
-    assets: ['accounts'],
+    tag: 'Token in browser storage',
     fixTitle: 'Keep login tokens out of browser storage',
     doneWhen: 'the token lives in an httpOnly, secure cookie, not in localStorage or sessionStorage.',
     change: 'Store the login token in an httpOnly, secure, SameSite cookie set by the server instead of localStorage.',
   },
   jwt: {
     title: 'Login tokens can be faked',
-    headline: 'Someone could fake a login token and act as any user, even an admin.',
-    risk: "Someone edits their own login token, for example to say they're an admin, and your app believes it",
-    assets: ['accounts', 'data'],
+    tag: 'Unverified login token (JWT)',
     fixTitle: "Verify every login token's signature",
     doneWhen: "a token with an edited payload, or with the 'none' algorithm, is rejected.",
     change: "Verify the token's signature with your secret and a fixed algorithm (jwt.verify, not jwt.decode) before trusting anything in it.",
   },
   weakHash: {
     title: 'Passwords use weak scrambling',
-    headline: "A database leak would expose your users' real passwords.",
-    risk: 'If your database leaks, the weakly scrambled passwords can be turned back into real passwords within hours',
-    assets: ['accounts'],
+    tag: 'Weak password hashing',
     fixTitle: 'Hash passwords with bcrypt or argon2',
     doneWhen: 'new passwords use bcrypt or argon2 and existing users can still log in.',
     change: 'Replace MD5/SHA-1 password hashing with bcrypt or argon2; re-hash each user\'s password on their next successful login.',
   },
   sql: {
     title: 'Database queries can be hijacked',
-    headline: 'Someone could read, change or delete everything in your database.',
-    risk: 'Someone types crafted text into a form and makes your database hand over, change or delete any data',
-    assets: ['data'],
+    tag: 'SQL injection',
     fixTitle: 'Use parameterized database queries',
     doneWhen: 'user input is passed as query parameters, never pasted into the SQL text.',
     change: 'Pass user input as query parameters (placeholders) instead of building the SQL string from it.',
   },
   xss: {
     title: 'User content can run code in browsers',
-    headline: "Content from one user can take over other users' accounts.",
-    risk: "Someone hides a script in content your app shows to others, and it runs in their browsers and takes over their sessions",
-    assets: ['accounts', 'data'],
+    tag: 'Cross-site scripting (XSS)',
     fixTitle: 'Show user content as text, not HTML',
     doneWhen: 'content containing <script>alert(1)</script> appears as plain text.',
     change: 'Render user content as plain text. If HTML formatting is really needed, clean it with DOMPurify first.',
   },
   traversal: {
     title: 'File paths can escape their folder',
-    headline: 'Someone could read files on your server, including your secrets.',
-    risk: 'Someone asks for a file path like ../../.env and reads files they should never see, such as your secrets',
-    assets: ['data'],
+    tag: 'Path traversal',
     fixTitle: 'Keep file access inside its folder',
     doneWhen: 'a path containing ../ is rejected.',
     change: 'Resolve the requested path against the allowed folder and reject it if the result is outside that folder.',
   },
   ssrf: {
     title: 'Your server can be told to fetch any URL',
-    headline: 'Your server can be tricked into reaching private systems.',
-    risk: 'Someone makes your server fetch internal addresses, exposing private services and cloud credentials',
-    assets: ['data'],
+    tag: 'Server-side request forgery (SSRF)',
     fixTitle: 'Only fetch URLs from an allowed list',
     doneWhen: 'requests to internal or unlisted addresses are refused.',
     change: 'Only fetch URLs whose host is on an explicit allow list, and block private and internal addresses.',
   },
   command: {
     title: 'Input can run commands on your server',
-    headline: 'Someone could run their own commands on your server.',
-    risk: 'Someone sends input that runs their own commands on your server, giving them full control',
-    assets: ['server', 'data'],
+    tag: 'Command injection',
     fixTitle: 'Never run user input as code or commands',
     doneWhen: 'user input never reaches eval, exec, a shell or new Function.',
     change: 'Remove eval/exec on user input. Call the needed function directly, or pass arguments as an array without a shell.',
   },
   secret: {
     title: 'A secret key is in your code',
-    headline: 'Anyone who sees your code can use your secret key.',
-    risk: 'Someone finds the secret key in your code and uses it on your account with that service',
-    assets: ['money', 'data'],
+    tag: 'Hard-coded secret',
     fixTitle: 'Move the secret key out of the code',
     doneWhen: 'the key is read from an environment variable and no longer appears in any file.',
     change: 'Read the key from an environment variable on the server instead. Browser code must never hold a secret key.',
   },
   nonceReuse: {
     title: 'Encrypted data reuses the same nonce',
-    headline: 'Your encrypted data could be read or faked.',
-    risk: 'Someone who gets a copy of the encrypted data compares values to read them, or makes fake ones the app accepts',
-    assets: ['data'],
+    tag: 'Nonce reuse',
     fixTitle: 'Use a fresh random nonce for every encryption',
     doneWhen: 'each encryption uses a new random nonce, so no two encrypted values share one.',
     change: 'Generate a new random nonce (IV) for every encryption with a secure random source. Decryption needs that nonce: if it is not already saved with the encrypted value, save it there.',
   },
   dos: {
     title: 'Some inputs can freeze your app',
-    headline: 'Crafted input could take your app offline.',
-    risk: 'Someone sends specially crafted input that ties up your server and takes the app down',
-    assets: ['availability'],
+    tag: 'Denial of service',
     fixTitle: 'Limit the size and cost of user input',
     doneWhen: 'oversized or tricky input is rejected quickly.',
     change: 'Limit input size and avoid regular expressions or loops whose cost grows with attacker-controlled input.',
   },
 };
-
-const BOTTOM_LINE: Array<[Asset, string]> = [
-  ['money', 'surprise bills or money taken'],
-  ['accounts', 'user accounts taken over'],
-  ['data', 'private data exposed'],
-  ['server', 'your server taken over'],
-  ['availability', 'your app knocked offline'],
-];
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -240,47 +192,59 @@ export type ReportStatus = 'fail' | 'pass' | 'unverified';
 export const TIER_LABEL: Record<Tier, string> = { now: 'Fix now', soon: 'Fix soon', look: 'Worth a look' };
 
 export interface ReportIssue {
-  /** Number shown in the list and used in the story, starting at 1. */
+  /** Number shown on the card and cited in "What this means for you", starting at 1. */
   n: number;
   tier: Tier;
   key?: ImpactKey;
+  /** What went wrong, in plain words. */
   title: string;
+  /** The type of problem and its precise CWE, e.g. "SQL injection · CWE-89". */
+  tag: string;
+  /** One or two sentences from the scanner on what is wrong in this code. */
   why: string;
   file: string | null;
   line: number | null;
-  /** Offending code with anything that looks like a live secret masked: the real file lines ("12| code") when the scanner gave them. */
+  /** The faulty code with anything that looks like a live secret masked: real numbered file lines ("12| code") when the scanner gave them. */
   snippet: string | null;
-  /** What could happen, as the scanner wrote it for this code (or stock text for its kind); null when there is none. */
-  impact: string | null;
+  /** Other places with the same problem, as "file:line". */
+  alsoAt: string[];
   /** The scanner quoted code that is not in the file: the finding needs a look by hand. */
   quoteNotFound: boolean;
-  /** The scanner's own name for the issue, for the technical details. */
+  /** The scanner's own name for the issue. */
   technicalName: string;
   finding: any;
 }
 
-export interface RiskStory {
-  /** single: one issue. linked: one chain (the issues put the same thing at risk). separate: a list. */
-  mode: 'single' | 'linked' | 'separate';
-  intro: string | null;
-  lines: string[];
+/** A piece of a "What this means for you" paragraph: words, or the number of the issue they are about. */
+export type ImpactPart = { text: string } | { ref: number };
+
+export interface ImpactParagraph {
+  lead: string | null;
+  parts: ImpactPart[];
+}
+
+export interface ImpactView {
+  /** 'ai': written by the AI from all the issues; 'issues': each issue's own impact as the scanner wrote it. */
+  source: 'ai' | 'issues';
+  paragraphs: ImpactParagraph[];
   bottomLine: string | null;
-  /** Issues not covered by the story. */
+  /** Issues left out of the paragraphs (only when they come from the issues one by one). */
   more: number;
 }
 
-/** Something only the user can do, as a title and one bullet per step. */
 export interface HumanTask {
   title: string;
-  /** Short reason, shown under the title. */
-  why: string | null;
+  why: string;
   steps: string[];
 }
 
 export interface FixPlan {
-  /** One prompt per part; more than one when the fixes would be too many to apply safely at once. */
-  parts: string[];
-  /** Tasks no coding tool can do (replacing a leaked key). */
+  /** One prompt to paste into an AI coding tool, at most MAX_PROMPT_LINES lines. */
+  prompt: string;
+  lineCount: number;
+  /** Issues the prompt covers; the rest wait for the next scan. */
+  covered: number;
+  total: number;
   humanTasks: HumanTask[];
 }
 
@@ -297,13 +261,16 @@ export interface ReportModel {
   verdict: 'PASS' | 'FAIL' | 'NOT_VERIFIED';
   kind: ScanKind;
   badge: string;
+  /** One line under the verdict: what it means and what to do next. */
   headline: string;
   scopeLabel: string | null;
   issues: ReportIssue[];
-  /** Code quality, style and performance notes: never in the verdict, story or fix prompt. */
+  /** Code quality, style and performance notes: never in the verdict or the fix prompt; download only. */
   otherNotes: any[];
-  story: RiskStory | null;
+  impact: ImpactView | null;
   fix: FixPlan | null;
+  /** A step only the user can take, which can't wait: shown next to the verdict. */
+  urgent: string | null;
   /** Checks that didn't finish. Only used to say the scan is incomplete; never shown by name. */
   failedChecks: FailedCheck[];
   /** A line on what this scan could not see (pasted code). */
@@ -313,9 +280,12 @@ export interface ReportModel {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-/** Fix-prompt limits per part: beyond these, coding tools tend to drop or botch fixes. */
-export const MAX_FIXES_PER_PART = 5;
-export const MAX_FILES_PER_PART = 3;
+/** The fix prompt's length limit: longer prompts get fixes dropped or botched by coding tools. */
+export const MAX_PROMPT_LINES = 40;
+/** A suggested change longer than this many lines is cut in the prompt. */
+const MAX_CHANGE_LINES = 6;
+/** Without the AI's summary, at most this many issues' own impacts are shown. */
+const MAX_IMPACT_FALLBACK = 4;
 
 export function getTier(finding: any): Tier {
   const sev = String(finding?._severityLabel || finding?.severity || '').toLowerCase();
@@ -351,38 +321,40 @@ export function maskSecrets(text: string): string {
   return out;
 }
 
-function firstSentence(text: string, max = 220): string {
+/** The first `count` sentences of a text, cut at a word near `max` characters. */
+function sentences(text: string, count = 1, max = 220): string {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
   if (!clean) return '';
-  const m = clean.match(/^.+?[.!?](?=\s|$)/);
-  const sentence = m ? m[0] : clean;
-  if (sentence.length <= max) return sentence;
-  const cut = sentence.slice(0, max);
+  const found = clean.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g) || [clean];
+  const picked = found.slice(0, count).join('').trim();
+  if (picked.length <= max) return picked;
+  const cut = picked.slice(0, max);
   return `${cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : max).replace(/[,;:\s]+$/, '')}…`;
-}
-
-function capitalize(s: string): string {
-  return s ? s[0].toUpperCase() + s.slice(1) : s;
-}
-
-function joinList(items: string[]): string {
-  if (items.length <= 1) return items[0] || '';
-  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
 function getSnippet(finding: any): string | null {
   const raw = getFindingCode(finding);
   if (!raw || typeof raw !== 'string' || !raw.trim()) return null;
-  // Trim shared indentation and blank edges so the proof reads cleanly.
   const lines = raw.replace(/\t/g, '  ').split('\n');
   while (lines.length && !lines[0].trim()) lines.shift();
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  // Real numbered file lines keep their indentation; a bare quote loses the indent its lines share.
+  if (lines.every(l => NUMBERED_LINE.test(l))) return maskSecrets(lines.join('\n'));
   const indent = Math.min(...lines.filter(l => l.trim()).map(l => l.match(/^ */)![0].length));
   return maskSecrets(lines.map(l => l.slice(indent)).join('\n'));
 }
 
 function isSecurity(finding: any): boolean {
   return (finding?.category || getCategoryFromRule(finding?.rule)) === 'security';
+}
+
+/** The finding's most precise CWE, as "CWE-89"; broad parents only when nothing better is given. */
+function preciseCwe(finding: any): string | null {
+  const ids = (Array.isArray(finding?.cwes) ? finding.cwes : [])
+    .map((raw: unknown) => String(raw).toUpperCase().match(/CWE-?(\d+)/)?.[1])
+    .filter((id: string | undefined): id is string => !!id);
+  const id = ids.find((x: string) => !BROAD_CWES.has(x)) ?? ids[0];
+  return id ? `CWE-${id}` : null;
 }
 
 /** Kind of scan, from the report and the workflow or stored review type. */
@@ -428,17 +400,23 @@ export function buildIssues(findings: any[]): ReportIssue[] {
     const key = getImpactKey(finding);
     const technicalName = getCleanIssueName(finding);
     const description = finding.description || finding.message || '';
+    const file = finding.primaryLocation?.file || finding.file || null;
     const line = Number(finding.primaryLocation?.line || finding.line) || null;
+    const cwe = preciseCwe(finding);
+    const alsoAt = (Array.isArray(finding.occurrences) ? finding.occurrences : [])
+      .filter((o: any) => o && (o.file || o.line) && !((o.file || file) === file && Number(o.line) === line))
+      .map((o: any) => `${o.file || file || 'line'}${o.line ? `:${o.line}` : ''}`);
     return {
       n: i + 1,
       tier,
       key,
       title: key ? PLAIN_ISSUES[key].title : technicalName,
-      why: firstSentence(description) || (key ? capitalize(PLAIN_ISSUES[key].risk) + '.' : ''),
-      file: finding.primaryLocation?.file || finding.file || null,
+      tag: `${key ? PLAIN_ISSUES[key].tag : technicalName}${cwe ? ` · ${cwe}` : ''}`,
+      why: maskSecrets(sentences(description, 2, 300)),
+      file,
       line,
       snippet: getSnippet(finding),
-      impact: maskSecrets(getRealWorldScenario(finding)) || null,
+      alsoAt,
       quoteNotFound: finding.quoteNotFound === true,
       technicalName,
       finding,
@@ -446,29 +424,7 @@ export function buildIssues(findings: any[]): ReportIssue[] {
   });
 }
 
-// ─── Story ───────────────────────────────────────────────────────────────────
-
-interface IssueGroup {
-  key?: ImpactKey;
-  label: string;
-  issues: ReportIssue[];
-}
-
-function groupIssues(issues: ReportIssue[]): IssueGroup[] {
-  const groups: IssueGroup[] = [];
-  const byId = new Map<string, IssueGroup>();
-  for (const issue of issues) {
-    const id = issue.key ? `k:${issue.key}` : `t:${issue.technicalName.toLowerCase()}`;
-    let g = byId.get(id);
-    if (!g) {
-      g = { key: issue.key, label: issue.title, issues: [] };
-      byId.set(id, g);
-      groups.push(g);
-    }
-    g.issues.push(issue);
-  }
-  return groups;
-}
+// ─── What this means for you ────────────────────────────────────────────────
 
 /** What could happen, as the scanner wrote it for this code; empty when it wrote nothing. */
 function scannerImpact(issue: ReportIssue): string {
@@ -476,84 +432,57 @@ function scannerImpact(issue: ReportIssue): string {
   return own ? maskSecrets(own.trim()) : '';
 }
 
-function groupAssets(g: IssueGroup): Asset[] {
-  return g.key ? PLAIN_ISSUES[g.key].assets : [];
-}
-
-/** True when every group shares something at risk with another, so one chain is honest. */
-function groupsConnected(groups: IssueGroup[]): boolean {
-  if (groups.length < 2) return true;
-  const linked = (a: IssueGroup, b: IssueGroup) => {
-    const aa = groupAssets(a), bb = groupAssets(b);
-    if (!aa.length || !bb.length) return false;
-    // Leaked internal details help plan any other attack.
-    if (aa.includes('recon') || bb.includes('recon')) return true;
-    return aa.some(x => bb.includes(x));
-  };
-  const seen = new Set<number>([0]);
-  const queue = [0];
-  while (queue.length) {
-    const i = queue.shift()!;
-    groups.forEach((g, j) => {
-      if (!seen.has(j) && linked(groups[i], g)) { seen.add(j); queue.push(j); }
-    });
-  }
-  return seen.size === groups.length;
-}
-
-function refs(g: IssueGroup): string {
-  return g.issues.map(i => `[${i.n}]`).join('');
-}
-
-/** At most this many kinds of problem go in the story; the rest are counted. */
-export const MAX_STORY_GROUPS = 3;
-
-export function buildRiskStory(issues: ReportIssue[]): RiskStory | null {
+/**
+ * The AI's summary from the report (report.impactSummary), with its [f1] citations turned into
+ * issue numbers. Without one, each issue's own impact as the scanner wrote it. Never stock text:
+ * with neither, the section is left out.
+ */
+export function buildImpact(report: any, issues: ReportIssue[]): ImpactView | null {
   if (!issues.length) return null;
-  const urgent = issues.filter(i => i.tier !== 'look');
-  const pool = urgent.length ? urgent : issues;
-  // Each line comes from the issue's own text: what the scanner wrote about this code first, then our
-  // plain text for its kind. An issue with neither is left out of the story rather than guessed at.
-  const sentence = (g: IssueGroup): string => {
-    const own = g.issues.map(scannerImpact).find(Boolean) || (g.key ? '' : g.issues.map(i => i.impact).find(Boolean));
-    if (own) return capitalize(firstSentence(own).replace(/[.!?…]+$/, ''));
-    return g.key ? capitalize(PLAIN_ISSUES[g.key].risk) : '';
-  };
-  const groups = groupIssues(pool).filter(g => sentence(g)).slice(0, MAX_STORY_GROUPS);
-  if (!groups.length) return null;
-  const covered = groups.reduce((n, g) => n + g.issues.length, 0);
-  const more = issues.length - covered;
-
-  const assets = new Set<Asset>();
-  groups.forEach(g => groupAssets(g).forEach(a => assets.add(a)));
-  const harms = BOTTOM_LINE.filter(([a]) => assets.has(a)).map(([, text]) => text);
-  const bottomLine = harms.length
-    ? `Bottom line: ${joinList(harms)}.`
-    : assets.has('recon') ? 'Bottom line: it makes other attacks easier to plan.' : null;
-
-  if (groups.length === 1) {
-    return { mode: 'single', intro: null, lines: [`${sentence(groups[0])} ${refs(groups[0])}.`], bottomLine, more };
-  }
-
-  if (groupsConnected(groups)) {
-    const lines = groups.map((g, i) => {
-      let s = sentence(g);
-      if (i > 0 && s.startsWith('Someone ')) {
-        const rest = s.slice('Someone '.length);
-        s = i === 1 ? `The same person ${rest}` : `Finally, the same person ${rest}`;
+  const summary = report?.impactSummary;
+  if (summary && Array.isArray(summary.paragraphs) && summary.refs && typeof summary.refs === 'object') {
+    const numberOf = (ref: string): number | null => {
+      const id = summary.refs[ref];
+      const issue = id ? issues.find(i => i.finding?.findingId === id) : undefined;
+      return issue ? issue.n : null;
+    };
+    const paragraphs: ImpactParagraph[] = [];
+    for (const p of summary.paragraphs) {
+      const text = maskSecrets(String(p?.text || ''));
+      const parts: ImpactPart[] = [];
+      let last = 0;
+      for (const m of text.matchAll(/\s*\[(f\d+)\]/gi)) {
+        if (m.index! > last) parts.push({ text: text.slice(last, m.index) });
+        const n = numberOf(m[1].toLowerCase());
+        if (n && !parts.some(x => 'ref' in x && x.ref === n && parts.indexOf(x) === parts.length - 1)) parts.push({ ref: n });
+        last = m.index! + m[0].length;
       }
-      return `${s} ${refs(g)}.`;
-    });
-    return { mode: 'linked', intro: null, lines, bottomLine, more };
+      if (last < text.length) parts.push({ text: text.slice(last) });
+      if (parts.some(x => 'text' in x && x.text.trim())) {
+        paragraphs.push({ lead: typeof p?.lead === 'string' && p.lead.trim() ? maskSecrets(p.lead.trim()) : null, parts });
+      }
+    }
+    if (paragraphs.length) {
+      const bottom = typeof summary.bottomLine === 'string' ? maskSecrets(summary.bottomLine.trim()) : '';
+      return { source: 'ai', paragraphs, bottomLine: bottom || null, more: 0 };
+    }
   }
 
+  const own = issues.filter(i => scannerImpact(i));
+  if (!own.length) return null;
+  const shown = own.slice(0, MAX_IMPACT_FALLBACK);
   return {
-    mode: 'separate',
-    intro: 'These are separate problems, each risky on its own:',
-    lines: groups.map(g => `${sentence(g)} ${refs(g)}.`),
-    bottomLine,
-    more,
+    source: 'issues',
+    paragraphs: shown.map(i => ({ lead: i.title, parts: [{ text: sentences(scannerImpact(i), 2, 320) }, { ref: i.n }] })),
+    bottomLine: null,
+    more: issues.length - shown.length,
   };
+}
+
+/** A paragraph as plain text, citing issues as [1]. */
+export function impactText(p: ImpactParagraph): string {
+  const body = p.parts.map(x => ('ref' in x ? ` [${x.ref}]` : x.text)).join('').replace(/\s+/g, ' ').trim();
+  return p.lead ? `${p.lead}. ${body}` : body;
 }
 
 // ─── Fix prompt ──────────────────────────────────────────────────────────────
@@ -563,82 +492,54 @@ interface FixItem {
   issues: ReportIssue[];
   change: string;
   doneWhen: string;
-  files: string[];
-}
-
-function trimSuggestion(text: string, max = 700): string {
-  const clean = String(text || '').trim();
-  if (clean.length <= max) return clean;
-  const cut = clean.slice(0, max);
-  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('.\n'));
-  return end > 200 ? cut.slice(0, end + 1) : `${cut.trimEnd()}…`;
-}
-
-function buildFixItems(issues: ReportIssue[]): FixItem[] {
-  return groupIssues(issues).map(g => {
-    const plain = g.key ? PLAIN_ISSUES[g.key] : undefined;
-    const own = g.issues.map(i => i.finding.suggestion || i.finding.remediation).find(s => typeof s === 'string' && s.trim());
-    let change = maskSecrets(trimSuggestion(own || plain?.change || 'Fix the problem described in the quoted code.'));
-    if (g.issues.length > 1) change += ' Apply the same fix at each place listed.';
-    const files = Array.from(new Set(g.issues.map(i => i.file || 'the code')));
-    return {
-      title: plain ? plain.fixTitle : `Fix: ${g.issues[0].technicalName}`,
-      issues: g.issues,
-      change,
-      doneWhen: plain ? plain.doneWhen : 'the problem described above is gone and the app still builds.',
-      files,
-    };
-  });
-}
-
-/** Splits fixes into parts of at most MAX_FIXES_PER_PART fixes and MAX_FILES_PER_PART files. */
-export function splitIntoParts<T extends { files: string[] }>(items: T[]): T[][] {
-  const parts: T[][] = [];
-  let current: T[] = [];
-  let files = new Set<string>();
-  for (const item of items) {
-    const nextFiles = new Set([...files, ...item.files]);
-    if (current.length && (current.length >= MAX_FIXES_PER_PART || nextFiles.size > MAX_FILES_PER_PART)) {
-      parts.push(current);
-      current = [];
-      files = new Set();
-    }
-    current.push(item);
-    item.files.forEach(f => files.add(f));
-  }
-  if (current.length) parts.push(current);
-  return parts;
-}
-
-function indent(text: string, pad: string): string {
-  return text.split('\n').map(l => (l ? pad + l : l)).join('\n');
 }
 
 const NUMBERED_LINE = /^(\d+)\| ?/;
 
-/**
- * Up to maxLines of the issue's code for the fix prompt. When the snippet is real numbered file
- * lines ("12| code"), the lines around the flagged line are taken, so the spot itself is always in.
- */
-function codeLines(snippet: string | null, maxLines = 3, line: number | null = null): string | null {
-  if (!snippet) return null;
-  const lines = snippet.split('\n');
-  let start = 0;
-  if (line && lines.every(l => NUMBERED_LINE.test(l))) {
-    const at = lines.findIndex(l => Number(l.match(NUMBERED_LINE)![1]) === line);
-    if (at >= 0) start = Math.max(0, Math.min(at - Math.floor((maxLines - 1) / 2), lines.length - maxLines));
-  }
-  const shown = lines.slice(start, start + maxLines);
-  return `${start > 0 ? '…\n' : ''}${shown.join('\n')}${start + maxLines < lines.length ? '\n…' : ''}`;
+/** The scanner's suggested change, cut to a few lines; the stock change only when it gave none. */
+function changeText(text: string): string {
+  const lines = String(text || '').trim().split('\n');
+  const kept = lines.slice(0, MAX_CHANGE_LINES).join('\n');
+  const cut = kept.length > 700 ? `${kept.slice(0, 700).replace(/\s+\S*$/, '')}…` : kept;
+  return lines.length > MAX_CHANGE_LINES && !cut.endsWith('…') ? `${cut}\n…` : cut;
 }
 
-/** The flagged line's code, without its line number, for one-line mentions. */
+function buildFixItems(issues: ReportIssue[]): FixItem[] {
+  const groups: FixItem[] = [];
+  const byId = new Map<string, FixItem>();
+  for (const issue of issues) {
+    const id = issue.key ? `k:${issue.key}` : `t:${issue.technicalName.toLowerCase()}`;
+    let item = byId.get(id);
+    if (!item) {
+      const plain = issue.key ? PLAIN_ISSUES[issue.key] : undefined;
+      item = {
+        title: plain ? plain.fixTitle : `Fix: ${issue.technicalName}`,
+        issues: [],
+        change: '',
+        doneWhen: plain ? plain.doneWhen : 'the problem described above is gone and the app still builds.',
+      };
+      byId.set(id, item);
+      groups.push(item);
+    }
+    item.issues.push(issue);
+  }
+  for (const item of groups) {
+    const plain = item.issues[0].key ? PLAIN_ISSUES[item.issues[0].key] : undefined;
+    const own = item.issues.map(i => i.finding.suggestion || i.finding.remediation).find(s => typeof s === 'string' && s.trim());
+    item.change = maskSecrets(changeText(own || plain?.change || 'Fix the problem described above.'));
+    if (item.issues.length > 1) item.change += ' Apply the same fix in each place listed.';
+  }
+  return groups;
+}
+
+/** The flagged line's code, without its line number. */
 function flaggedLine(issue: ReportIssue): string | null {
   if (!issue.snippet) return null;
   const lines = issue.snippet.split('\n');
   const own = issue.line ? lines.find(l => Number(l.match(NUMBERED_LINE)?.[1]) === issue.line) : undefined;
   const pick = own ?? lines.find(l => l.replace(NUMBERED_LINE, '').trim());
-  return pick ? pick.replace(NUMBERED_LINE, '').trim() || null : null;
+  const code = pick ? pick.replace(NUMBERED_LINE, '').trim() : '';
+  return code ? (code.length > 120 ? `${code.slice(0, 120)}…` : code) : null;
 }
 
 function locationLabel(issue: ReportIssue, kind: ScanKind): string {
@@ -646,49 +547,16 @@ function locationLabel(issue: ReportIssue, kind: ScanKind): string {
   return issue.line ? `${file} (line ${issue.line})` : file;
 }
 
-function renderItem(item: FixItem, index: number, kind: ScanKind): string {
-  const out: string[] = [`${index}) ${item.title}`];
-  if (item.issues.length === 1) {
-    const issue = item.issues[0];
-    out.push(`   File: ${locationLabel(issue, kind)}`);
-    const code = codeLines(issue.snippet, 3, issue.line);
-    if (code) out.push('   Current code:', indent(code, '     '));
-    if (issue.quoteNotFound) out.push(`   Note: ${QUOTE_NOT_FOUND_NOTE}`);
-  } else {
-    out.push('   Same problem in these places:');
-    for (const issue of item.issues) {
-      const first = flaggedLine(issue);
-      out.push(`   - ${locationLabel(issue, kind)}${first ? `: ${first}` : ''}${issue.quoteNotFound ? ' (check this one by hand: its quoted code was not found in the file)' : ''}`);
-    }
-  }
-  out.push(`   Change: ${indent(item.change, '   ').trimStart()}`);
+function renderItem(item: FixItem, index: number, kind: ScanKind): string[] {
+  const places = item.issues.map(i => locationLabel(i, kind));
+  const where = places.length <= 3 ? places.join(', ') : `${places.slice(0, 3).join(', ')} and ${places.length - 3} more`;
+  const out = [`${index}) ${item.title}: ${where}`];
+  const now = flaggedLine(item.issues[0]);
+  if (now) out.push(`   Now: ${now}`);
+  if (item.issues.some(i => i.quoteNotFound)) out.push(`   Note: ${QUOTE_NOT_FOUND_NOTE}`);
+  out.push(...`   Do: ${item.change}`.split('\n').map((l, i) => (i === 0 ? l : `       ${l}`)));
   out.push(`   Done when: ${item.doneWhen}`);
-  return out.join('\n');
-}
-
-function renderPart(items: FixItem[], part: number, parts: number, kind: ScanKind): string {
-  const total = items.length;
-  const head: string[] = [
-    `Fix ${total} security ${total === 1 ? 'issue' : 'issues'} in this project. Make ONLY the changes below.`,
-    "Don't refactor, rename, restyle or touch unrelated code.",
-    'Line numbers are from before your edits; use the quoted code to find each spot.',
-  ];
-  if (items.some(item => item.issues.some(i => i.snippet && NUMBERED_LINE.test(i.snippet)))) {
-    head.push('In "Current code", the number before "|" is the line number, not part of the code.');
-  }
-  if (parts > 1) head.push(`This is part ${part} of ${parts}. Do only these fixes now; I'll send the rest after.`);
-  if (kind === 'pr') head.push('These issues are in the changes on my current branch.');
-  if (kind === 'paste') head.push('The quoted code comes from a snippet I had checked; find these lines in my project.');
-
-  const body = items.map((item, i) => renderItem(item, i + 1, kind)).join('\n\n');
-  const rules = [
-    'Rules',
-    '- Fix in the order listed. Make sure the app still builds after each fix.',
-    "- Don't add new packages unless a fix above names one.",
-    "- If a fix needs a decision I haven't given you, stop and ask me.",
-    '- When finished, list each file you changed, with one line on what changed.',
-  ];
-  return `${head.join('\n')}\n\n${body}\n\n${rules.join('\n')}`;
+  return out;
 }
 
 function buildHumanTasks(issues: ReportIssue[]): HumanTask[] {
@@ -698,11 +566,11 @@ function buildHumanTasks(issues: ReportIssue[]): HumanTask[] {
     const where = files.length ? ` (${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''})` : '';
     tasks.push({
       title: `Replace the leaked secret key${where}`,
-      why: "Moving the key out of the code doesn't undo the leak.",
+      why: "It was in your code, so assume someone already has it. Moving it out of the code doesn't undo the leak.",
       steps: [
         "Open that service's dashboard and create a new key.",
         'Delete the old key so it stops working.',
-        "Add the new key to your hosting provider's environment variables.",
+        "Add the new key to your hosting provider's environment variables, then redeploy.",
       ],
     });
   }
@@ -710,26 +578,65 @@ function buildHumanTasks(issues: ReportIssue[]): HumanTask[] {
     tasks.push({
       title: 'Protect passwords that are already saved',
       why: 'Passwords saved before the fix stay exposed until they are changed.',
-      steps: [
-        'Ask your users to reset their passwords, or force a reset at their next login.',
-      ],
+      steps: ['Ask your users to reset their passwords, or force a reset at their next login.'],
     });
   }
   return tasks;
 }
 
+/**
+ * One prompt for all the issues, most urgent first, within MAX_PROMPT_LINES lines. Issues that
+ * don't fit are left for the next scan, and the prompt says so.
+ */
 export function buildFixPlan(issues: ReportIssue[], kind: ScanKind): FixPlan | null {
   if (!issues.length) return null;
-  const parts = splitIntoParts(buildFixItems(issues));
+  const items = buildFixItems(issues);
+  const rules = [
+    'Rules',
+    '- Fix in this order, and make sure the app still builds after each fix.',
+    "- Don't add new packages unless a fix above names one.",
+    "- If a fix needs a decision I haven't given you, stop and ask me.",
+    '- When done, list each file you changed, with one line on what changed.',
+  ];
+  const intro = (n: number) => {
+    const head = [
+      `Fix ${n} security ${n === 1 ? 'issue' : 'issues'} in this project. Make ONLY the changes below.`,
+      "Don't refactor, rename or restyle anything else. Line numbers are from before your edits.",
+    ];
+    if (kind === 'pr') head.push('These issues are in the changes on my current branch.');
+    if (kind === 'paste') head.push('The code comes from a snippet I had checked; find these lines in my project.');
+    return head;
+  };
+
+  const rendered = items.map((item, i) => renderItem(item, i + 1, kind));
+  let take = 0;
+  let used = intro(issues.length).length + 1 + rules.length;
+  while (take < rendered.length) {
+    const left = rendered.length - take - 1;
+    const cost = rendered[take].length + 1 + (left > 0 ? 2 : 0);
+    if (take > 0 && used + cost > MAX_PROMPT_LINES) break;
+    used += rendered[take].length + 1;
+    take++;
+  }
+  const covered = items.slice(0, take).reduce((n, item) => n + item.issues.length, 0);
+  const body = rendered.slice(0, take).map(lines => lines.join('\n')).join('\n\n');
+  const leftOut = issues.length - covered;
+  const later = leftOut > 0
+    ? `\n\nNot in this prompt: ${leftOut} more ${leftOut === 1 ? 'issue' : 'issues'}. After these fixes, I'll scan again and send them.`
+    : '';
+  const prompt = `${intro(covered).join('\n')}\n\n${body}${later}\n\n${rules.join('\n')}`;
   return {
-    parts: parts.map((items, i) => renderPart(items, i + 1, parts.length, kind)),
+    prompt,
+    lineCount: prompt.split('\n').length,
+    covered,
+    total: issues.length,
     humanTasks: buildHumanTasks(issues),
   };
 }
 
-/** Prompt for one issue only ("Copy just this fix"). */
+/** Prompt for one issue only. */
 export function buildSingleFixPrompt(issue: ReportIssue, kind: ScanKind): string {
-  return buildFixPlan([issue], kind)!.parts[0];
+  return buildFixPlan([issue], kind)!.prompt;
 }
 
 // ─── Verdict ─────────────────────────────────────────────────────────────────
@@ -740,14 +647,19 @@ function verdictText(
   issues: ReportIssue[],
   failedChecks: FailedCheck[]
 ): { badge: string; headline: string } {
+  const act = kind === 'pr' ? 'merge' : kind === 'paste' ? 'use this code' : 'ship';
   if (status === 'fail') {
     const badge = kind === 'pr' ? "Don't merge yet" : kind === 'paste' ? "Don't use this code yet" : "Don't ship yet";
-    const top = issues.find(i => i.key);
-    if (top?.key) return { badge, headline: PLAIN_ISSUES[top.key].headline };
-    if (issues.length) {
-      return { badge, headline: `${issues.length === 1 ? '1 security problem needs' : `${issues.length} security problems need`} fixing first.` };
-    }
-    return { badge, headline: "A check flagged a problem but didn't give details. Scan again to get them." };
+    const n = issues.length;
+    if (!n) return { badge, headline: 'A problem was flagged without details. Scan again to get them.' };
+    const now = issues.filter(i => i.tier === 'now').length;
+    const found = `${n === 1 ? '1 problem' : `${n} problems`} found.`;
+    const next = now === 0
+      ? `Fix ${n === 1 ? 'it' : 'them'} before you ${act}.`
+      : now === n
+        ? `${n === 1 ? 'It needs' : 'All of them need'} fixing before you ${act}.`
+        : `${now} ${now === 1 ? 'needs' : 'need'} fixing before you ${act}.`;
+    return { badge, headline: `${found} ${next}` };
   }
   if (status === 'pass') {
     return {
@@ -757,7 +669,7 @@ function verdictText(
   }
   const badge = "Couldn't fully check";
   if (issues.length) {
-    return { badge, headline: `We found ${issues.length === 1 ? '1 possible problem' : `${issues.length} possible problems`} but couldn't confirm ${issues.length === 1 ? 'it' : 'them'}.` };
+    return { badge, headline: `We found ${issues.length === 1 ? '1 possible problem' : `${issues.length} possible problems`} but couldn't confirm ${issues.length === 1 ? 'it' : 'them'}. Scan again to finish.` };
   }
   if (failedChecks.length) {
     return { badge, headline: "Part of the scan couldn't finish. Scan again to complete it." };
@@ -781,6 +693,7 @@ export function buildReportModel(
   const failedChecks = getFailedChecks(report);
   const status: ReportStatus = verdict === 'FAIL' ? 'fail' : verdict === 'PASS' ? 'pass' : 'unverified';
   const { badge, headline } = verdictText(status, ctx.kind, issues, failedChecks);
+  const fix = buildFixPlan(issues, ctx.kind);
 
   return {
     status,
@@ -791,8 +704,11 @@ export function buildReportModel(
     scopeLabel: ctx.scopeLabel || null,
     issues,
     otherNotes,
-    story: buildRiskStory(issues),
-    fix: buildFixPlan(issues, ctx.kind),
+    impact: buildImpact(report, issues),
+    fix,
+    urgent: issues.some(i => i.key === 'secret')
+      ? "Replace your leaked secret key. Fixing the code doesn't stop someone who already copied it."
+      : null,
     failedChecks,
     caveat: ctx.kind === 'paste'
       ? "We only saw this code. Problems that depend on the rest of your app (like login checks) can't be confirmed here."
@@ -819,14 +735,14 @@ export function getScopeLabel(report: any, kind: ScanKind, fallbackName?: string
 // ─── Markdown export ─────────────────────────────────────────────────────────
 
 /** Shown with a pass: honest about limits without saying what the scan covers. */
-export const PASS_DISCLAIMER = "No scan can promise code is 100% safe. Scan again after big changes.";
+export const PASS_DISCLAIMER = 'No scan can promise code is 100% safe. Scan again after big changes.';
 
 function fence(code: string, lang = ''): string {
   const ticks = code.includes('```') ? '````' : '```';
   return `${ticks}${lang}\n${code}\n${ticks}`;
 }
 
-/** Markdown with the same four blocks as the screen, for the download button. */
+/** Markdown with the same sections as the screen, plus the code quality notes, for the download button. */
 export function buildReportMarkdown(model: ReportModel, targetName: string, generatedAt?: string | null): string {
   const lines: string[] = [];
   const date = generatedAt ? new Date(generatedAt) : new Date();
@@ -837,47 +753,39 @@ export function buildReportMarkdown(model: ReportModel, targetName: string, gene
   lines.push(`**Scanned:** \`${targetName}\`${model.scopeLabel ? ` · ${model.scopeLabel}` : ''}${dateStr ? ` · ${dateStr}` : ''}  `);
   lines.push(`**Verdict:** ${verdictLabel} · ${model.badge}  `);
   lines.push(`**${model.headline}**`, '');
+  if (model.urgent) lines.push(`> **Do this first, yourself:** ${model.urgent}`, '');
   const incomplete = describeFailedChecks(model.failedChecks);
   if (incomplete) lines.push(`> ⚠️ ${incomplete}`, '');
   if (model.caveat) lines.push(`> ${model.caveat}`, '');
 
   if (model.issues.length) {
-    lines.push('## Issues', '');
+    lines.push(`## Issues found (${model.issues.length})`, '');
     for (const issue of model.issues) {
       lines.push(`### ${issue.n}. [${TIER_LABEL[issue.tier]}] ${issue.title}`);
-      const loc = issue.file ? `${issue.file}${issue.line ? `:${issue.line}` : ''}` : null;
-      if (loc) lines.push(`\`${loc}\`  `);
-      if (issue.why) lines.push(issue.why);
-      if (issue.impact && issue.impact !== issue.why) lines.push('', `**What could happen:** ${issue.impact}`);
+      lines.push(`<sub>${issue.tag}${issue.tag.includes(issue.technicalName) ? '' : ` · ${issue.technicalName}`}</sub>`, '');
+      if (issue.why) lines.push(issue.why, '');
+      const loc = issue.file ? `${issue.file}${issue.line ? `, line ${issue.line}` : ''}` : issue.line ? `Line ${issue.line}` : null;
+      if (loc) lines.push(`\`${loc}\``);
+      if (issue.alsoAt.length) lines.push('', `Same problem in ${issue.alsoAt.length} more ${issue.alsoAt.length === 1 ? 'place' : 'places'}: ${issue.alsoAt.join(', ')}`);
       if (issue.quoteNotFound) lines.push('', `> **Note:** ${QUOTE_NOT_FOUND_NOTE}`);
       if (issue.snippet) lines.push('', fence(issue.snippet, fenceLanguageForFile(issue.file)));
-      const cwes = Array.isArray(issue.finding.cwes) && issue.finding.cwes.length ? ` · ${issue.finding.cwes.join(', ')}` : '';
-      lines.push('', `<sub>Technical: ${issue.technicalName}${cwes}</sub>`, '');
+      lines.push('');
     }
   }
 
-  if (model.story) {
-    lines.push('## What could happen', '');
-    if (model.story.mode === 'separate') {
-      lines.push(model.story.intro || '');
-      model.story.lines.forEach(l => lines.push(`- ${l}`));
-    } else {
-      lines.push(model.story.lines.join(' '));
-    }
-    if (model.story.more > 0) lines.push('', `Plus ${model.story.more} more ${model.story.more === 1 ? 'issue' : 'issues'} listed above.`);
-    if (model.story.bottomLine) lines.push('', `**${model.story.bottomLine}**`);
-    lines.push('');
+  if (model.impact) {
+    lines.push('## What this means for you', '');
+    model.impact.paragraphs.forEach(p => lines.push(p.lead ? `**${p.lead}.** ${impactText({ ...p, lead: null })}` : impactText(p), ''));
+    if (model.impact.more > 0) lines.push(`Plus ${model.impact.more} more ${model.impact.more === 1 ? 'issue' : 'issues'} listed above.`, '');
+    if (model.impact.bottomLine) lines.push(`**Bottom line:** ${model.impact.bottomLine}`, '');
   }
 
   if (model.fix) {
-    const n = model.fix.parts.length;
-    model.fix.parts.forEach((part, i) => {
-      lines.push(n > 1 ? `## Fix prompt, part ${i + 1} of ${n}` : '## Fix prompt', '');
-      lines.push('Paste this into your AI coding tool (Cursor, Lovable, Claude, v0…).', '');
-      lines.push(fence(part, 'text'), '');
-    });
+    lines.push('## Fix prompt', '');
+    lines.push('Paste this into your AI coding tool (Cursor, Lovable, Claude, v0…).', '');
+    lines.push(fence(model.fix.prompt, 'text'), '');
     if (model.fix.humanTasks.length) {
-      lines.push("## Do this yourself (your AI tool can't)", '');
+      lines.push('## Things only you can do', '', "Your AI tool can't do these for you.", '');
       for (const task of model.fix.humanTasks) {
         lines.push(`**${task.title}**  `);
         if (task.why) lines.push(`_${task.why}_`);
@@ -889,16 +797,16 @@ export function buildReportMarkdown(model: ReportModel, targetName: string, gene
   }
 
   if (model.otherNotes.length) {
-    lines.push(`## Other notes (${model.otherNotes.length})`, '', 'Code quality notes. They are not security problems and do not affect the verdict.', '');
+    lines.push(`## Code tidiness notes (${model.otherNotes.length})`, '', "These aren't security problems and don't affect the verdict.", '');
     for (const note of model.otherNotes) {
       const file = note.primaryLocation?.file || note.file;
       const line = note.primaryLocation?.line || note.line;
       const loc = file ? ` \`${file}${line ? `:${line}` : ''}\`` : '';
-      lines.push(`- ${getCleanIssueName(note)}${loc}: ${firstSentence(note.description || note.message || '')}`);
+      lines.push(`- ${getCleanIssueName(note)}${loc}: ${sentences(note.description || note.message || '')}`);
     }
     lines.push('');
   }
 
-  if (model.status === 'pass') lines.push(PASS_DISCLAIMER, '');
+  lines.push(model.status === 'pass' ? PASS_DISCLAIMER : 'No scan can promise code is 100% safe.', '');
   return lines.join('\n');
 }

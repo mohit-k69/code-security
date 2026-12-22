@@ -1,17 +1,18 @@
 /**
- * Report summary: verdict text, plain issues, one combined story, one fix prompt.
+ * Report model: verdict text, issue cards, "What this means for you", one fix prompt, manual steps.
  */
 import assert from 'assert';
 import {
   buildIssues,
   buildReportModel,
-  buildRiskStory,
+  buildImpact,
   buildFixPlan,
+  impactText,
   buildReportMarkdown,
   maskSecrets,
   getScanKind,
   makeGithubFileLink,
-  MAX_FIXES_PER_PART,
+  MAX_PROMPT_LINES,
 } from '../src/lib/reportSummary';
 
 let passed = 0;
@@ -51,66 +52,79 @@ const quality = { category: 'quality', rule: 'QUA-008', title: 'Deep nesting', d
 
 console.log('\n=== REPORT SUMMARY ===\n');
 
-test('issues are numbered by urgency, with plain titles, and exclude quality notes', () => {
+test('issues are numbered by urgency, with plain titles, type tags, and exclude quality notes', () => {
   const issues = buildIssues([xss, quality, secret, idor]);
   assert.strictEqual(issues.length, 3);
   assert.deepStrictEqual(issues.map(i => i.tier), ['now', 'now', 'soon']);
   assert.deepStrictEqual(issues.map(i => i.n), [1, 2, 3]);
   assert.strictEqual(issues[2].title, 'User content can run code in browsers');
-  assert.strictEqual(issues.find(i => i.key === 'secret')!.why, 'A live Stripe secret key is in browser code.');
+  assert.strictEqual(issues[2].tag, 'Cross-site scripting (XSS) · CWE-79');
+  assert.strictEqual(issues.find(i => i.key === 'secret')!.why, 'A live Stripe secret key is in browser code. It ships to every visitor.', 'the scanner\'s own 1-2 sentences');
+});
+
+test('the tag shows the precise CWE, not a broad parent', () => {
+  const vaultLike = f({ cwes: ['CWE-330', 'CWE-323'], severity: 'critical', description: 'd', primaryLocation: { file: 'v.py', line: 1 } });
+  assert.strictEqual(buildIssues([vaultLike])[0].tag, 'Nonce reuse · CWE-323');
+});
+
+test('repeats are listed on one card', () => {
+  const repeated = f({ ...idor, occurrences: [{ file: 'app/api/orders/[id]/route.ts', line: 12 }, { file: 'app/api/invoices/[id]/route.ts', line: 8 }, { line: 30 }] });
+  const issue = buildIssues([repeated])[0];
+  assert.deepStrictEqual(issue.alsoAt, ['app/api/invoices/[id]/route.ts:8', 'app/api/orders/[id]/route.ts:30']);
 });
 
 test('live keys never reach the screen or the fix prompt', () => {
   const issues = buildIssues([secret]);
   assert(!issues[0].snippet!.includes(LIVE_KEY), 'snippet must be masked');
   assert(issues[0].snippet!.startsWith('const stripe'), 'shared indentation is trimmed');
-  const prompt = buildFixPlan(issues, 'pr')!.parts[0];
+  const prompt = buildFixPlan(issues, 'pr')!.prompt;
   assert(!prompt.includes(LIVE_KEY), 'prompt must be masked');
   assert(maskSecrets('AKIAABCDEFGHIJKLMNOP').includes('••••'), 'AWS key masked');
   assert.strictEqual(maskSecrets('const x = 1;'), 'const x = 1;', 'ordinary code unchanged');
 });
 
-test('issues that put the same thing at risk are told as one chain', () => {
-  const story = buildRiskStory(buildIssues([secret, idor, xss]))!;
-  assert.strictEqual(story.mode, 'linked');
-  assert.strictEqual(story.lines.length, 3);
-  assert(story.lines.every(l => /\[\d\]\.$/.test(l)), 'every sentence cites its issue');
-  assert(story.lines.slice(1).some(l => l.startsWith('The same person')), 'later steps continue the chain');
-  assert(/money taken/.test(story.bottomLine!) && /accounts taken over/.test(story.bottomLine!));
+test('"What this means for you" is the AI\'s summary, with its citations as issue numbers', () => {
+  const s = { ...secret, findingId: 's1' };
+  const o = { ...idor, findingId: 'o1' };
+  const report = { impactSummary: {
+    paragraphs: [{ lead: 'Your Stripe account is open', text: 'The leaked key [f2] lets anyone charge cards. [f7]' }, { text: 'Orders can be read [f1].' }],
+    bottomLine: 'Money and orders are at risk.', refs: { f1: 'o1', f2: 's1' },
+  } };
+  const issues = buildIssues([s, o]);
+  const impact = buildImpact(report, issues)!;
+  assert.strictEqual(impact.source, 'ai');
+  const secretN = issues.find(i => i.key === 'secret')!.n;
+  const idorN = issues.find(i => i.key === 'accessControl')!.n;
+  assert.strictEqual(impactText(impact.paragraphs[0]), `Your Stripe account is open. The leaked key [${secretN}] lets anyone charge cards.`, 'an unknown citation is dropped');
+  assert.strictEqual(impactText(impact.paragraphs[1]), `Orders can be read [${idorN}].`);
+  assert.strictEqual(impact.bottomLine, 'Money and orders are at risk.');
 });
 
-test('unrelated issues are listed as separate risks, not forced into one story', () => {
-  const story = buildRiskStory(buildIssues([secret, dos]))!;
-  assert.strictEqual(story.mode, 'separate');
-  assert(/separate problems/.test(story.intro!));
+test('without the AI\'s summary: each issue\'s own impact, never stock text', () => {
+  const withImpact = { ...idor, impact: 'Any signed-in user can read any order. More detail.' };
+  const impact = buildImpact({}, buildIssues([withImpact, xss]))!;
+  assert.strictEqual(impact.source, 'issues');
+  assert.strictEqual(impact.paragraphs.length, 1, 'the issue with no impact of its own is left out');
+  assert.strictEqual(impactText(impact.paragraphs[0]), "Users can reach other users' data. Any signed-in user can read any order. More detail. [1]");
+  assert.strictEqual(impact.more, 1);
+  assert.strictEqual(buildImpact({}, buildIssues([xss, dos])), null, 'no text from the scan: no section');
+  assert.strictEqual(buildImpact({ impactSummary: { paragraphs: [], refs: {} } }, buildIssues([xss])), null);
 });
 
-test('the story covers at most 3 kinds of problem and counts the rest', () => {
-  const extra = [
-    f({ cwes: ['CWE-89'], severity: 'critical', description: 'd', primaryLocation: { file: 'a.ts', line: 1 } }),
-    f({ cwes: ['CWE-918'], severity: 'critical', description: 'd', primaryLocation: { file: 'b.ts', line: 1 } }),
-  ];
-  const story = buildRiskStory(buildIssues([secret, idor, xss, ...extra]))!;
-  assert.strictEqual(story.lines.length, 3);
-  assert.strictEqual(story.more, 2);
-});
-
-test('one issue gives a one-line story', () => {
-  const story = buildRiskStory(buildIssues([idor]))!;
-  assert.strictEqual(story.mode, 'single');
-  assert.strictEqual(story.lines.length, 1);
-});
-
-test('fix prompt: one part for a small scan, with scope, anchors and checks', () => {
+test('fix prompt: one prompt with scope, a "Now" quote, the change and a check per fix', () => {
   const plan = buildFixPlan(buildIssues([secret, idor, xss]), 'pr')!;
-  assert.strictEqual(plan.parts.length, 1);
-  const p = plan.parts[0];
+  const p = plan.prompt;
   assert(p.startsWith('Fix 3 security issues in this project. Make ONLY the changes below.'));
   assert(p.includes('Line numbers are from before your edits'));
   assert(p.includes('These issues are in the changes on my current branch.'));
-  assert(p.includes('File: app/api/orders/[id]/route.ts (line 12)'));
-  assert((p.match(/Done when:/g) || []).length === 3);
+  assert(p.includes('app/api/orders/[id]/route.ts (line 12)'));
+  assert(p.includes('   Now: const order = await db.order.findUnique({ where: { id: params.id } });'));
+  assert.strictEqual((p.match(/Done when:/g) || []).length, 3);
+  assert.strictEqual((p.match(/   Do: /g) || []).length, 3);
+  assert(p.includes('read it from process.env.STRIPE_SECRET_KEY'), 'the scanner\'s own fix text');
   assert(p.includes("If a fix needs a decision I haven't given you, stop and ask me."));
+  assert(plan.lineCount <= MAX_PROMPT_LINES);
+  assert.strictEqual(plan.covered, 3);
   assert.strictEqual(plan.humanTasks.length, 1, 'a leaked key needs a human task');
   const task = plan.humanTasks[0];
   assert(/src\/lib\/payments\.ts/.test(task.title));
@@ -119,21 +133,26 @@ test('fix prompt: one part for a small scan, with scope, anchors and checks', ()
 });
 
 test('the same problem in many places becomes one fix', () => {
-  const many = Array.from({ length: 4 }, (_, i) => f({ ...idor, primaryLocation: { file: `app/api/r${i}.ts`, line: 5 + i } }));
-  const p = buildFixPlan(buildIssues(many), 'project')!.parts;
-  assert.strictEqual(p.length, 1);
-  assert(p[0].startsWith('Fix 1 security issue'));
-  assert(p[0].includes('Same problem in these places:'));
-  assert(p[0].includes('Apply the same fix at each place listed.'));
+  const many = Array.from({ length: 5 }, (_, i) => f({ ...idor, primaryLocation: { file: `app/api/r${i}.ts`, line: 5 + i } }));
+  const p = buildFixPlan(buildIssues(many), 'project')!.prompt;
+  assert(p.startsWith('Fix 5 security issues'));
+  assert.strictEqual((p.match(/^\d+\) /gm) || []).length, 1);
+  assert(p.includes('app/api/r0.ts (line 5), app/api/r1.ts (line 6), app/api/r2.ts (line 7) and 2 more'));
+  assert(p.includes('Apply the same fix in each place listed.'));
 });
 
-test('large scans split the fix prompt into parts', () => {
-  const kinds = ['CWE-798', 'CWE-639', 'CWE-79', 'CWE-89', 'CWE-918', 'CWE-78', 'CWE-22'];
-  const many = kinds.map((c, i) => f({ cwes: [c], severity: 'critical', description: 'd', primaryLocation: { file: `src/f${i}.ts`, line: 1 } }));
-  const parts = buildFixPlan(buildIssues(many), 'project')!.parts;
-  assert(parts.length >= 3, `7 fixes in 7 files need 3 parts, got ${parts.length}`);
-  assert(parts[0].includes('This is part 1 of 3'));
-  parts.forEach(p => assert((p.match(/^\d+\) /gm) || []).length <= MAX_FIXES_PER_PART));
+test('a big scan stays within 40 lines: most urgent first, the rest wait for the next scan', () => {
+  const kinds = ['CWE-79', 'CWE-798', 'CWE-639', 'CWE-89', 'CWE-918', 'CWE-78', 'CWE-22', 'CWE-1333', 'CWE-209'];
+  const many = kinds.map((c, i) => f({
+    cwes: [c], severity: i === 0 ? 'info' : 'critical', description: 'd', primaryLocation: { file: `src/f${i}.ts`, line: 1 },
+    suggestion: 'Line one of the fix.\nLine two of the fix.',
+  }));
+  const plan = buildFixPlan(buildIssues(many), 'project')!;
+  assert(plan.lineCount <= MAX_PROMPT_LINES, `${plan.lineCount} lines`);
+  assert(plan.covered < plan.total, 'some issues wait');
+  assert(plan.prompt.includes(`Not in this prompt: ${plan.total - plan.covered} more`));
+  assert(plan.prompt.startsWith(`Fix ${plan.covered} security`));
+  assert(!plan.prompt.includes('src/f0.ts'), 'the "Worth a look" issue is the one left out');
 });
 
 test('verdict text: PR fail, clean pass, partial check, paste caveat', () => {
@@ -143,11 +162,15 @@ test('verdict text: PR fail, clean pass, partial check, paste caveat', () => {
   ] };
   const fail = buildReportModel(report, [secret, idor, xss], 'FAIL', { kind: 'pr' });
   assert.strictEqual(fail.badge, "Don't merge yet");
-  assert.strictEqual(fail.headline, "Signed-in users can reach other users' data.", 'headline comes from issue 1');
+  assert.strictEqual(fail.headline, '3 problems found. 2 need fixing before you merge.');
+  assert(fail.urgent && /leaked secret key/.test(fail.urgent), 'a leaked key is flagged next to the verdict');
+  assert.strictEqual(buildReportModel(report, [idor], 'FAIL', { kind: 'upload' }).headline, '1 problem found. It needs fixing before you ship.');
+  assert.strictEqual(buildReportModel(report, [xss], 'FAIL', { kind: 'paste' }).headline, '1 problem found. Fix it before you use this code.');
+  assert.strictEqual(buildReportModel(report, [idor], 'FAIL', { kind: 'pr' }).urgent, null);
 
   const pass = buildReportModel(report, [quality], 'PASS', { kind: 'project' });
   assert.strictEqual(pass.badge, 'Safe to ship');
-  assert.strictEqual(pass.story, null);
+  assert.strictEqual(pass.impact, null);
   assert.strictEqual(pass.fix, null);
   assert.strictEqual(pass.otherNotes.length, 1);
 
@@ -157,7 +180,7 @@ test('verdict text: PR fail, clean pass, partial check, paste caveat', () => {
 
   const paste = buildReportModel({}, [idor], 'FAIL', { kind: 'paste' });
   assert(paste.caveat && /only saw this code/.test(paste.caveat));
-  assert(paste.fix!.parts[0].includes('find these lines in my project'));
+  assert(paste.fix!.prompt.includes('find these lines in my project'));
 });
 
 test("reports never name the checks or say how many there are", () => {
@@ -181,38 +204,39 @@ test('scan kind and GitHub links', () => {
   assert.strictEqual(makeGithubFileLink('acme', 'shop', 'not-a-sha'), undefined);
 });
 
-test('markdown export follows the same four blocks', () => {
-  const model = buildReportModel({}, [secret, idor, xss, quality], 'FAIL', { kind: 'pr', scopeLabel: 'PR #42 "Add checkout"' });
+test('markdown export follows the screen, plus the tidiness notes', () => {
+  const report = { impactSummary: { paragraphs: [{ lead: 'Leaked key', text: 'It can be copied [f1].' }], refs: { f1: 'k' } } };
+  const model = buildReportModel(report, [{ ...secret, findingId: 'k' }, idor, xss, quality], 'FAIL', { kind: 'pr', scopeLabel: 'PR #42 "Add checkout"' });
   const md = buildReportMarkdown(model, 'acme/shop', '2026-12-21T10:00:00Z');
-  const order = ['# Cody security report', '## Issues', '## What could happen', '## Fix prompt', '## Do this yourself', '## Other notes (1)'];
+  const order = ['# Cody security report', '**Do this first, yourself:**', '## Issues found (3)', '## What this means for you', '## Fix prompt', '## Things only you can do', '## Code tidiness notes (1)'];
   let at = -1;
   for (const h of order) {
     const i = md.indexOf(h);
     assert(i > at, `${h} missing or out of order`);
     at = i;
   }
+  const keyN = model.issues.find(i => i.key === 'secret')!.n;
+  assert(md.includes(`**Leaked key.** It can be copied [${keyN}].`), 'citations become issue numbers');
   assert(!md.includes(LIVE_KEY));
 });
 
-test('story and proof use only the scan\'s own text and code', () => {
+test('cards and prompt use only the scan\'s own text and code', () => {
   const unknown = { category: 'security', severity: 'critical', title: 'ODD_THING', description: 'Odd thing in the code.', primaryLocation: { file: 'a.ts', line: 3 } };
-  assert.strictEqual(buildRiskStory(buildIssues([unknown])), null, 'no text for it: no guessed story');
-  const withImpact = { ...unknown, impact: 'Someone can read every order in the shop. More detail.' };
-  const story = buildRiskStory(buildIssues([withImpact]))!;
-  assert(story.lines[0].startsWith('Someone can read every order in the shop [1]'), story.lines[0]);
+  assert.strictEqual(buildImpact({}, buildIssues([unknown])), null, 'no text for it: no guessed impact');
+  assert.strictEqual(buildIssues([{ ...unknown, description: '' }])[0].why, '', 'no description: no made-up explanation');
 
   const excerpt = ['10| a()', '11| b()', '12| c()', '13| bad()', '14| d()', '15| e()', '16| f()'].join('\n');
   const real = { ...secret, codeExcerpt: excerpt, primaryLocation: { file: 'x.ts', line: 13 }, quoteNotFound: true };
   const issue = buildIssues([real])[0];
+  assert.strictEqual(issue.snippet, excerpt, 'the card shows the real numbered lines');
   assert(issue.quoteNotFound);
-  const prompt = buildFixPlan([issue], 'pr')!.parts[0];
-  assert(prompt.includes('12| c()\n') && prompt.includes('13| bad()') && prompt.includes('14| d()'), 'prompt shows the lines around the flagged one');
-  assert(!prompt.includes('10| a()'), prompt);
+  const prompt = buildFixPlan([issue], 'pr')!.prompt;
+  assert(prompt.includes('   Now: bad()'), 'the prompt quotes the flagged line itself');
+  assert(!prompt.includes('c()'), prompt);
   assert(prompt.includes('could not be found in the file'));
-  assert(prompt.includes('the number before "|" is the line number'));
 });
 
-test('the vault nonce example: own words in the story, no claims the code doesn\'t support', () => {
+test('the vault nonce example: the scanner\'s own fix, no extra steps', () => {
   const vault = {
     category: 'security', severity: 'high', rule: 'CRYPTO-C4', title: 'CRYPTOGRAPHIC_FAILURE: vault.py:138', cwes: ['CWE-330', 'CWE-323'],
     description: 'The AES-GCM nonce is derived from sha256(tenant_id:purpose), so every secret for the same tenant and purpose shares one nonce.',
@@ -222,24 +246,16 @@ test('the vault nonce example: own words in the story, no claims the code doesn\
   };
   const issues = buildIssues([vault]);
   assert.strictEqual(issues[0].title, 'Encrypted data reuses the same nonce');
-  const story = buildRiskStory(issues)!;
-  assert(story.lines[0].startsWith('Anyone with a copy of the stored secrets can compare them and fake new ones [1]'), story.lines[0]);
-  assert(!/accounts taken over/.test(story.bottomLine || ''), `bottom line claims more than the code shows: ${story.bottomLine}`);
-  assert(/private data exposed/.test(story.bottomLine || ''), String(story.bottomLine));
-  const prompt = buildFixPlan(issues, 'paste')!.parts[0];
+  const impact = buildImpact({}, issues)!;
+  assert(impactText(impact.paragraphs[0]).includes('Anyone with a copy of the stored secrets can compare them and fake new ones.'));
+  const prompt = buildFixPlan(issues, 'paste')!.prompt;
   const doneWhen = prompt.split('\n').find(l => l.includes('Done when:'))!;
   assert(!/stor|save/i.test(doneWhen), `"Done when" adds a step: ${doneWhen}`);
   assert(prompt.includes('The code already stores nonce_b64'), 'the fix text is the scanner\'s own');
 
   // With no scanner text, the stock change asks to save the nonce only if it is missing.
-  const bare = buildFixPlan(buildIssues([{ ...vault, impact: undefined, suggestion: undefined }]), 'paste')!.parts[0];
+  const bare = buildFixPlan(buildIssues([{ ...vault, impact: undefined, suggestion: undefined }]), 'paste')!.prompt;
   assert(bare.includes('if it is not already saved'), bare);
-});
-
-test('the story\'s bottom line names only harms its own sentences describe', () => {
-  const sql = f({ title: 'SQL injection', description: 'Query built from input.', cwes: ['CWE-89'], severity: 'critical', primaryLocation: { file: 'db.ts', line: 3 } });
-  const story = buildRiskStory(buildIssues([sql]))!;
-  assert.strictEqual(story.bottomLine, 'Bottom line: private data exposed.');
 });
 
 console.log(`\n  ${passed} report summary tests passed\n`);

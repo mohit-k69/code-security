@@ -262,7 +262,7 @@ const RULE_IMPACT_KEY: Record<string, ImpactKey> = {
  * Parent CWEs that cover many different problems; a more specific CWE on the same finding wins.
  * Same list as BROAD_CWES in supabase/functions/analyze-repository/services/FindingText.ts.
  */
-const BROAD_CWES = new Set(['16', '20', '200', '284', '330', '664', '693', '707', '710']);
+export const BROAD_CWES = new Set(['16', '20', '200', '284', '330', '664', '693', '707', '710']);
 
 /** Keyword fallback for findings without a CWE we have text for. */
 function impactKeyFromText(t: string): ImpactKey | undefined {

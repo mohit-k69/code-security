@@ -47,18 +47,86 @@ export function quoteInFile(content: string | undefined, snippet: string): boole
 
 const EXCERPT_RADIUS = 2;
 const EXCERPT_MAX_LINE = 240;
+/** A block longer than this is cut to the lines around the finding. */
+const BLOCK_MAX_LINES = 60;
+const BLOCK_WINDOW = 25;
+/** How far up to look for the start of the block that holds the finding. */
+const BLOCK_CLIMB_LIMIT = 120;
+
+/** A line that starts a function, method, class or route handler, in the common languages. */
+const DECLARATION = new RegExp([
+  String.raw`^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:def|class|function\*?|fn|func|sub|interface|impl)\b`,
+  String.raw`^\s*(?:public|private|protected|internal|static|override)\b`,
+  String.raw`^\s*(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*(?::[^=]+)?=\s*(?:async\s*)?(?:function\b|\(|[\w$]+\s*=>)`,
+  String.raw`^\s*(?:async\s+)?(?!(?:if|for|while|switch|catch|return)\b)[\w$]+\s*\([^)]*\)\s*(?::\s*[^{]+)?\{\s*$`,
+  String.raw`^\s*(?:app|router|server|api)\.\w+\(`,
+].join("|"));
+
+function indentOf(line: string): number {
+  return (line.match(/^[ \t]*/)?.[0] ?? "").replace(/\t/g, "    ").length;
+}
 
 /**
- * The real lines of the file around a finding's line, numbered ("12| code"), so the report
- * shows the code itself rather than only what the model chose to quote. Taken from the
- * redacted copy the model saw, so it holds no secret values.
+ * The first and last line (0-based) of the function or block that holds line idx, found from
+ * indentation; null when the line is at the top level or no start is found nearby.
+ */
+function enclosingBlock(lines: string[], idx: number): [number, number] | null {
+  let start = -1;
+  if (DECLARATION.test(lines[idx])) {
+    start = idx;
+  } else {
+    let level = indentOf(lines[idx]);
+    if (level === 0) return null;
+    for (let i = idx - 1; i >= 0 && idx - i <= BLOCK_CLIMB_LIMIT; i--) {
+      if (!lines[i].trim()) continue;
+      const ind = indentOf(lines[i]);
+      if (ind >= level) continue;
+      level = ind;
+      if (DECLARATION.test(lines[i]) || ind === 0) { start = i; break; }
+    }
+    if (start < 0) return null;
+  }
+  const base = indentOf(lines[start]);
+  const bodyStart = start;
+  // "export function GET(\n  req,\n) {": the block starts at the signature, not at ") {".
+  while (start > 0 && /^\s*\)/.test(lines[start])) {
+    let k = start - 1;
+    while (k > 0 && (!lines[k].trim() || indentOf(lines[k]) > base)) k--;
+    if (indentOf(lines[k]) !== base) break;
+    start = k;
+  }
+  let end = bodyStart;
+  for (let j = bodyStart + 1; j < lines.length; j++) {
+    if (!lines[j].trim()) continue;
+    if (indentOf(lines[j]) <= base) {
+      if (/^\s*(?:[}\])]|end\b)/.test(lines[j])) end = j;
+      break;
+    }
+    end = j;
+  }
+  return end >= idx ? [start, end] : null;
+}
+
+/**
+ * The real lines of the file for a finding, numbered ("12| code"): the whole function or block
+ * that holds the finding's line, so the report shows the faulty code in full, or the lines just
+ * around it when the line is at the top level. Taken from the redacted copy the model saw, so it
+ * holds no secret values.
  */
 export function codeExcerpt(content: string | undefined, line: number): string | undefined {
   if (!content || !Number.isFinite(line) || line < 1) return undefined;
   const lines = content.split("\n");
   if (line > lines.length) return undefined;
-  const from = Math.max(1, line - EXCERPT_RADIUS);
-  const to = Math.min(lines.length, line + EXCERPT_RADIUS);
+  const block = enclosingBlock(lines, line - 1);
+  let from = Math.max(1, line - EXCERPT_RADIUS);
+  let to = Math.min(lines.length, line + EXCERPT_RADIUS);
+  if (block) {
+    [from, to] = [block[0] + 1, block[1] + 1];
+    if (to - from + 1 > BLOCK_MAX_LINES) {
+      from = Math.max(from, line - BLOCK_WINDOW);
+      to = Math.min(to, line + BLOCK_WINDOW);
+    }
+  }
   const out: string[] = [];
   for (let n = from; n <= to; n++) {
     const text = lines[n - 1];

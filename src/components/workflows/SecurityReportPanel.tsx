@@ -99,7 +99,7 @@ export function SecurityReportPanel({
       <div className="w-full bg-white border-l border-gray-200 flex flex-col items-center justify-center h-full p-8 text-center shrink-0">
         <Loader2 className="w-10 h-10 text-blue-500 animate-spin mb-4" />
         <h3 className="text-gray-900 font-medium text-lg">Running Security Review...</h3>
-        <p className="text-gray-500 text-sm mt-2">Checking your code against security checkpoints and code standards.</p>
+        <p className="text-gray-500 text-sm mt-2">Checking your code for security problems.</p>
       </div>
     );
   }
@@ -235,8 +235,8 @@ export function SecurityReportPanel({
   };
 
   return (
-    <div className="w-full bg-white border-l border-gray-200 flex flex-col h-full shrink-0">
-      <div className="p-5 sm:p-6 flex-1 overflow-y-auto custom-scrollbar">
+    <div className="w-full bg-[#F6F5F2] border-l border-gray-200 flex flex-col h-full shrink-0">
+      <div className="p-4 sm:p-6 lg:p-8 flex-1 overflow-y-auto custom-scrollbar">
         <ScanReport
           model={model}
           onDownload={allFindings.length > 0 ? handleDownloadMarkdown : undefined}

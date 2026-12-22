@@ -315,7 +315,7 @@ export function runScript(cmd: string) {
   assert(md.includes('octocat/hello-world'), 'Markdown must preserve repo name');
   assert(md.includes('### 1. [Fix now]'), 'Markdown must list the security issue first');
   assert(!md.includes('### 2.'), 'Quality notes must not be numbered as security issues');
-  assert(md.includes('## Other notes (1)'), 'Markdown must keep quality notes apart from security');
+  assert(md.includes('## Code tidiness notes (1)'), 'Markdown must keep quality notes apart from security');
   assert(md.includes('SQL_INJECTION'), 'Markdown must list SQL injection');
 
   console.log('  [PASS] Paste Code and GitHub review contracts, verdicts, and markdown remain 100% intact');

@@ -349,8 +349,8 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
           </div>
         </div>
 
-        {/* 3. Results: verdict, issues with proof, what could happen, fix prompt */}
-        <div className="pt-2 text-left" data-testid="history-scan-report">
+        {/* 3. Results: verdict, issues with their code, what this means, fix prompt, manual steps */}
+        <div className="mt-2 text-left bg-[#F6F5F2] rounded-2xl p-3 sm:p-6" data-testid="history-scan-report">
           <ScanReport model={reportModel} />
         </div>
       </div>

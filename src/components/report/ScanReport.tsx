@@ -3,30 +3,42 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
-  ChevronRight,
   Copy,
   Download,
   ExternalLink,
-  UserRound,
+  FileText,
+  X,
 } from 'lucide-react';
 import {
+  type ImpactParagraph,
   type ReportIssue,
   type ReportModel,
   type Tier,
   TIER_LABEL,
   PASS_DISCLAIMER,
-  buildSingleFixPrompt,
 } from '../../lib/reportSummary';
-import { getCleanIssueName, describeFailedChecks, QUOTE_NOT_FOUND_NOTE } from '../../lib/findingsGrouping';
+import { describeFailedChecks, QUOTE_NOT_FOUND_NOTE } from '../../lib/findingsGrouping';
 
-/** Issues shown before "Show more": enough for a typical scan, short enough to scan in seconds. */
-const VISIBLE_ISSUES = 5;
+/** Issue cards shown before the "Show N more issues" dropdown. */
+const VISIBLE_ISSUES = 2;
+/** Code blocks up to this long are shown whole; longer ones show VISIBLE_CODE_LINES first. */
+const FOLD_CODE_OVER = 20;
+/** Code lines shown before "Show full code": enough to see the problem in context. */
+const VISIBLE_CODE_LINES = 15;
 
-const TIER_STYLE: Record<Tier, { dot: string; pill: string }> = {
-  now: { dot: 'bg-red-500', pill: 'bg-red-50 text-red-700 border-red-200' },
-  soon: { dot: 'bg-amber-500', pill: 'bg-amber-50 text-amber-800 border-amber-200' },
-  look: { dot: 'bg-gray-400', pill: 'bg-gray-50 text-gray-700 border-gray-200' },
+/** Font stacks: see .report-sans and .report-mono in src/index.css. */
+const SANS = 'report-sans';
+const MONO = 'report-mono';
+
+const TIER_STYLE: Record<Tier, string> = {
+  now: 'bg-[#FCEBEA] text-[#A1261F]',
+  soon: 'bg-[#FBF0DC] text-[#86520A]',
+  look: 'bg-[#EEF0F3] text-[#4A5160]',
 };
+
+const CARD = 'bg-white border border-[#E7E5E0]';
+const PILL_DARK = 'min-h-[44px] px-5 rounded-full bg-[#1C1F24] text-white text-[14.5px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer hover:bg-[#2E333A] transition-colors';
+const PILL_LIGHT = 'min-h-[44px] px-[18px] rounded-full border border-[#DAD7D0] bg-white text-[#1C1F24] text-[14.5px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer hover:bg-[#F6F5F2] transition-colors';
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -49,25 +61,28 @@ function useCopied(): [string | null, (key: string, text: string) => void] {
   return [copied, copy];
 }
 
-function SectionTitle({ children, id }: { children: React.ReactNode; id?: string }) {
+function SectionHeading({ id, children, aside }: { id?: string; children: React.ReactNode; aside?: React.ReactNode }) {
   return (
-    <h3 id={id} className="text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-2.5">
-      {children}
-    </h3>
+    <div className="flex items-center gap-2.5 flex-wrap">
+      <h3 id={id} className="m-0 text-[20px] font-semibold tracking-[-0.01em] text-[#1C1F24]">{children}</h3>
+      {aside}
+    </div>
   );
 }
 
-function TierPill({ tier }: { tier: Tier }) {
-  const s = TIER_STYLE[tier];
+/** The issue's number, as a small round chip: on its card and where the impact text cites it. */
+function IssueNumber({ n, small }: { n: number; small?: boolean }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${s.pill}`}>
-      <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} aria-hidden="true" />
-      {TIER_LABEL[tier]}
+    <span
+      className={`inline-flex items-center justify-center rounded-full bg-[#EEF0F3] text-[#1C1F24] font-bold shrink-0 ${small ? 'w-5 h-5 text-[11.5px] align-[1px] mx-0.5' : 'w-[26px] h-[26px] text-[13px]'}`}
+      aria-label={`issue ${n}`}
+    >
+      {n}
     </span>
   );
 }
 
-// ─── Block 1: verdict ────────────────────────────────────────────────────────
+// ─── 1. Verdict ──────────────────────────────────────────────────────────────
 
 function VerdictHeader({
   model,
@@ -83,336 +98,319 @@ function VerdictHeader({
   downloaded?: boolean;
 }) {
   const tone = model.status === 'fail'
-    ? { icon: <AlertTriangle className="w-5 h-5 text-red-600" />, circle: 'bg-red-100', text: 'text-red-700', tag: 'border-red-200 text-red-700' }
+    ? { circle: 'bg-[#FCEBEA]', icon: <X className="w-[22px] h-[22px] text-[#B42318]" strokeWidth={2.4} />, tag: 'bg-[#FCEBEA] text-[#A1261F]' }
     : model.status === 'pass'
-      ? { icon: <Check className="w-5 h-5 text-emerald-600" />, circle: 'bg-emerald-100', text: 'text-emerald-700', tag: 'border-emerald-200 text-emerald-700' }
-      : { icon: <AlertTriangle className="w-5 h-5 text-amber-600" />, circle: 'bg-amber-100', text: 'text-amber-800', tag: 'border-amber-200 text-amber-800' };
+      ? { circle: 'bg-[#E4F4EA]', icon: <Check className="w-[22px] h-[22px] text-[#16794A]" strokeWidth={2.4} />, tag: 'bg-[#E4F4EA] text-[#16794A]' }
+      : { circle: 'bg-[#FBF0DC]', icon: <AlertTriangle className="w-[22px] h-[22px] text-[#B26B00]" />, tag: 'bg-[#FBF0DC] text-[#86520A]' };
   const verdictLabel = model.verdict === 'NOT_VERIFIED' ? 'NOT VERIFIED' : model.verdict;
   // When nothing was found, the headline already says the scan didn't finish.
   const failedNote = model.status === 'unverified' && model.issues.length === 0 ? '' : describeFailedChecks(model.failedChecks);
-  const parts = model.fix?.parts.length ?? 0;
 
   return (
-    <header className="space-y-3" data-testid="report-verdict">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0">
-          <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${tone.circle}`}>{tone.icon}</div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className={`text-xl font-bold leading-tight ${tone.text}`}>{model.badge}</h2>
-              <span className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded border bg-white ${tone.tag}`}>
-                {verdictLabel}
-              </span>
-            </div>
-            <p className="mt-1 text-[15px] font-semibold text-gray-900 leading-snug">{model.headline}</p>
+    <header className={`${CARD} rounded-[20px] p-5 sm:p-7 flex flex-col gap-[18px]`} data-testid="report-verdict">
+      <div className="flex gap-4 items-start">
+        <div className={`w-12 h-12 rounded-full flex items-center justify-center shrink-0 ${tone.circle}`} aria-hidden="true">{tone.icon}</div>
+        <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h2 className="m-0 text-[24px] sm:text-[26px] leading-tight font-bold tracking-[-0.01em] text-[#1C1F24]">{model.badge}</h2>
+            <span className={`${MONO} text-[11.5px] font-semibold tracking-[0.04em] rounded-full px-2.5 py-1 ${tone.tag}`}>{verdictLabel}</span>
           </div>
+          <p className="m-0 text-[16px] leading-normal text-[#3D434C]">{model.headline}</p>
         </div>
-        {onDownload && (
-          <button
-            id="download-results-md-btn"
-            type="button"
-            onClick={onDownload}
-            className={`p-2 rounded-lg transition-all border cursor-pointer flex items-center justify-center shrink-0 ${
-              downloaded
-                ? 'bg-emerald-50 text-emerald-600 border-emerald-300'
-                : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50 hover:text-gray-900 hover:border-gray-300'
-            }`}
-            title={downloaded ? 'Downloaded' : 'Download report (.md)'}
-            aria-label="Download report (.md)"
-          >
-            {downloaded ? <Check className="w-4 h-4 text-emerald-600" /> : <Download className="w-4 h-4" />}
-          </button>
-        )}
       </div>
 
-      {model.scopeLabel && <p className="text-xs text-gray-500 truncate" title={model.scopeLabel}>{model.scopeLabel}</p>}
-      {model.status === 'pass' && <p className="text-xs text-gray-500">{PASS_DISCLAIMER}</p>}
+      {model.scopeLabel && <p className="m-0 text-[13px] text-[#646A73] truncate" title={model.scopeLabel}>{model.scopeLabel}</p>}
+      {model.status === 'pass' && <p className="m-0 text-[13px] text-[#646A73]">{PASS_DISCLAIMER}</p>}
+
+      {model.urgent && model.fix?.humanTasks.length ? (
+        <a
+          href="#report-manual"
+          data-testid="report-urgent"
+          className="flex gap-3 items-start no-underline bg-[#FFF6E5] border border-[#F0D9A8] rounded-xl px-4 py-3.5 text-[#5C3D07] hover:bg-[#FFF1D6]"
+        >
+          <AlertTriangle className="w-[18px] h-[18px] text-[#B26B00] shrink-0 mt-0.5" aria-hidden="true" />
+          <span className="text-[14.5px] leading-normal"><strong>Do this first, yourself:</strong> {model.urgent} <span className="underline">See how</span></span>
+        </a>
+      ) : null}
 
       {failedNote && (
-        <div role="status" data-testid="failed-checks-note" className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
-          <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-600" />
+        <div role="status" data-testid="failed-checks-note" className="flex items-start gap-2.5 rounded-xl bg-[#FFF6E5] border border-[#F0D9A8] px-4 py-3 text-[14px] text-[#5C3D07]">
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-[#B26B00]" aria-hidden="true" />
           <span>{failedNote}</span>
         </div>
       )}
       {model.caveat && (
-        <p className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg p-2.5">{model.caveat}</p>
+        <p className="m-0 text-[14px] leading-normal text-[#3D434C] bg-[#F6F5F2] rounded-xl px-4 py-3" data-testid="report-caveat">{model.caveat}</p>
       )}
 
-      {model.fix && (
-        <button
-          type="button"
-          onClick={onCopyFix}
-          data-testid="copy-fix-prompt-header"
-          className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
-            fixCopied ? 'bg-emerald-600 text-white' : 'bg-gray-900 text-white hover:bg-gray-800'
-          }`}
-        >
-          {fixCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-          {fixCopied ? 'Copied — paste it into your AI tool' : parts > 1 ? `Copy fix prompt (part 1 of ${parts})` : 'Copy fix prompt'}
-        </button>
+      {(model.fix || onDownload) && (
+        <div className="flex gap-2.5 flex-wrap">
+          {model.fix && (
+            <button type="button" onClick={onCopyFix} data-testid="copy-fix-prompt-header" className={`${PILL_DARK} ${fixCopied ? '!bg-[#16794A]' : ''}`}>
+              {fixCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              {fixCopied ? 'Copied! Paste it into your AI tool' : 'Copy fix prompt'}
+            </button>
+          )}
+          {onDownload && (
+            <button
+              id="download-results-md-btn"
+              type="button"
+              onClick={onDownload}
+              className={PILL_LIGHT}
+              aria-label="Download report (.md)"
+            >
+              {downloaded ? <Check className="w-4 h-4 text-[#16794A]" /> : <Download className="w-4 h-4" />}
+              {downloaded ? 'Downloaded' : 'Download report'}
+            </button>
+          )}
+        </div>
       )}
     </header>
   );
 }
 
-// ─── Block 2: issues ─────────────────────────────────────────────────────────
+// ─── 2. Issues ───────────────────────────────────────────────────────────────
 
 const NUMBERED = /^(\d+)\| ?(.*)$/;
 
-/** The issue's code. Real file lines ("12| code") get a line-number gutter, with the flagged line marked. */
+/**
+ * The faulty code in a dark box. Real file lines ("12| code") get a line-number gutter with the
+ * flagged line marked; long blocks show the lines around it first, with "Show full code".
+ */
 function CodeProof({ code, line }: { code: string; line: number | null }) {
+  const [full, setFull] = useState(false);
   const lines = code.split('\n');
   const numbered = lines.every(l => NUMBERED.test(l));
+  if (!numbered) {
+    return (
+      <pre className={`m-0 rounded-xl bg-[#17191E] py-3 px-4 overflow-x-auto ${MONO} text-[12.5px] leading-[1.75] text-[#E6E8EC] whitespace-pre`}>
+        <code>{code}</code>
+      </pre>
+    );
+  }
+  const rows = lines.map(l => {
+    const [, n, text] = l.match(NUMBERED)!;
+    return { n: Number(n), text };
+  });
+  const long = rows.length > FOLD_CODE_OVER;
+  let start = 0;
+  let end = rows.length;
+  if (!full && long) {
+    const hit = Math.max(0, rows.findIndex(r => r.n === line));
+    start = Math.min(Math.max(0, hit - 5), rows.length - VISIBLE_CODE_LINES);
+    end = start + VISIBLE_CODE_LINES;
+  }
+
   return (
-    <pre className="mt-2.5 rounded-lg bg-gray-900 border border-gray-800 py-2.5 overflow-x-auto text-xs leading-relaxed">
-      {numbered ? (
-        <code className="font-mono text-gray-100 block min-w-max">
-          {lines.map((l, i) => {
-            const [, n, text] = l.match(NUMBERED)!;
-            const hit = line !== null && Number(n) === line;
+    <div className="flex flex-col gap-2.5">
+      <pre className={`m-0 rounded-xl bg-[#17191E] py-3 overflow-x-auto ${MONO} text-[12.5px] leading-[1.75]`}>
+        <code className="block min-w-max">
+          {rows.slice(start, end).map(r => {
+            const hit = line !== null && r.n === line;
             return (
-              <span key={i} className={`flex pr-3 ${hit ? 'bg-red-500/15' : ''}`} data-flagged={hit || undefined}>
-                <span className={`select-none w-12 shrink-0 text-right pr-3 border-l-2 ${hit ? 'border-red-400 text-red-200' : 'border-transparent text-gray-500'}`}>{n}</span>
-                <span className="whitespace-pre">{text || ' '}</span>
+              <span
+                key={r.n}
+                className={`flex border-l-[3px] ${hit ? 'bg-[rgba(239,68,68,0.16)] border-[#F87171]' : 'border-transparent'}`}
+                data-flagged={hit || undefined}
+              >
+                <span className={`select-none w-12 shrink-0 text-right pr-3.5 ${hit ? 'text-[#FCA5A5]' : 'text-[#8B93A1]'}`}>{r.n}</span>
+                <span className="whitespace-pre text-[#E6E8EC] pr-4">{r.text || ' '}</span>
               </span>
             );
           })}
         </code>
-      ) : (
-        <code className="font-mono text-gray-100 whitespace-pre block px-3">{code}</code>
+      </pre>
+      {long && (
+        <button type="button" onClick={() => setFull(f => !f)} aria-expanded={full} className={`${PILL_LIGHT} self-start !text-[13.5px] !px-4`}>
+          {full ? 'Show less code' : `Show full code (${rows.length} lines)`}
+        </button>
       )}
-    </pre>
+    </div>
   );
 }
 
-function IssueCard({ issue, model, copied, onCopy }: {
-  key?: React.Key;
-  issue: ReportIssue;
-  model: ReportModel;
-  copied: string | null;
-  onCopy: (key: string, text: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const f = issue.finding;
-  const loc = issue.file ? `${issue.file}${issue.line ? `:${issue.line}` : ''}` : model.kind === 'paste' && issue.line ? `Line ${issue.line} of your pasted code` : null;
+function IssueCard({ issue, model }: { key?: React.Key; issue: ReportIssue; model: ReportModel }) {
+  const where = issue.line ? `Line ${issue.line}` : null;
+  const file = issue.file || (model.kind === 'paste' ? 'Pasted code' : null);
   const link = issue.file && model.fileLink ? model.fileLink(issue.file, issue.line) : null;
-  const cwes: string[] = Array.isArray(f.cwes) ? f.cwes : [];
-  const occurrences: any[] = Array.isArray(f.occurrences) && f.occurrences.length > 1 ? f.occurrences : [];
-  const suggestion = f.suggestion || f.remediation;
-  const copyKey = `issue-${issue.n}`;
 
   return (
-    <li className="rounded-xl border border-gray-200 bg-white p-4" data-testid="report-issue">
-      <div className="flex gap-3">
-        <span className="w-6 h-6 rounded-full bg-gray-100 text-gray-700 text-xs font-bold font-mono flex items-center justify-center shrink-0" aria-label={`Issue ${issue.n}`}>
-          {issue.n}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <TierPill tier={issue.tier} />
-            <h4 className="text-sm font-semibold text-gray-900 leading-snug">{issue.title}</h4>
-          </div>
-          {loc && (
-            link ? (
-              <a href={link} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs font-mono text-gray-600 hover:text-gray-900 underline underline-offset-2 break-all">
-                {loc}
-                <ExternalLink className="w-3 h-3 shrink-0" />
-              </a>
-            ) : (
-              <p className="mt-1 text-xs font-mono text-gray-600 break-all">{loc}</p>
-            )
-          )}
-          {issue.why && <p className="mt-1.5 text-sm text-gray-700 leading-relaxed">{issue.why}</p>}
-          {issue.quoteNotFound && (
-            <p className="mt-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5" data-testid="quote-not-found">
-              {QUOTE_NOT_FOUND_NOTE}
-            </p>
-          )}
-          {issue.snippet && <CodeProof code={issue.snippet} line={issue.line} />}
-
-          <button
-            type="button"
-            onClick={() => setOpen(o => !o)}
-            aria-expanded={open}
-            className="mt-2.5 inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-gray-900 cursor-pointer"
-          >
-            {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-            Technical details
-          </button>
-
-          {open && (
-            <div className="mt-2 space-y-2.5 text-xs text-gray-700 border-t border-gray-100 pt-2.5">
-              <p>
-                <span className="font-mono text-gray-900">{issue.technicalName}</span>
-                {cwes.length > 0 && <span className="text-gray-500"> · {cwes.join(', ')}</span>}
-              </p>
-              {f.description && f.description.trim() !== issue.why && <p className="leading-relaxed">{f.description}</p>}
-              {issue.impact && <p className="leading-relaxed text-gray-600">{issue.impact}</p>}
-              {suggestion && (
-                <p className="leading-relaxed"><span className="font-semibold text-gray-900">Suggested fix: </span>{suggestion}</p>
-              )}
-              {occurrences.length > 0 && (
-                <div>
-                  <p className="font-semibold text-gray-900 mb-1">Also found at</p>
-                  <ul className="font-mono text-[11px] space-y-0.5 max-h-32 overflow-y-auto custom-scrollbar">
-                    {occurrences.map((o, i) => <li key={i} className="truncate">{o.file ? `${o.file}:${o.line}` : `line ${o.line}`}</li>)}
-                  </ul>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => onCopy(copyKey, buildSingleFixPrompt(issue, model.kind))}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium border cursor-pointer transition-colors ${
-                  copied === copyKey ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
-                }`}
-              >
-                {copied === copyKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                {copied === copyKey ? 'Copied' : 'Copy just this fix'}
-              </button>
-            </div>
-          )}
-        </div>
+    <li className={`${CARD} rounded-2xl px-5 py-5 sm:px-6 flex flex-col gap-3 list-none scroll-mt-4`} data-testid="report-issue" id={`report-issue-${issue.n}`}>
+      <div className="flex items-center gap-2.5 flex-wrap">
+        <IssueNumber n={issue.n} />
+        <span className={`text-[12.5px] font-semibold rounded-full px-[11px] py-1 ${TIER_STYLE[issue.tier]}`}>{TIER_LABEL[issue.tier]}</span>
+        <span className={`${MONO} text-[12px] text-[#4A5160] border border-[#E2E4E8] rounded-full px-2.5 py-[3px]`}>{issue.tag}</span>
       </div>
+      <h4 className="m-0 text-[18px] leading-snug font-semibold text-[#1C1F24]">{issue.title}</h4>
+      {issue.why && <p className="m-0 text-[15px] leading-relaxed text-[#3D434C]">{issue.why}</p>}
+
+      {(file || where) && (
+        <div className="flex items-center gap-2 flex-wrap text-[13.5px] text-[#3D434C] min-w-0">
+          <FileText className="w-[15px] h-[15px] text-[#646A73] shrink-0" aria-hidden="true" />
+          {file && (link ? (
+            <a href={link} target="_blank" rel="noopener noreferrer" className={`${MONO} text-[13px] text-[#3B4BC0] hover:text-[#2B378F] break-all inline-flex items-center gap-1`}>
+              {file}<ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+            </a>
+          ) : (
+            <span className={`${MONO} text-[13px] text-[#1C1F24] break-all`}>{file}</span>
+          ))}
+          {file && where && <span className="text-[#8A8F97]" aria-hidden="true">·</span>}
+          {where && <span className="font-semibold">{where}</span>}
+        </div>
+      )}
+
+      {issue.alsoAt.length > 0 && (
+        <p className="m-0 text-[13.5px] leading-normal text-[#3D434C] bg-[#F6F5F2] rounded-[10px] px-3 py-2.5" data-testid="report-also-at">
+          Same problem in {issue.alsoAt.length} more {issue.alsoAt.length === 1 ? 'place' : 'places'}:{' '}
+          <span className={`${MONO} text-[12.5px] break-all`}>{issue.alsoAt.join(', ')}</span>
+        </p>
+      )}
+
+      {issue.quoteNotFound && (
+        <p className="m-0 text-[13.5px] leading-normal text-[#5C3D07] bg-[#FFF6E5] border border-[#F0D9A8] rounded-[10px] px-3 py-2.5" data-testid="quote-not-found">
+          {QUOTE_NOT_FOUND_NOTE}
+        </p>
+      )}
+
+      {issue.snippet && <CodeProof code={issue.snippet} line={issue.line} />}
     </li>
   );
 }
 
-// ─── Block 3: story ──────────────────────────────────────────────────────────
-
-function StorySection({ model }: { model: ReportModel }) {
-  const story = model.story!;
-  return (
-    <section aria-labelledby="report-story-title" data-testid="report-story">
-      <SectionTitle id="report-story-title">{model.kind === 'pr' ? 'What could happen if you merge this' : 'What could happen if you ship this'}</SectionTitle>
-      <div className="rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm text-gray-800 leading-relaxed space-y-2">
-        {story.mode === 'separate' ? (
-          <>
-            <p>{story.intro}</p>
-            <ul className="list-disc pl-5 space-y-1">
-              {story.lines.map((l, i) => <li key={i}>{l}</li>)}
-            </ul>
-          </>
-        ) : (
-          <p>{story.lines.join(' ')}</p>
-        )}
-        {story.more > 0 && (
-          <p className="text-gray-500 text-xs">Plus {story.more} more {story.more === 1 ? 'issue' : 'issues'} listed above.</p>
-        )}
-        {story.bottomLine && <p className="font-semibold text-gray-900">{story.bottomLine}</p>}
-      </div>
-    </section>
-  );
+/** "Show 4 more issues (1 Fix now, 2 Fix soon, 1 Worth a look)". */
+function moreLabel(hidden: ReportIssue[]): string {
+  const counts = (['now', 'soon', 'look'] as Tier[])
+    .map(t => [t, hidden.filter(i => i.tier === t).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([t, n]) => `${n} ${TIER_LABEL[t]}`);
+  return `Show ${hidden.length} more ${hidden.length === 1 ? 'issue' : 'issues'} (${counts.join(', ')})`;
 }
 
-// ─── Block 4: fix prompt ─────────────────────────────────────────────────────
+function IssuesSection({ model }: { model: ReportModel }) {
+  const [showAll, setShowAll] = useState(false);
+  const hidden = model.issues.slice(VISIBLE_ISSUES);
+  const shown = showAll ? model.issues : model.issues.slice(0, VISIBLE_ISSUES);
 
-function FixSection({ model, part, setPart, copied, onCopy }: {
-  model: ReportModel;
-  part: number;
-  setPart: (n: number) => void;
-  copied: string | null;
-  onCopy: (key: string, text: string) => void;
-}) {
-  const fix = model.fix!;
-  const n = fix.parts.length;
-  const key = `fix-${part}`;
   return (
-    <section aria-labelledby="report-fix-title" data-testid="report-fix">
-      <SectionTitle id="report-fix-title">Fix prompt</SectionTitle>
-      <p className="text-xs text-gray-600 mb-2.5">
-        Paste this into Cursor, Lovable, Claude, v0 or your AI coding tool.
-        {n > 1 && ' There are a lot of fixes, so they are split into parts. Do one part, scan again, then the next.'}
-      </p>
-      {n > 1 && (
-        <div className="inline-flex p-0.5 mb-2.5 rounded-lg bg-gray-100 border border-gray-200" role="tablist">
-          {fix.parts.map((_, i) => (
-            <button
-              key={i}
-              type="button"
-              role="tab"
-              aria-selected={part === i}
-              onClick={() => setPart(i)}
-              className={`px-3 py-1 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
-                part === i ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              Part {i + 1}
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="relative rounded-xl border border-gray-200 bg-white">
+    <section aria-labelledby="report-issues-title" className="flex flex-col gap-3.5">
+      <SectionHeading
+        id="report-issues-title"
+        aside={<span className="text-[13px] font-semibold text-[#3D434C] bg-[#EAE8E3] rounded-full px-2.5 py-0.5">{model.issues.length}</span>}
+      >
+        Issues found
+      </SectionHeading>
+      <ol className="flex flex-col gap-3.5 m-0 p-0">
+        {shown.map(issue => <IssueCard key={issue.n} issue={issue} model={model} />)}
+      </ol>
+      {hidden.length > 0 && (
         <button
           type="button"
-          onClick={() => onCopy(key, fix.parts[part])}
-          data-testid="copy-fix-prompt"
-          className={`absolute top-2 right-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border cursor-pointer transition-colors ${
-            copied === key ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
-          }`}
+          onClick={() => setShowAll(s => !s)}
+          aria-expanded={showAll}
+          data-testid="report-more-issues"
+          className="min-h-[52px] rounded-2xl border border-dashed border-[#CFCBC2] bg-white text-[#1C1F24] text-[15px] font-semibold flex items-center justify-center gap-2.5 px-4 py-2 cursor-pointer hover:bg-[#FBFAF8] text-center"
         >
-          {copied === key ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-          {copied === key ? 'Copied' : 'Copy'}
+          {showAll ? 'Show fewer issues' : moreLabel(hidden)}
+          <ChevronDown className={`w-[18px] h-[18px] shrink-0 transition-transform ${showAll ? 'rotate-180' : ''}`} strokeWidth={2.2} aria-hidden="true" />
         </button>
-        <pre className="p-4 pt-10 max-h-96 overflow-auto custom-scrollbar text-xs font-mono text-gray-800 leading-relaxed whitespace-pre-wrap break-words">
-          {fix.parts[part]}
-        </pre>
-      </div>
-      <p className="mt-2 text-xs text-gray-500">When your AI tool is done, scan again to confirm the fixes worked.</p>
-
-      {fix.humanTasks.length > 0 && (
-        <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4" data-testid="report-human-steps">
-          <p className="flex items-center gap-1.5 text-sm font-semibold text-amber-900">
-            <UserRound className="w-4 h-4" />
-            Do this yourself (your AI tool can't)
-          </p>
-          <div className="mt-3 space-y-3">
-            {fix.humanTasks.map((task, i) => (
-              <div key={i} className={i > 0 ? 'pt-3 border-t border-amber-200/70' : ''}>
-                <p className="text-sm font-semibold text-gray-900 break-words">{task.title}</p>
-                {task.why && <p className="mt-0.5 text-xs text-amber-900/80">{task.why}</p>}
-                <ul className="mt-2 list-disc pl-5 space-y-1 text-sm text-gray-800 leading-relaxed marker:text-amber-600">
-                  {task.steps.map((step, j) => <li key={j}>{step}</li>)}
-                </ul>
-              </div>
-            ))}
-          </div>
-        </div>
       )}
     </section>
   );
 }
 
-// ─── Footer: other notes ─────────────────────────────────────────────────────
+// ─── 3. What this means for you ─────────────────────────────────────────────
 
-function OtherNotes({ notes }: { notes: any[] }) {
-  const [open, setOpen] = useState(false);
+function ImpactParagraphView({ p }: { key?: React.Key; p: ImpactParagraph }) {
   return (
-    <section data-testid="report-other-notes">
-      <button
-        type="button"
-        onClick={() => setOpen(o => !o)}
-        aria-expanded={open}
-        className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
-      >
-        <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Other notes ({notes.length})</span>
-        {open ? <ChevronDown className="w-4 h-4 text-gray-500" /> : <ChevronRight className="w-4 h-4 text-gray-500" />}
-      </button>
-      <p className="text-xs text-gray-500 mt-1">Code quality notes. Not security problems, and they don't affect the verdict.</p>
-      {open && (
-        <ul className="mt-2.5 space-y-2">
-          {notes.map((note, i) => {
-            const file = note.primaryLocation?.file || note.file;
-            const line = note.primaryLocation?.line || note.line;
-            return (
-              <li key={i} className="rounded-lg border border-gray-200 p-3 text-xs">
-                <p className="font-semibold text-gray-900">{getCleanIssueName(note)}</p>
-                {file && <p className="font-mono text-gray-500 mt-0.5 break-all">{file}{line ? `:${line}` : ''}</p>}
-                {(note.description || note.message) && <p className="text-gray-700 mt-1 leading-relaxed">{note.description || note.message}</p>}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+    <p className="m-0 text-[15.5px] leading-[1.7] text-[#2E333A]">
+      {p.lead && <><strong className="text-[#1C1F24]">{p.lead}.</strong>{' '}</>}
+      {p.parts.map((part, i) => ('ref' in part
+        ? <a key={i} href={`#report-issue-${part.ref}`} className="no-underline"><IssueNumber n={part.ref} small /></a>
+        : <React.Fragment key={i}>{part.text}</React.Fragment>))}
+    </p>
+  );
+}
+
+function ImpactSection({ model }: { model: ReportModel }) {
+  const impact = model.impact!;
+  const n = model.issues.length;
+  return (
+    <section aria-labelledby="report-impact-title" className="flex flex-col gap-3.5" data-testid="report-impact">
+      <SectionHeading id="report-impact-title">What this means for you</SectionHeading>
+      <div className={`${CARD} rounded-2xl p-5 sm:p-6 flex flex-col gap-3.5`}>
+        {impact.paragraphs.map((p, i) => <ImpactParagraphView key={i} p={p} />)}
+        {impact.more > 0 && (
+          <p className="m-0 text-[14px] text-[#646A73]">Plus {impact.more} more {impact.more === 1 ? 'issue' : 'issues'} listed above.</p>
+        )}
+        {impact.bottomLine && (
+          <div className="bg-[#F6F5F2] rounded-xl px-4 py-3.5 text-[15px] leading-normal text-[#1C1F24]">
+            <strong>Bottom line:</strong> {impact.bottomLine}
+          </div>
+        )}
+        <p className="m-0 text-[12.5px] text-[#646A73]">
+          {impact.source === 'ai'
+            ? `Written by Cody's AI from the ${n === 1 ? 'issue' : `${n} issues`} above. It only describes what ${n === 1 ? 'that issue shows' : 'those issues show'}.`
+            : 'From what we found in each issue above.'}
+        </p>
+      </div>
+    </section>
+  );
+}
+
+// ─── 4. Fix prompt ───────────────────────────────────────────────────────────
+
+function FixSection({ model, copied, onCopy }: { model: ReportModel; copied: boolean; onCopy: () => void }) {
+  const fix = model.fix!;
+  const covers = fix.covered === fix.total
+    ? `covers ${fix.total === 1 ? 'the issue' : `all ${fix.total} issues`}`
+    : `covers ${fix.covered} of ${fix.total} issues`;
+  return (
+    <section aria-labelledby="report-fix-title" className="flex flex-col gap-3.5" data-testid="report-fix">
+      <SectionHeading id="report-fix-title" aside={<span className="text-[13px] text-[#646A73]">{fix.lineCount} lines · {covers}</span>}>
+        Fix prompt
+      </SectionHeading>
+      <div className={`${CARD} rounded-2xl overflow-hidden`}>
+        <div className="flex items-center justify-between gap-3 flex-wrap py-3 pr-3.5 pl-5 border-b border-[#EFEDE8]">
+          <p className="m-0 text-[14px] text-[#3D434C]">Paste this into Cursor, Lovable, Claude or v0.</p>
+          <button type="button" onClick={onCopy} data-testid="copy-fix-prompt" className={`${PILL_DARK} !text-[14px] !px-[18px] ${copied ? '!bg-[#16794A]' : ''}`}>
+            {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+            {copied ? 'Copied!' : 'Copy'}
+          </button>
+        </div>
+        <pre className={`m-0 px-5 py-[18px] bg-[#FBFAF8] ${MONO} text-[12.5px] leading-[1.7] text-[#2E333A] whitespace-pre-wrap break-words`}>{fix.prompt}</pre>
+      </div>
+      <p className="m-0 text-[13.5px] text-[#646A73]">When your AI tool is done, scan again to check the fixes worked.</p>
+    </section>
+  );
+}
+
+// ─── 5. Things only you can do ───────────────────────────────────────────────
+
+function ManualSection({ model }: { model: ReportModel }) {
+  const tasks = model.fix!.humanTasks;
+  return (
+    <section id="report-manual" aria-labelledby="report-manual-title" className="flex flex-col gap-3.5 scroll-mt-4" data-testid="report-human-steps">
+      <div className="flex flex-col gap-1">
+        <SectionHeading id="report-manual-title">Things only you can do</SectionHeading>
+        <p className="m-0 text-[14px] text-[#646A73]">Your AI tool can't do these for you.</p>
+      </div>
+      <div className="bg-[#FFF9EE] border border-[#F0DFC0] rounded-2xl px-5 py-5 sm:px-6 flex flex-col gap-[18px]">
+        {tasks.map((task, i) => {
+          const id = `report-manual-task-${i}`;
+          return (
+            <div key={i} className="flex gap-3.5 items-start">
+              <input type="checkbox" id={id} className="w-5 h-5 mt-0.5 shrink-0 accent-[#1C1F24] cursor-pointer" />
+              <div className="flex flex-col gap-1.5 min-w-0">
+                <label htmlFor={id} className="text-[15.5px] font-semibold text-[#1C1F24] cursor-pointer break-words">{task.title}</label>
+                {task.why && <p className="m-0 text-[14px] leading-normal text-[#6A4A12]">{task.why}</p>}
+                <ol className="mt-1 mb-0 pl-5 flex flex-col gap-1 text-[14.5px] leading-normal text-[#2E333A] list-decimal">
+                  {task.steps.map((step, j) => <li key={j}>{step}</li>)}
+                </ol>
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }
@@ -426,49 +424,31 @@ export interface ScanReportProps {
 }
 
 /**
- * The scan results: verdict, numbered issues with proof, one "what could happen", one fix prompt.
+ * The scan results: verdict, numbered issues with the faulty code, "What this means for you",
+ * one fix prompt, then the steps only the user can take.
  * Used by the live results panel and by a review opened from history.
  */
 export function ScanReport({ model, onDownload, downloaded }: ScanReportProps) {
   const [copied, copy] = useCopied();
-  const [part, setPart] = useState(0);
-  const [showAll, setShowAll] = useState(false);
-  const visible = showAll ? model.issues : model.issues.slice(0, VISIBLE_ISSUES);
-  const hidden = model.issues.length - visible.length;
+  const footer = [
+    model.status === 'pass' ? '' : 'No scan can promise code is 100% safe.',
+    model.otherNotes.length > 0 && onDownload ? "Code tidiness notes, which aren't security problems, are in the downloaded report." : '',
+  ].filter(Boolean).join(' ');
 
   return (
-    <div className="space-y-6 text-left" data-testid="scan-report">
+    <div className={`flex flex-col gap-7 sm:gap-8 text-left text-[#1C1F24] ${SANS}`} data-testid="scan-report">
       <VerdictHeader
         model={model}
-        onCopyFix={() => { setPart(0); copy('fix-header', model.fix!.parts[0]); }}
+        onCopyFix={() => copy('fix-header', model.fix!.prompt)}
         fixCopied={copied === 'fix-header'}
         onDownload={onDownload}
         downloaded={downloaded}
       />
-
-      {model.issues.length > 0 && (
-        <section aria-labelledby="report-issues-title">
-          <SectionTitle id="report-issues-title">Issues found</SectionTitle>
-          <ol className="space-y-3">
-            {visible.map(issue => (
-              <IssueCard key={issue.n} issue={issue} model={model} copied={copied} onCopy={copy} />
-            ))}
-          </ol>
-          {hidden > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowAll(true)}
-              className="mt-3 w-full py-2 rounded-lg border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
-            >
-              Show {hidden} more {hidden === 1 ? 'issue' : 'issues'}
-            </button>
-          )}
-        </section>
-      )}
-
-      {model.story && <StorySection model={model} />}
-      {model.fix && <FixSection model={model} part={part} setPart={setPart} copied={copied} onCopy={copy} />}
-      {model.otherNotes.length > 0 && <OtherNotes notes={model.otherNotes} />}
+      {model.issues.length > 0 && <IssuesSection model={model} />}
+      {model.impact && model.status !== 'pass' && <ImpactSection model={model} />}
+      {model.fix && <FixSection model={model} copied={copied === 'fix'} onCopy={() => copy('fix', model.fix!.prompt)} />}
+      {model.fix && model.fix.humanTasks.length > 0 && <ManualSection model={model} />}
+      {footer && <p className="m-0 text-[12.5px] text-[#646A73] text-center">{footer}</p>}
     </div>
   );
 }

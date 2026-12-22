@@ -17,6 +17,7 @@
 
 import type { SanitizedContextPackage } from "../services/types.ts";
 import type { ILLMProvider, TokenUsage } from "./providers/ILLMProvider.ts";
+import { writeImpactSummary } from "../services/ImpactSummary.ts";
 import type { CheckpointResult } from "../services/CheckpointRunner.ts";
 import type { RegisteredCheckpoint } from "./registry/types.ts";
 import type { SecurityReport, RepositoryContext } from "./report/types.ts";
@@ -212,6 +213,13 @@ export class ReviewOrchestrator {
       allCheckpoints.length,
       repositoryContext
     );
+
+    // 7b. "What this means for you": one short call that only reads the findings.
+    const reported = [...report.findings.critical, ...report.findings.warning, ...report.findings.info];
+    if (reported.length > 0) {
+      const impactSummary = await writeImpactSummary(this.provider, this.models?.standard, reported);
+      if (impactSummary) report.impactSummary = impactSummary;
+    }
 
     const pipelineEndTime = performance.now();
 

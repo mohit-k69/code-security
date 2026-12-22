@@ -16,6 +16,7 @@ import { FindingAggregator } from '../supabase/functions/analyze-repository/orch
 import { ReportGenerator } from '../supabase/functions/analyze-repository/orchestrator/report/ReportGenerator.ts';
 import { CryptographySpec } from '../supabase/functions/analyze-repository/prompts/specifications/CryptographySpec.ts';
 import { preciseCwes, quoteInFile, codeExcerpt } from '../supabase/functions/analyze-repository/services/FindingText.ts';
+import { parseImpactSummary, summaryInputs, buildImpactPrompt, writeImpactSummary, IMPACT_SUMMARY_SYSTEM } from '../supabase/functions/analyze-repository/services/ImpactSummary.ts';
 import { checkReportText } from '../supabase/functions/analyze-repository/evals/ReportTextChecks.ts';
 import { CryptographyEvalDataset } from '../supabase/functions/analyze-repository/evals/datasets/CryptographyEvalDataset.ts';
 
@@ -200,7 +201,7 @@ console.log('\n--- 2. Impact text matches the finding ---');
   assert(proofMd.includes('138| def _compute_nonce'), 'download shows the real lines');
   assert(proofMd.includes(QUOTE_NOT_FOUND_NOTE), 'download warns about the missing quote');
   assert(fixPrompt(proof).includes(QUOTE_NOT_FOUND_NOTE), 'fix prompt warns about the missing quote');
-  assert(fixPrompt(proof).includes('138| def _compute_nonce'), 'fix prompt quotes the flagged real line');
+  assert(fixPrompt(proof).includes('Now: def _compute_nonce(self):'), 'fix prompt quotes the flagged real line');
   console.log('  [PASS] empty impact is left out; real code lines and the missing-quote note are shown');
 }
 
@@ -331,5 +332,62 @@ console.log('\n--- 4. Evals check the report wording ---');
   assert.strictEqual(checkReportText(scenario, result({ impact, suggestion: 'encrypt() already returns the nonce and it is already stored; only generate it with os.urandom(12).' })).length, 0);
   console.log('  [PASS] wrong impact, needless fix steps, made-up quotes and missing impact are counted');
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The card shows the whole faulty block
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n--- The code box holds the whole function around the finding ---');
+{
+  const py = 'import os\n\nclass TenantVault:\n    def __init__(self, key):\n        self._aes = AESGCM(key)\n\n    def _nonce(self, tenant_id, purpose):\n        digest = hashlib.sha256(tenant_id.encode()).digest()\n        return digest[:12]\n\n    def encrypt(self, t):\n        return self._nonce(t, "x")\n';
+  assert.strictEqual(codeExcerpt(py, 8), '7|     def _nonce(self, tenant_id, purpose):\n8|         digest = hashlib.sha256(tenant_id.encode()).digest()\n9|         return digest[:12]', 'a Python method, start to end');
+
+  const ts = 'import { db } from "@/lib/db";\n\nexport async function GET(\n  req: Request,\n  { params }: { params: { id: string } }\n) {\n  const order = await db.order.findUnique({\n    where: { id: params.id },\n  });\n  return Response.json(order);\n}\n\nexport const x = 1;\n';
+  const block = codeExcerpt(ts, 8)!;
+  assert(block.startsWith('3| export async function GET('), block);
+  assert(block.endsWith('11| }'), block);
+  assert(!block.includes('export const x'), 'stops at the end of the function');
+
+  const route = 'app.post("/login", async (req, res) => {\n  const user = await db.query("SELECT * FROM users WHERE email = \'" + req.body.email + "\'");\n  res.json(user);\n});\n';
+  assert.strictEqual(codeExcerpt(route, 2)!.split('\n').length, 4, 'an Express route handler, start to end');
+
+  const top = 'import Stripe from "stripe";\n\nconst stripe = new Stripe(process.env.KEY);\n\nexport function a() {}\n';
+  assert.strictEqual(codeExcerpt(top, 3), '1| import Stripe from "stripe";\n2| \n3| const stripe = new Stripe(process.env.KEY);\n4| \n5| export function a() {}', 'a top-level line keeps the lines around it');
+
+  const huge = 'function big() {\n' + Array.from({ length: 200 }, (_, i) => `  step${i}();`).join('\n') + '\n}\n';
+  const cut = codeExcerpt(huge, 120)!.split('\n');
+  assert(cut.length <= 51 && cut.some(l => l.startsWith('120| ')), 'a very long function is cut to the lines around the finding');
+  console.log('  [PASS] whole functions for Python, TypeScript and route handlers; top-level and long code stay short');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// "What this means for you": the AI's answer is checked before it is kept
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n--- "What this means for you" is checked before it is kept ---');
+await (async () => {
+  const refs = { f1: 'a', f2: 'b' };
+  const ok = parseImpactSummary('```json\n{"paragraphs":[{"lead":"Your Stripe account is open.","text":"The leaked key [f1] lets anyone charge cards. [f9]"}],"bottomLine":"Money could be taken [f1]."}\n```', refs)!;
+  assert.deepStrictEqual(ok, { paragraphs: [{ lead: 'Your Stripe account is open', text: 'The leaked key [f1] lets anyone charge cards.' }], bottomLine: 'Money could be taken.', refs });
+  assert.strictEqual(parseImpactSummary('{"paragraphs":[{"text":"The checkpoint found [f1]."}]}', refs), null, 'an answer that talks about the checks is dropped');
+  assert.strictEqual(parseImpactSummary('{"paragraphs":[{"text":"Issue CWE-79 [f1]."}]}', refs), null, 'jargon is dropped');
+  assert.strictEqual(parseImpactSummary('{"paragraphs":[{"text":"No citations here."}]}', refs), null, 'an answer that cites no issue is dropped');
+  assert.strictEqual(parseImpactSummary('not json', refs), null);
+
+  const inputs = summaryInputs([{ findingId: 'x', severity: 'info' }, { findingId: 'y', severity: 'critical', description: 'Key in code', impact: 'Money taken' }]);
+  assert.deepStrictEqual(inputs.map(i => [i.ref, i.finding.findingId]), [['f1', 'y'], ['f2', 'x']], 'most severe first');
+  const prompt = buildImpactPrompt(inputs);
+  assert(prompt.includes('[f1] severity: critical') && prompt.includes('What could happen: Money taken'));
+  assert(!/checkpoint|checker/i.test(IMPACT_SUMMARY_SYSTEM.replace(/how the review was done/, '')), 'the instructions name no checks');
+
+  const failing = { name: 't', generateContent: () => Promise.reject(new Error('down')) };
+  const warn = console.warn; console.warn = () => {};
+  assert.strictEqual(await writeImpactSummary(failing as any, 'm', [{ findingId: 'y', severity: 'critical' }]), null, 'a failed call leaves the section out');
+  console.warn = warn;
+  let calls = 0;
+  const good = { name: 't', generateContent: async () => { calls++; return { text: '{"paragraphs":[{"lead":"Leaked key","text":"It can be copied [f1]."}]}' }; } };
+  assert.strictEqual(await writeImpactSummary(good as any, 'm', []), null, 'no findings: no call');
+  assert.strictEqual(calls, 0);
+  assert.deepStrictEqual(await writeImpactSummary(good as any, 'm', [{ findingId: 'y', severity: 'critical' }]), { paragraphs: [{ lead: 'Leaked key', text: 'It can be copied [f1].' }], refs: { f1: 'y' } });
+  console.log('  [PASS] citations kept only for real issues; talk of checks, jargon and failed calls leave it out');
+})();
 
 console.log('\nAll report accuracy tests passed.');

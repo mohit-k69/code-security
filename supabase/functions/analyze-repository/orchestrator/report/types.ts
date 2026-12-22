@@ -1,3 +1,4 @@
+import type { ImpactSummary } from "../../services/ImpactSummary.ts";
 // ─── Report Generator Types ─────────────────────────────────────
 // Output schema for the final security review report.
 // The Report Generator is a pure formatting component.
@@ -92,4 +93,7 @@ export interface SecurityReport {
 
   /** ISO 8601 timestamp of report generation */
   generatedAt: string;
+
+  /** "What this means for you", written by the model from the findings; absent when none or it failed */
+  impactSummary?: ImpactSummary;
 }

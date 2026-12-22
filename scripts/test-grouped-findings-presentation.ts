@@ -183,15 +183,18 @@ async function runAllTests() {
     assert.strictEqual(groups[3].category, 'style');    // Style
   });
 
-  // Test 7: Shared ScanReport component: verdict, issues with proof, one story, one fix prompt
-  await runTest('7. ScanReport.tsx renders the verdict, numbered issues with proof, one story and one fix prompt', () => {
+  // Test 7: Shared ScanReport component: verdict, issues with proof, "what this means", one fix prompt
+  await runTest('7. ScanReport.tsx renders the verdict, numbered issues with proof, the impact section and one fix prompt', () => {
     const code = fs.readFileSync(path.resolve('src/components/report/ScanReport.tsx'), 'utf8');
     assert(code.includes('function VerdictHeader'), 'Must render the verdict header');
     assert(code.includes('function IssueCard'), 'Must render one card per issue');
     assert(code.includes('issue.snippet'), 'Issue cards must show the offending code');
-    assert(code.includes('function StorySection'), 'Must render one combined story');
+    assert(code.includes('const VISIBLE_ISSUES = 2;'), 'Must show 2 issues before the dropdown');
+    assert(code.includes('Show fewer issues'), 'The dropdown must close again');
+    assert(code.includes('Show full code'), 'Long code must fold behind "Show full code"');
+    assert(code.includes('function ImpactSection'), 'Must render "What this means for you"');
     assert(code.includes('function FixSection'), 'Must render one fix prompt');
-    assert(code.includes('Copy just this fix'), 'Must keep a per-issue prompt as a fallback');
+    assert(code.includes('function ManualSection'), 'Must render the steps only the user can take');
     assert(!code.includes('getCodingAgentPrompt'), 'Per-issue prompts must not be shown by default');
   });
 
