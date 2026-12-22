@@ -81,7 +81,7 @@ export const PLAIN_ISSUES: Record<ImpactKey, PlainIssue> = {
     title: "Users can reach other users' data",
     headline: "Signed-in users can reach other users' data.",
     risk: "Someone signs up, changes an ID in a request, and reads or changes other people's records",
-    assets: ['data', 'accounts'],
+    assets: ['data'],
     fixTitle: 'Check that the record belongs to the signed-in user',
     doneWhen: "requesting another user's record returns 403 or 404.",
     change: "Get the signed-in user from the session (return 401 if there is none) and only return or change records that belong to that user.",
@@ -153,7 +153,7 @@ export const PLAIN_ISSUES: Record<ImpactKey, PlainIssue> = {
     title: 'Database queries can be hijacked',
     headline: 'Someone could read, change or delete everything in your database.',
     risk: 'Someone types crafted text into a form and makes your database hand over, change or delete any data',
-    assets: ['data', 'accounts'],
+    assets: ['data'],
     fixTitle: 'Use parameterized database queries',
     doneWhen: 'user input is passed as query parameters, never pasted into the SQL text.',
     change: 'Pass user input as query parameters (placeholders) instead of building the SQL string from it.',
@@ -171,7 +171,7 @@ export const PLAIN_ISSUES: Record<ImpactKey, PlainIssue> = {
     title: 'File paths can escape their folder',
     headline: 'Someone could read files on your server, including your secrets.',
     risk: 'Someone asks for a file path like ../../.env and reads files they should never see, such as your secrets',
-    assets: ['data', 'server'],
+    assets: ['data'],
     fixTitle: 'Keep file access inside its folder',
     doneWhen: 'a path containing ../ is rejected.',
     change: 'Resolve the requested path against the allowed folder and reject it if the result is outside that folder.',
@@ -180,7 +180,7 @@ export const PLAIN_ISSUES: Record<ImpactKey, PlainIssue> = {
     title: 'Your server can be told to fetch any URL',
     headline: 'Your server can be tricked into reaching private systems.',
     risk: 'Someone makes your server fetch internal addresses, exposing private services and cloud credentials',
-    assets: ['server', 'data'],
+    assets: ['data'],
     fixTitle: 'Only fetch URLs from an allowed list',
     doneWhen: 'requests to internal or unlisted addresses are refused.',
     change: 'Only fetch URLs whose host is on an explicit allow list, and block private and internal addresses.',
@@ -207,10 +207,10 @@ export const PLAIN_ISSUES: Record<ImpactKey, PlainIssue> = {
     title: 'Encrypted data reuses the same nonce',
     headline: 'Your encrypted data could be read or faked.',
     risk: 'Someone who gets a copy of the encrypted data compares values to read them, or makes fake ones the app accepts',
-    assets: ['data', 'accounts'],
+    assets: ['data'],
     fixTitle: 'Use a fresh random nonce for every encryption',
-    doneWhen: 'each encryption uses a new random nonce, stored next to the encrypted value.',
-    change: 'Generate a new random nonce (IV) for every encryption with a secure random source, and store it with the encrypted value.',
+    doneWhen: 'each encryption uses a new random nonce, so no two encrypted values share one.',
+    change: 'Generate a new random nonce (IV) for every encryption with a secure random source. Decryption needs that nonce: if it is not already saved with the encrypted value, save it there.',
   },
   dos: {
     title: 'Some inputs can freeze your app',
@@ -470,6 +470,12 @@ function groupIssues(issues: ReportIssue[]): IssueGroup[] {
   return groups;
 }
 
+/** What could happen, as the scanner wrote it for this code; empty when it wrote nothing. */
+function scannerImpact(issue: ReportIssue): string {
+  const own = [issue.finding?.impact, issue.finding?.scenario].find(t => typeof t === 'string' && t.trim());
+  return own ? maskSecrets(own.trim()) : '';
+}
+
 function groupAssets(g: IssueGroup): Asset[] {
   return g.key ? PLAIN_ISSUES[g.key].assets : [];
 }
@@ -506,12 +512,12 @@ export function buildRiskStory(issues: ReportIssue[]): RiskStory | null {
   if (!issues.length) return null;
   const urgent = issues.filter(i => i.tier !== 'look');
   const pool = urgent.length ? urgent : issues;
-  // Each line comes from the issue's own text: our plain text for its kind, or else the impact the
-  // scanner wrote for it. An issue with neither is left out of the story rather than guessed at.
+  // Each line comes from the issue's own text: what the scanner wrote about this code first, then our
+  // plain text for its kind. An issue with neither is left out of the story rather than guessed at.
   const sentence = (g: IssueGroup): string => {
-    if (g.key) return capitalize(PLAIN_ISSUES[g.key].risk);
-    const own = g.issues.map(i => i.impact).find(Boolean);
-    return own ? capitalize(firstSentence(own).replace(/[.!?…]+$/, '')) : '';
+    const own = g.issues.map(scannerImpact).find(Boolean) || (g.key ? '' : g.issues.map(i => i.impact).find(Boolean));
+    if (own) return capitalize(firstSentence(own).replace(/[.!?…]+$/, ''));
+    return g.key ? capitalize(PLAIN_ISSUES[g.key].risk) : '';
   };
   const groups = groupIssues(pool).filter(g => sentence(g)).slice(0, MAX_STORY_GROUPS);
   if (!groups.length) return null;

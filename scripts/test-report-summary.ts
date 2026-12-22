@@ -212,4 +212,34 @@ test('story and proof use only the scan\'s own text and code', () => {
   assert(prompt.includes('the number before "|" is the line number'));
 });
 
+test('the vault nonce example: own words in the story, no claims the code doesn\'t support', () => {
+  const vault = {
+    category: 'security', severity: 'high', rule: 'CRYPTO-C4', title: 'CRYPTOGRAPHIC_FAILURE: vault.py:138', cwes: ['CWE-330', 'CWE-323'],
+    description: 'The AES-GCM nonce is derived from sha256(tenant_id:purpose), so every secret for the same tenant and purpose shares one nonce.',
+    impact: 'Anyone with a copy of the stored secrets can compare them and fake new ones. More detail here.',
+    suggestion: 'Use os.urandom(12) for a fresh nonce on every encryption. The code already stores nonce_b64.',
+    primaryLocation: { file: 'vault.py', line: 138 },
+  };
+  const issues = buildIssues([vault]);
+  assert.strictEqual(issues[0].title, 'Encrypted data reuses the same nonce');
+  const story = buildRiskStory(issues)!;
+  assert(story.lines[0].startsWith('Anyone with a copy of the stored secrets can compare them and fake new ones [1]'), story.lines[0]);
+  assert(!/accounts taken over/.test(story.bottomLine || ''), `bottom line claims more than the code shows: ${story.bottomLine}`);
+  assert(/private data exposed/.test(story.bottomLine || ''), String(story.bottomLine));
+  const prompt = buildFixPlan(issues, 'paste')!.parts[0];
+  const doneWhen = prompt.split('\n').find(l => l.includes('Done when:'))!;
+  assert(!/stor|save/i.test(doneWhen), `"Done when" adds a step: ${doneWhen}`);
+  assert(prompt.includes('The code already stores nonce_b64'), 'the fix text is the scanner\'s own');
+
+  // With no scanner text, the stock change asks to save the nonce only if it is missing.
+  const bare = buildFixPlan(buildIssues([{ ...vault, impact: undefined, suggestion: undefined }]), 'paste')!.parts[0];
+  assert(bare.includes('if it is not already saved'), bare);
+});
+
+test('the story\'s bottom line names only harms its own sentences describe', () => {
+  const sql = f({ title: 'SQL injection', description: 'Query built from input.', cwes: ['CWE-89'], severity: 'critical', primaryLocation: { file: 'db.ts', line: 3 } });
+  const story = buildRiskStory(buildIssues([sql]))!;
+  assert.strictEqual(story.bottomLine, 'Bottom line: private data exposed.');
+});
+
 console.log(`\n  ${passed} report summary tests passed\n`);
