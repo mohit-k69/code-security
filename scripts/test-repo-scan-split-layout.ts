@@ -33,11 +33,14 @@ test('1. One flag covers active scans for GitHub, GitLab and Bitbucket', () => {
     appTsx.includes("const isRepoScanActive = activeTab === 'new' && (isGithubAnalysisActive || isGitlabAnalysisActive || isBitbucketAnalysisActive);"),
     'isRepoScanActive must combine the three provider scan flags',
   );
-  // Each flag still means "a scan is running or its result is showing".
+  // Each flag means "this provider's own scan is running or its own result is showing":
+  // a report started on another screen (e.g. Paste Code) never opens the split here.
   for (const provider of ['github', 'gitlab', 'bitbucket']) {
-    const re = new RegExp(`activeWorkflow === '${provider}'[^;]*\\(isAnalyzing \\|\\| Boolean\\(analysisResult\\?\\.verdict\\)\\)`);
-    assert(re.test(appTsx), `${provider} scan flag must depend on isAnalyzing or a report verdict`);
+    const re = new RegExp(`activeWorkflow === '${provider}'[^;]*hasScanFor\\('${provider}'\\)`);
+    assert(re.test(appTsx), `${provider} scan flag must depend on a scan or result of its own`);
   }
+  assert(appTsx.includes('const hasScanFor = (workflow: string) => scanningIn === workflow || Boolean(resultFor(workflow)?.verdict);'),
+    'hasScanFor checks the scan and the result belong to that screen');
 });
 
 test('2. The sidebar hides during an active repository scan, as in Upload Files', () => {
@@ -47,11 +50,11 @@ test('2. The sidebar hides during an active repository scan, as in Upload Files'
   );
 });
 
-test('3. Repository scans use the Upload Files 45% / 55% pane split', () => {
-  assert(appTsx.includes('const leftContainerClass = isFullWorkspaceMode || isRepoScanActive'), 'left pane uses the Upload split');
-  assert(appTsx.includes('const rightContainerClass = isFullWorkspaceMode || isRepoScanActive'), 'right pane uses the Upload split');
-  assert(appTsx.includes('lg:flex lg:w-[45%] lg:h-full lg:flex-col shrink-0 border-r border-gray-200'), '45% left pane class intact');
-  assert(appTsx.includes('lg:w-[55%] shrink-0'), '55% right pane class intact');
+test('3. Repository scans use the Upload Files 45% / 55% pane split on tablets and computers', () => {
+  assert(appTsx.includes('const isPhoneSplit = isSplitPaneMode && isPhone;'), 'phones get one page at a time');
+  assert(appTsx.includes('const isTabletSplit = isSplitPaneMode && !isPhone;'), 'tablets and computers get the split');
+  assert(appTsx.includes("'flex w-[45%] h-full flex-col shrink-0 border-r border-gray-200'"), '45% left pane class intact');
+  assert(appTsx.includes("'flex h-full flex-1 min-w-0 w-[55%] shrink-0'"), '55% right pane class intact');
 });
 
 test('4. Repository scans share the Upload Files scroll container, spacing and width', () => {
