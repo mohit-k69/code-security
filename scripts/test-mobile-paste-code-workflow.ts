@@ -124,7 +124,7 @@ async function runAllTests() {
   // 6. Existing SecurityReportPanel results are displayed
   await runTest('6. Existing SecurityReportPanel results are displayed', () => {
     assert(appTsx.includes('<SecurityReportPanel'), 'SecurityReportPanel must be mounted');
-    assert(appTsx.includes('report={analysisResult?.verdict ? analysisResult : null}'), 'Report panel must receive analysisResult');
+    assert(appTsx.includes('report={reportHere?.verdict ? reportHere : null}'), 'Report panel must receive this screen\'s analysisResult');
     assert(appTsx.includes('mobile-paste-results-back-btn'), 'Dedicated mobile results header must be rendered in Paste Code mode');
   });
 

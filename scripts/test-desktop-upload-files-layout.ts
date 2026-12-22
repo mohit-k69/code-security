@@ -110,7 +110,7 @@ async function runAllTests() {
   // 5. Results panel is preserved
   await runTest('5. Results panel preserves existing SecurityReportPanel and state handling', () => {
     assert(appTsx.includes('<SecurityReportPanel'), 'SecurityReportPanel is mounted');
-    assert(appTsx.includes('analysisResult={analysisResult}'), 'Analysis result is wired');
+    assert(appTsx.includes('analysisResult={reportHere}'), 'Analysis result of this screen is wired');
     assert(appTsx.includes('isAnalyzing={isAnalyzing}'), 'Analysis loading state is wired');
   });
 

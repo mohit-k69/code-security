@@ -1,4 +1,5 @@
 import React, { useState, useEffect, Suspense } from 'react';
+import { useIsPhone } from './hooks/useIsPhone';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { ChevronLeft } from 'lucide-react';
 import { supabase } from './lib/supabase';
@@ -240,12 +241,58 @@ export default function App() {
   const [prefillEmail, setPrefillEmail] = useState<string>('');
   const [mobilePasteView, setMobilePasteView] = useState<'entry' | 'results'>('entry');
 
+  // Every scan belongs to the screen that started it (Paste Code, Upload Files, GitHub, GitLab,
+  // Bitbucket), and its report shows only there: a pasted-code report never appears on the GitLab
+  // page. Earlier reports are in Reviews. The scan state is shared, so remember who started it.
+  const [scanStartedIn, setScanStartedIn] = useState<string | null>(null);
+  const [resultOwner, setResultOwner] = useState<{ result: unknown; workflow: string } | null>(null);
+  const [errorOwner, setErrorOwner] = useState<{ error: string; workflow: string } | null>(null);
+  // Declared before the scan-start effect: when a scan finishes, its result is tagged with the
+  // screen it started in, before that is cleared.
+  useEffect(() => {
+    setResultOwner(analysisResult ? { result: analysisResult, workflow: scanStartedIn ?? activeWorkflow } : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analysisResult]);
+  useEffect(() => {
+    setErrorOwner(analysisError ? { error: analysisError, workflow: scanStartedIn ?? activeWorkflow } : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analysisError]);
+  useEffect(() => {
+    setScanStartedIn(isAnalyzing ? activeWorkflow : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAnalyzing]);
+  // The tags above land one render late, so fall back to where things are happening now.
+  const scanningIn = isAnalyzing ? (scanStartedIn ?? activeWorkflow) : null;
+  const resultIn = !analysisResult ? null
+    : resultOwner?.result === analysisResult ? resultOwner.workflow : (scanStartedIn ?? activeWorkflow);
+  const errorIn = !analysisError ? null
+    : errorOwner?.error === analysisError ? errorOwner.workflow : (scanStartedIn ?? activeWorkflow);
+  const resultFor = (workflow: string) => (resultIn === workflow ? analysisResult : null);
+  const hasScanFor = (workflow: string) => scanningIn === workflow || Boolean(resultFor(workflow)?.verdict);
+
   // A repository scan (PR or whole project) is running or its result is showing.
   // It then uses the Upload Files 2-pane layout: no sidebar, repo & PRs left, results right.
-  const isGithubAnalysisActive = activeWorkflow === 'github' && selectedRepoId !== null && (isAnalyzing || Boolean(analysisResult?.verdict));
-  const isGitlabAnalysisActive = activeWorkflow === 'gitlab' && (isAnalyzing || Boolean(analysisResult?.verdict));
-  const isBitbucketAnalysisActive = activeWorkflow === 'bitbucket' && (isAnalyzing || Boolean(analysisResult?.verdict));
+  const isGithubAnalysisActive = activeWorkflow === 'github' && selectedRepoId !== null && hasScanFor('github');
+  const isGitlabAnalysisActive = activeWorkflow === 'gitlab' && hasScanFor('gitlab');
+  const isBitbucketAnalysisActive = activeWorkflow === 'bitbucket' && hasScanFor('bitbucket');
   const isRepoScanActive = activeTab === 'new' && (isGithubAnalysisActive || isGitlabAnalysisActive || isBitbucketAnalysisActive);
+
+  // Upload Files and repository scans show files and report side by side on tablets and computers.
+  // On a phone there is no room for two panes: the report opens as its own page once the scan
+  // finishes (or a saved report is opened), with a Back button to the files or pull requests.
+  const isPhone = useIsPhone();
+  const [phoneResultsOpen, setPhoneResultsOpen] = useState(false);
+  const isPhoneSplitWorkflow = activeTab === 'new' && ['upload', 'github', 'gitlab', 'bitbucket'].includes(activeWorkflow);
+  useEffect(() => {
+    if (!isPhone || !isPhoneSplitWorkflow || isAnalyzing) {
+      setPhoneResultsOpen(false);
+      return;
+    }
+    const hasReport = Boolean(resultFor(activeWorkflow)?.verdict);
+    const hasUploadError = activeWorkflow === 'upload' && errorIn === 'upload';
+    setPhoneResultsOpen(hasReport || hasUploadError);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPhone, isPhoneSplitWorkflow, activeWorkflow, isAnalyzing, analysisResult, analysisError]);
 
   // Derived states
   const hasUploadedCode = uploadedFiles.length > 0;
@@ -473,7 +520,10 @@ export default function App() {
           onToggleMobileSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
           showBackButton={activeTab === 'new' && (activeWorkflow === 'paste' || activeWorkflow === 'upload' || activeWorkflow === 'github' || activeWorkflow === 'gitlab' || activeWorkflow === 'bitbucket' || activeWorkflow === 'sync')}
           onBack={() => {
-            if (activeWorkflow === 'paste') {
+            if (phoneResultsOpen) {
+              // On a phone the report is its own page: Back returns to the files or pull requests.
+              setPhoneResultsOpen(false);
+            } else if (activeWorkflow === 'paste') {
               if (mobilePasteView === 'results') {
                 setMobilePasteView('entry');
               } else {
@@ -519,15 +569,33 @@ export default function App() {
                 const isStandardAnalysisActive = activeWorkflow === 'upload' || activeWorkflow === 'paste';
                 const shouldShowResultsPanel = isStandardAnalysisActive || isGithubAnalysisActive || isGitlabAnalysisActive || isBitbucketAnalysisActive;
 
-                const leftContainerClass = isFullWorkspaceMode || isRepoScanActive
-                  ? `${isPasteCodeMode && mobilePasteView === 'results' ? 'hidden' : 'w-full'} lg:flex lg:w-[45%] lg:h-full lg:flex-col shrink-0 border-r border-gray-200`
-                  : shouldShowResultsPanel
-                    ? 'w-full lg:w-[35%] shrink-0 border-r border-gray-200'
-                    : 'flex-1';
+                // Upload Files and repository scans: side by side on tablets and computers; on a
+                // phone either the files / pull requests or the report, one page at a time.
+                const isPhoneSplit = isSplitPaneMode && isPhone;
+                const isTabletSplit = isSplitPaneMode && !isPhone;
 
-                const rightContainerClass = isFullWorkspaceMode || isRepoScanActive
-                  ? `${isPasteCodeMode && mobilePasteView === 'entry' ? 'hidden' : 'w-full'} lg:flex h-full flex-1 min-w-0 lg:w-[55%] shrink-0`
-                  : 'h-full flex flex-1 min-w-0 w-full lg:w-[65%] shrink-0';
+                const leftContainerClass = isPhoneSplit
+                  ? `${phoneResultsOpen ? 'hidden' : 'w-full'} shrink-0`
+                  : isTabletSplit
+                    ? 'flex w-[45%] h-full flex-col shrink-0 border-r border-gray-200'
+                    : isFullWorkspaceMode || isRepoScanActive
+                      ? `${isPasteCodeMode && mobilePasteView === 'results' ? 'hidden' : 'w-full'} lg:flex lg:w-[45%] lg:h-full lg:flex-col shrink-0 border-r border-gray-200`
+                      : shouldShowResultsPanel
+                        ? 'w-full lg:w-[35%] shrink-0 border-r border-gray-200'
+                        : 'flex-1';
+
+                const rightContainerClass = isPhoneSplit
+                  ? `${phoneResultsOpen ? 'flex' : 'hidden'} flex-col w-full h-full min-w-0`
+                  : isTabletSplit
+                    ? 'flex h-full flex-1 min-w-0 w-[55%] shrink-0'
+                    : isFullWorkspaceMode || isRepoScanActive
+                      ? `${isPasteCodeMode && mobilePasteView === 'entry' ? 'hidden' : 'w-full'} lg:flex h-full flex-1 min-w-0 lg:w-[55%] shrink-0`
+                      : 'h-full flex flex-1 min-w-0 w-full lg:w-[65%] shrink-0';
+
+                // Only the report and scan of this screen show here (see scanStartedIn above).
+                const reportHere = resultFor(activeWorkflow);
+                const isAnalyzingHere = scanningIn === activeWorkflow;
+                const errorHere = errorIn === activeWorkflow ? analysisError : null;
 
                 const handleAnalysePasteCode = () => {
                   if (!pastedCode.trim() || isAnalyzing || isLimitReached) return;
@@ -539,7 +607,7 @@ export default function App() {
                   <>
                     <div className={`${isPasteCodeMode ? 'h-full flex flex-col overflow-hidden' : isSplitPaneMode ? 'h-full flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar' : 'overflow-y-auto overflow-x-hidden custom-scrollbar'} relative bg-[#FAFAFA] transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${leftContainerClass}`}>
                       {/* Scanning Line Animation during active analysis */}
-                      {isAnalyzing && (
+                      {isAnalyzingHere && (
                         <div 
                           className="absolute inset-0 pointer-events-none overflow-hidden z-30" 
                           aria-hidden="true"
@@ -579,7 +647,7 @@ export default function App() {
                                 handleStartReview={handleStartUploadReview}
                                 isAnalyzing={isAnalyzing}
                                 isLimitReached={isLimitReached}
-                                analysisResult={analysisResult}
+                                analysisResult={reportHere}
                               />
                             )}
 
@@ -612,7 +680,7 @@ export default function App() {
                               <GitlabWorkflow 
                                 user={user}
                                 setActiveWorkflow={setActiveWorkflow}
-                                analysisResult={analysisResult}
+                                analysisResult={reportHere}
                                 setAnalysisResult={setAnalysisResult}
                                 isAnalyzing={isAnalyzing}
                                 setIsAnalyzing={setIsAnalyzing}
@@ -627,7 +695,7 @@ export default function App() {
                               <BitbucketWorkflow 
                                 user={user}
                                 setActiveWorkflow={setActiveWorkflow}
-                                analysisResult={analysisResult}
+                                analysisResult={reportHere}
                                 setAnalysisResult={setAnalysisResult}
                                 isAnalyzing={isAnalyzing}
                                 setIsAnalyzing={setIsAnalyzing}
@@ -662,7 +730,7 @@ export default function App() {
                                 retryProviderTokenSetup={retryProviderTokenSetup}
                                 reviewedItems={reviewedItems}
                                 setReviewedItems={setReviewedItems}
-                                analysisResult={analysisResult}
+                                analysisResult={reportHere}
                                 setAnalysisResult={setAnalysisResult}
                                 isAnalyzing={isAnalyzing}
                                 setIsAnalyzing={setIsAnalyzing}
@@ -675,6 +743,18 @@ export default function App() {
                       </div>
                     </div>
                     
+                    {/* Phone, back on the files or pull requests: a way to reopen the report */}
+                    {isPhoneSplit && !phoneResultsOpen && !isAnalyzingHere && (reportHere?.verdict || (isUploadMode && errorHere)) && (
+                      <button
+                        id="mobile-scan-view-results-btn"
+                        type="button"
+                        onClick={() => setPhoneResultsOpen(true)}
+                        className="fixed bottom-4 left-4 right-4 z-30 flex items-center justify-center gap-2 rounded-xl bg-[#3f2a24] px-4 py-3 text-[14px] font-semibold text-white shadow-lg active:bg-[#2c1d19] cursor-pointer"
+                      >
+                        View security results
+                      </button>
+                    )}
+
                     {/* Analysis Results Panel */}
                     {shouldShowResultsPanel && (
                       <motion.div
@@ -701,14 +781,33 @@ export default function App() {
                             <div className="w-16" />
                           </div>
                         )}
-                        <Suspense fallback={<FallbackSpinner />}>
-                          <SecurityReportPanel 
-                            report={analysisResult?.verdict ? analysisResult : null}
-                            isAnalyzing={isAnalyzing}
-                            workflow={activeWorkflow}
-                            analysisError={analysisError}
-                          />
-                        </Suspense>
+                        {/* Phone: the report is its own page, with a way back to the files or pull requests */}
+                        {isPhoneSplit && (
+                          <div className="flex items-center justify-between px-4 py-3 bg-white border-b border-gray-200 shrink-0">
+                            <button
+                              id="mobile-scan-results-back-btn"
+                              type="button"
+                              onClick={() => setPhoneResultsOpen(false)}
+                              className="flex items-center gap-1.5 text-[13px] font-medium text-[#3f2a24] hover:text-[#2c1d19] px-2.5 py-1.5 -ml-2 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer"
+                              aria-label={isUploadMode ? 'Back to your files' : 'Back to pull requests'}
+                            >
+                              <ChevronLeft className="w-4 h-4 text-[#3f2a24]" />
+                              <span>{isUploadMode ? 'Files' : 'Back'}</span>
+                            </button>
+                            <h2 className="text-[15px] font-semibold text-gray-900">Security Results</h2>
+                            <div className="w-16" />
+                          </div>
+                        )}
+                        <div className={isPhoneSplit ? 'flex-1 min-h-0 flex' : 'contents'}>
+                          <Suspense fallback={<FallbackSpinner />}>
+                            <SecurityReportPanel
+                              report={reportHere?.verdict ? reportHere : null}
+                              isAnalyzing={isAnalyzingHere}
+                              workflow={activeWorkflow}
+                              analysisError={errorHere}
+                            />
+                          </Suspense>
+                        </div>
                       </motion.div>
                     )}
                   </>
