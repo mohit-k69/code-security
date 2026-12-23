@@ -333,8 +333,8 @@ console.log("\n── Test 18: Paste Code — Explicit Auth Bypass -> FAIL ─�
   assert(report.verdict === "FAIL", "Paste Code: Explicit authentication bypass -> FAIL");
 }
 
-// ── Test 18: Paste Code — UNKNOWN + NOT_VERIFIED -> NOT_VERIFIED ──
-console.log("\n── Test 18: Paste Code — UNKNOWN + NOT_VERIFIED -> NOT_VERIFIED ──");
+// ── Test 18b: Paste Code — UNKNOWN + NOT_VERIFIED -> NOT_VERIFIED ──
+console.log("\n── Test 18b: Paste Code — UNKNOWN + NOT_VERIFIED -> NOT_VERIFIED ──");
 {
   const PASTE_CTX = { ...MOCK_REPO_CTX, commitSha: "local", name: "paste_snippet" };
   const results = [

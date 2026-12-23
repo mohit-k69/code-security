@@ -18,17 +18,11 @@
  * 14. Existing OAuth identities remain intact
  */
 
-import express from 'express';
-import http from 'http';
 import crypto from 'crypto';
 import {
   handleRecoveryVerification,
   handlePasswordResetWithTicket,
-  atomicallyClaimRecoveryTicket,
   releaseRecoveryTicketClaim,
-  markRecoveryTicketAmbiguous,
-  reconcileAmbiguousPasswordUpdate,
-  isDefinitePreUpdateFailure,
   clearMemoryRateLimits,
 } from '../src/lib/recoveryVerification';
 import {

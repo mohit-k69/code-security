@@ -1,8 +1,6 @@
 import assert from 'assert';
 import JSZip from 'jszip';
 import { runPreflightPipeline } from '../src/lib/upload/preflightPipeline';
-import { evaluateUploadThreatGate } from '../src/lib/upload/threatGate';
-import { UPLOAD_LIMITS } from '../src/lib/upload/fileSignature';
 import {
   UNTRUSTED_BOUNDARY_PREFIX,
   UNTRUSTED_BOUNDARY_SUFFIX,

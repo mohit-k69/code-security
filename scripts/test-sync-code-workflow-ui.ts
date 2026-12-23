@@ -5,9 +5,9 @@
  * 1. Dashboard shows exactly three cards: Upload Files, Paste Code, Sync Code.
  * 2. Third card name is "Sync Code" (or "Connected" when linked).
  * 3. Clicking Sync Code opens dedicated provider-selection view.
- * 4. Provider-selection shows: Sync Code, Connect your code repository, GitHub, GitLab, Bitbucket, Azure DevOps.
+ * 4. Provider-selection shows: Sync Code, Connect your code repository, GitHub, GitLab, Bitbucket.
  * 5. GitHub provider opens the existing GitHub workflow.
- * 6. GitLab, Bitbucket, and Azure DevOps show "Coming soon".
+ * 6. GitLab and Bitbucket open their own workflows, like GitHub.
  * 7. Upload Files and Paste Code workflows remain unchanged.
  * 8. Existing GitHub analysis logic and review pipeline remain intact.
  */

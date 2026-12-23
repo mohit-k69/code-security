@@ -1,5 +1,4 @@
 import assert from 'assert';
-import { supabase } from '../src/lib/supabase';
 import { analyzeCode, AnalysisResult } from '../src/analyzer';
 import { PreflightResult, ExtractedProjectFile, SuspiciousFinding } from '../src/lib/upload/types';
 

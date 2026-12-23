@@ -32,6 +32,12 @@ async function runTest(name: string, fn: () => void | Promise<void>) {
 }
 
 async function runAll() {
+  // This test signs in as a real account and rewrites that account's live oauth_connections
+  // rows (fake GitHub token, GitLab and Bitbucket rows deleted). Never as part of a plain test run.
+  if (process.env.CODY_LIVE_DB_TESTS !== '1') {
+    console.log('  (Skipping real flow e2e test: it changes live database rows; set CODY_LIVE_DB_TESTS=1 to run it)');
+    return;
+  }
   let admin;
   try {
     admin = getSupabaseAdmin();

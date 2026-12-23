@@ -26,15 +26,11 @@ import {
   GENERIC_RECOVERY_ERROR,
   GENERIC_RATE_LIMIT_ERROR,
   ACCOUNT_RATE_LIMIT_MAX,
-  IP_RATE_LIMIT_MAX,
 } from '../src/lib/recoveryVerification';
 import {
   generateRecoveryCodeSet,
-  hashRecoveryCode,
   storeRecoveryCodeHashes,
 } from '../src/lib/recoveryCodes';
-import fs from 'fs';
-import path from 'path';
 
 let passed = 0;
 let failed = 0;

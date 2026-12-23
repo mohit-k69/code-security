@@ -17,6 +17,10 @@ import fs from 'fs';
 import path from 'path';
 import { getSupabaseAdmin } from '../src/lib/authCheck';
 
+// Tests 5 and 6 write to the live database: they replace a real account's GitHub token with a
+// fake one and delete its GitLab and Bitbucket connections. They run only when asked for.
+const LIVE_DB_TESTS = process.env.CODY_LIVE_DB_TESTS === '1';
+
 console.log('==================================================================');
 console.log('   AUTOMATED TEST SUITE: MULTI-PROVIDER TOKEN PERSISTENCE & COEXISTENCE');
 console.log('==================================================================\n');
@@ -95,6 +99,10 @@ async function runAllTests() {
 
   // 5. Database Multi-Provider Coexistence Invariant in oauth_connections
   await runTest('5. Database multi-provider coexistence: One Cody user can have GitHub, GitLab, and Bitbucket simultaneously', async () => {
+    if (!LIVE_DB_TESTS) {
+      console.log('    (Skipping DB test: it rewrites a real account\'s live connections; set CODY_LIVE_DB_TESTS=1 to run it)');
+      return;
+    }
     let admin;
     try {
       admin = getSupabaseAdmin();
@@ -163,6 +171,10 @@ async function runAllTests() {
 
   // 6. Connecting one provider does not delete or overwrite existing GitHub connection
   await runTest('6. Provider independence: Connecting GitLab does not overwrite or delete existing GitHub connection', async () => {
+    if (!LIVE_DB_TESTS) {
+      console.log('    (Skipping DB test: it rewrites a real account\'s live connections; set CODY_LIVE_DB_TESTS=1 to run it)');
+      return;
+    }
     let admin;
     try {
       admin = getSupabaseAdmin();
