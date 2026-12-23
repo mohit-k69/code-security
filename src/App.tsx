@@ -187,6 +187,7 @@ export default function App() {
   const shouldReduceMotion = useReducedMotion();
 
   const [showRecoveryPrompt, setShowRecoveryPrompt] = useState(false);
+  const [isReviewOpen, setIsReviewOpen] = useState(false);
 
   useEffect(() => {
     if (!user?.id || user.recoveryPromptSeenAt) return;
@@ -296,7 +297,9 @@ export default function App() {
 
   // Inside a workflow (phone: the header shows Back instead of the main tabs).
   const isInWorkflow = activeTab === 'new' && ['paste', 'upload', 'github', 'gitlab', 'bitbucket', 'sync'].includes(activeWorkflow);
-  const isHomeOrReviews = activeTab === 'reviewed' || (activeTab === 'new' && activeWorkflow === 'none');
+  // Where the scans-left counter stays on screen: home and the Reviews list (not an open review,
+  // where it would sit on the report's text).
+  const isHomeOrReviews = (activeTab === 'reviewed' && !isReviewOpen) || (activeTab === 'new' && activeWorkflow === 'none');
   // Computer: the main tabs give the 2-pane screens their whole height.
   const desktopNavClass = (activeTab === 'new' && (activeWorkflow === 'paste' || activeWorkflow === 'upload')) || isRepoScanActive ? 'hidden' : 'hidden md:flex';
 
@@ -523,6 +526,7 @@ export default function App() {
                 setFilterOption={setFilterOption}
                 setActiveTab={setActiveTab}
                 setAnalysisResult={setAnalysisResult}
+                onReviewOpenChange={setIsReviewOpen}
               />
             </Suspense>
           ) : (

@@ -14,6 +14,8 @@ interface HistoryViewProps {
   setFilterOption: (option: string) => void;
   setActiveTab: (tab: string) => void;
   setAnalysisResult: (result: any) => void;
+  /** Told when a saved review is opened or closed (the scans-left counter steps aside for it). */
+  onReviewOpenChange?: (open: boolean) => void;
 }
 
 function formatReviewDate(date: Date): string {
@@ -32,7 +34,8 @@ export function HistoryView({
   filterOption,
   setFilterOption,
   setActiveTab,
-  setAnalysisResult: _setAnalysisResult
+  setAnalysisResult: _setAnalysisResult,
+  onReviewOpenChange
 }: HistoryViewProps) {
   const [selectedReviewId, setSelectedReviewId] = useState<string | null>(() => {
     if (typeof window !== 'undefined') {
@@ -55,6 +58,11 @@ export function HistoryView({
   });
 
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    onReviewOpenChange?.(selectedReviewId !== null);
+  }, [selectedReviewId, onReviewOpenChange]);
+  useEffect(() => () => onReviewOpenChange?.(false), [onReviewOpenChange]);
 
   // Synchronize browser history / popstate
   useEffect(() => {

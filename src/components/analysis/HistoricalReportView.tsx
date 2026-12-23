@@ -253,7 +253,7 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
 
   return (
     <div className="flex-1 flex flex-col min-w-0 bg-white overflow-y-auto custom-scrollbar">
-      <div className="w-full max-w-5xl px-3.5 sm:px-6 md:px-8 pt-4 pb-12 space-y-4 text-left">
+      <div className="w-full max-w-5xl mx-auto px-3.5 sm:px-6 md:px-8 pt-4 pb-12 space-y-4 text-left">
         {/* 1. Navigation Header */}
         <div>
           <button
