@@ -317,7 +317,13 @@ async function startServer() {
   function getCookieValue(cookieHeader: string | undefined, name: string): string | undefined {
     if (!cookieHeader) return undefined;
     const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
-    return match ? decodeURIComponent(match[1]) : undefined;
+    if (!match) return undefined;
+    try {
+      return decodeURIComponent(match[1]);
+    } catch {
+      // A malformed value (e.g. a stray "%") must not throw outside the handler's try block.
+      return match[1];
+    }
   }
 
   // Password reset endpoint using restricted recovery ticket (Phase 3)

@@ -95,7 +95,10 @@ export class GithubService implements ProviderService {
   }
 
   async getFileContent(owner: string, repo: string, path: string, ref: string): Promise<string> {
-    const res = await this.fetchGithubApi(`/repos/${owner}/${repo}/contents/${path}?ref=${ref}`, {
+    // Encode each path segment (as BitbucketService does): a "#", "?" or "%" in a file name
+    // would otherwise cut the URL short and fetch the wrong thing.
+    const encodedPath = path.split('/').map(encodeURIComponent).join('/');
+    const res = await this.fetchGithubApi(`/repos/${owner}/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`, {
       headers: {
         'Accept': 'application/vnd.github.v3.raw'
       }

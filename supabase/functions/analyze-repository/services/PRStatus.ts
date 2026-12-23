@@ -155,11 +155,12 @@ export async function listPullRequests(
   scope: RepoScope,
   head: DefaultBranchHead | null = null,
 ): Promise<PullRequestList> {
-  const project = head ? await loadProjectStatus(admin, scope, head) : null;
+  // The three lookups are independent: run them together so the PR list opens sooner.
+  const projectLookup = head ? loadProjectStatus(admin, scope, head) : Promise.resolve(null);
   const numbers = prs.map((pr) => pr.number);
-  if (numbers.length === 0) return { pullRequests: [], recommended: null, project };
+  if (numbers.length === 0) return { pullRequests: [], recommended: null, project: await projectLookup };
 
-  const { data: reviews, error: reviewsError } = await admin
+  const reviewsLookup = admin
     .from("reviews")
     .select("id, pr_number, commit_sha, verdict, created_at")
     .eq("user_id", scope.userId)
@@ -168,10 +169,9 @@ export async function listPullRequests(
     .eq("repository_name", scope.repo)
     .in("pr_number", numbers)
     .neq("verdict", "IN_PROGRESS");
-  if (reviewsError) throw new Error(`Could not load your scans: ${reviewsError.message}`);
 
   // Before the no_code migration this query fails; then no PR is marked "no code".
-  const { data: noCode, error: noCodeError } = await admin
+  const noCodeLookup = admin
     .from("pr_reviews")
     .select("pr_number, commit_sha")
     .eq("user_id", scope.userId)
@@ -180,6 +180,10 @@ export async function listPullRequests(
     .eq("repository_name", scope.repo)
     .eq("no_code", true)
     .in("pr_number", numbers);
+
+  const [project, { data: reviews, error: reviewsError }, { data: noCode, error: noCodeError }] =
+    await Promise.all([projectLookup, reviewsLookup, noCodeLookup]);
+  if (reviewsError) throw new Error(`Could not load your scans: ${reviewsError.message}`);
   if (noCodeError) console.warn("[PRStatus] no_code lookup failed:", noCodeError.message);
 
   return {

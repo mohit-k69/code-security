@@ -132,6 +132,8 @@ export function AccountSwitcherModal({
    * Directly authenticates a remembered account based on its provider.
    */
   const handleAccountClick = async (account: RememberedAccount) => {
+    // A sign-in is already starting: a second click would start another one.
+    if (isSubmitting) return;
     setAuthError(null);
 
     if (account.provider === 'google') {
@@ -462,6 +464,8 @@ export function AccountSwitcherModal({
                           tabIndex={0}
                           onClick={() => handleAccountClick(acc)}
                           onKeyDown={(e) => {
+                            // Keys pressed on the Remove button inside the row are not a sign-in.
+                            if (e.target !== e.currentTarget) return;
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
                               handleAccountClick(acc);
@@ -855,6 +859,7 @@ export function AccountSwitcherModal({
                   <button
                     type="button"
                     onClick={async () => {
+                      if (isSubmitting) return;
                       setAuthLoadingMessage('Connecting to Google...');
                       setIsSubmitting(true);
                       const res = await initiateGoogleDirectAuth();
@@ -886,6 +891,7 @@ export function AccountSwitcherModal({
                   <button
                     type="button"
                     onClick={async () => {
+                      if (isSubmitting) return;
                       setAuthLoadingMessage('Connecting to GitHub...');
                       setIsSubmitting(true);
                       const res = await initiateGithubDirectAuth();

@@ -151,7 +151,7 @@ function VerdictHeader({
         <div role="status" data-testid="report-limits" className="rounded-xl bg-[#F6F5F2] px-4 py-3 text-[14px] leading-normal text-[#3D434C] flex flex-col gap-1.5">
           <p className="m-0 font-semibold text-[#1C1F24]">What we couldn't check</p>
           <ul className="m-0 pl-5 list-disc flex flex-col gap-1">
-            {model.limits.items.map((item) => <li key={item}>{item}</li>)}
+            {model.limits.items.map((item, i) => <li key={i}>{item}</li>)}
           </ul>
           {model.limits.next && <p className="m-0"><strong>Next:</strong> {model.limits.next}</p>}
         </div>
@@ -222,11 +222,11 @@ function CodeProof({ code, line }: { code: string; line: number | null }) {
     <div className="flex flex-col gap-2.5">
       <pre className={`m-0 rounded-xl bg-[#17191E] py-3 overflow-x-auto ${MONO} text-[12.5px] leading-[1.75]`}>
         <code className="block min-w-max">
-          {rows.slice(start, end).map(r => {
+          {rows.slice(start, end).map((r, i) => {
             const hit = line !== null && r.n === line;
             return (
               <span
-                key={r.n}
+                key={start + i}
                 className={`flex border-l-[3px] ${hit ? 'bg-[rgba(239,68,68,0.16)] border-[#F87171]' : 'border-transparent'}`}
                 data-flagged={hit || undefined}
               >

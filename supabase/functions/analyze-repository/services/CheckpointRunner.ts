@@ -162,47 +162,10 @@ export class CheckpointRunner {
     spec: ReviewSpecification
   ): Promise<CheckpointResult> {
     const startTime = performance.now();
-    const effectiveModel = this.model || "default";
 
     try {
       const userPrompt = this.buildUserPrompt(sanitizedPackage, spec);
       
-      // ─── TEMPORARY DIAGNOSTIC INSTRUMENTATION ─────────────────
-      // Remove after verifying context correctness.
-      const changedFilePaths = sanitizedPackage.changedFiles.map(f => f.path);
-      const depFilePaths = sanitizedPackage.dependencies.map(d => d.path);
-      const allPaths = [...changedFilePaths, ...depFilePaths];
-      const suspectFiles = [
-        "server/controllers/userController.js",
-        "server/utils/generateToken.js",
-      ];
-      const suspectInContext = suspectFiles.filter(s =>
-        allPaths.some(p => p.includes(s)) || userPrompt.includes(s)
-      );
-
-      console.log("\n" + "═".repeat(80));
-      console.log("🔍 CHECKPOINT RUNNER DIAGNOSTIC");
-      console.log("═".repeat(80));
-      console.log(`Checkpoint:       ${spec.id} — ${spec.name}`);
-      console.log(`Repository:       ${sanitizedPackage.repository}`);
-      console.log(`PR Number:        #${sanitizedPackage.prNumber}`);
-      console.log(`Commit SHA:       ${sanitizedPackage.commitSha}`);
-      console.log(`Changed Files (${changedFilePaths.length}):`);
-      changedFilePaths.forEach(p => console.log(`  • ${p}`));
-      console.log(`Dependency Files (${depFilePaths.length}):`);
-      depFilePaths.forEach(p => console.log(`  • ${p}`));
-      console.log(`Total files in context: ${allPaths.length}`);
-      console.log(`Prompt length:    ${userPrompt.length} chars`);
-      console.log(`Suspect files found in context: ${suspectInContext.length > 0 ? suspectInContext.join(", ") : "NONE"}`);
-      // Safe preview: first 500 chars of the context section only (no secrets)
-      const contextStart = userPrompt.indexOf("## Pull Request Context");
-      const contextPreview = contextStart >= 0
-        ? userPrompt.substring(contextStart, contextStart + 500)
-        : "(context section not found)";
-      console.log(`Context preview:\n${contextPreview}`);
-      console.log("═".repeat(80) + "\n");
-      // ─── END DIAGNOSTIC ───────────────────────────────────────
-
       // 2. Call the model and check its answer. A check that fails quickly (rate limit, provider
       //    busy, malformed answer) is tried once more, so one hiccup does not leave a gap in the
       //    report. Not retried: a missing/invalid key, a timeout, or a first try that already

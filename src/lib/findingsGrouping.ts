@@ -305,7 +305,9 @@ export function getImpactKey(finding: any): ImpactKey | undefined {
   // 1. The finding's own CWE ids are the most reliable signal: use the first one we have text for.
   //    Broad parent CWEs (e.g. CWE-330 "insufficient randomness") are used only when no more
   //    specific CWE has text, so ['CWE-330', 'CWE-323'] still gets the nonce-reuse text.
-  const ids = (finding.cwes || [])
+  if (!finding || typeof finding !== 'object') return undefined;
+  const cweList: unknown[] = Array.isArray(finding.cwes) ? finding.cwes : [];
+  const ids = cweList
     .map((raw: unknown) => String(raw).toUpperCase().match(/CWE-(\d+)/)?.[1])
     .filter((id: string | undefined): id is string => !!id && !!CWE_IMPACT_KEY[id]);
   const id = ids.find((x: string) => !BROAD_CWES.has(x)) ?? ids[0];
@@ -322,7 +324,7 @@ export function getImpactKey(finding: any): ImpactKey | undefined {
   //    With a precise CWE we have no text for, the category is left out too: the finding is about
   //    that CWE, not about whatever its category's name suggests (a token a login sends back is
   //    filed under SECRET_EXPOSURE, but it is not "a secret key in your code").
-  const precise = (finding.cwes || [])
+  const precise = cweList
     .map((raw: unknown) => String(raw).toUpperCase().match(/CWE-(\d+)/)?.[1])
     .some((x: string | undefined) => !!x && !BROAD_CWES.has(x));
   const title = String(finding.title || '').replace(/:\s*\S+:\d+\s*$/, '');

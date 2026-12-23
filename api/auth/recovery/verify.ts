@@ -340,17 +340,18 @@ async function issueRecoveryTicket(
 }
 
 function parseBody(req: any): any {
-  if (!req.body) return {};
+  let body = req.body;
 
-  if (typeof req.body === "string") {
+  if (typeof body === "string") {
     try {
-      return JSON.parse(req.body);
+      body = JSON.parse(body);
     } catch {
       return {};
     }
   }
 
-  return req.body;
+  // A JSON body of null, a number or an array is not a usable request: read it as empty.
+  return body && typeof body === "object" && !Array.isArray(body) ? body : {};
 }
 
 export default async function handler(req: any, res: any) {

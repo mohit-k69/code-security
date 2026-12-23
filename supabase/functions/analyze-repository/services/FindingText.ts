@@ -114,7 +114,8 @@ function enclosingBlock(lines: string[], idx: number): [number, number] | null {
  * holds no secret values.
  */
 export function codeExcerpt(content: string | undefined, line: number): string | undefined {
-  if (!content || !Number.isFinite(line) || line < 1) return undefined;
+  // A whole line number only: a fractional one from the model would index past the lines.
+  if (!content || !Number.isInteger(line) || line < 1) return undefined;
   const lines = content.split("\n");
   if (line > lines.length) return undefined;
   const block = enclosingBlock(lines, line - 1);

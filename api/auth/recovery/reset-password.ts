@@ -599,6 +599,27 @@ function isDefinitePreUpdateFailure(err: any): boolean {
   return false;
 }
 
+/** A short-lived client for the sign-in probe, separate from the cached admin client. */
+function createProbeClient() {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key =
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SERVICE_KEY ||
+    process.env.SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_ADMIN_KEY;
+
+  if (!url || !key || url.includes("placeholder")) return null;
+
+  return createClient(url, key, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+  });
+}
+
 async function reconcileAmbiguousPasswordUpdate(
   supabaseAdmin: any,
   userId: string,
@@ -620,8 +641,16 @@ async function reconcileAmbiguousPasswordUpdate(
       return "ambiguous_locked";
     }
 
+    // Sign in on a throwaway client, never on the shared admin client: a client holding a
+    // user session sends that user's token instead of the service key, so the admin
+    // client's later database calls would run as this user.
+    const probeClient = createProbeClient();
+    if (!probeClient) {
+      return "ambiguous_locked";
+    }
+
     const loginProbe =
-      await supabaseAdmin.auth.signInWithPassword({
+      await probeClient.auth.signInWithPassword({
         email,
         password: newPassword,
       });
@@ -727,17 +756,18 @@ async function logRecoveryAuditEvent(
 }
 
 function parseBody(req: any): any {
-  if (!req.body) return {};
+  let body = req.body;
 
-  if (typeof req.body === "string") {
+  if (typeof body === "string") {
     try {
-      return JSON.parse(req.body);
+      body = JSON.parse(body);
     } catch {
       return {};
     }
   }
 
-  return req.body;
+  // A JSON body of null, a number or an array is not a usable request: read it as empty.
+  return body && typeof body === "object" && !Array.isArray(body) ? body : {};
 }
 
 function clearRecoveryCookie(req: any, res: any) {

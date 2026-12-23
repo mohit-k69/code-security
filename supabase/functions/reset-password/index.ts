@@ -196,7 +196,12 @@ Deno.serve(async (req) => {
       try {
         const { data: userData } = await supabaseAdmin.auth.admin.getUserById(userId);
         if (userData?.user?.email) {
-          const probe = await supabaseAdmin.auth.signInWithPassword({
+          // Sign in on a throwaway client: on supabaseAdmin, the session's user token would replace
+          // the service key for the calls below (finalize the ticket, revoke sessions).
+          const probeClient = createClient(supabaseUrl, Deno.env.get('SUPABASE_ANON_KEY') || supabaseServiceKey, {
+            auth: { persistSession: false, autoRefreshToken: false },
+          });
+          const probe = await probeClient.auth.signInWithPassword({
             email: userData.user.email,
             password: newPassword,
           });

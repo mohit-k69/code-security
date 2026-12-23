@@ -175,7 +175,8 @@ export function createOAuthCallbackHandler(config: OAuthCallbackConfig) {
         return fail("Failed to exchange authorization code");
       }
 
-      const grant = (await tokenRes.json()) as TokenGrant;
+      // An unreadable or empty body counts as "no access token": the state is burned below.
+      const grant = ((await tokenRes.json().catch(() => null)) ?? {}) as TokenGrant;
       if (grant.error || !grant.access_token) {
         console.error(`${logTag} Token exchange returned error: ${grant.error ?? "no access_token"}`);
         await burnOAuthState(admin, state);

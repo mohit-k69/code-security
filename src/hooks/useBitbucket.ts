@@ -58,19 +58,25 @@ export function useBitbucket(activeWorkflow: string, user?: User | null) {
   const [isCheckingConnection, setIsCheckingConnection] = useState(true);
   const [checkedUserId, setCheckedUserId] = useState<string | null>(null);
   const connectionInstanceRef = useRef(0);
+  const checkSeqRef = useRef(0);
 
   const checkConnection = useCallback(async () => {
     if (!user?.id) {
       setCheckedUserId(null);
       setIsCheckingConnection(true);
+      checkSeqRef.current += 1; // a check still running for the previous user no longer counts
       return;
     }
 
     const currentInstance = connectionInstanceRef.current;
+    // Only the latest check may set state: an older one (another user, or a re-check) that
+    // answers late would otherwise overwrite the newer answer.
+    const seq = ++checkSeqRef.current;
+    const isStale = () => connectionInstanceRef.current !== currentInstance || checkSeqRef.current !== seq;
     setIsCheckingConnection(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (connectionInstanceRef.current !== currentInstance) return;
+      if (isStale()) return;
       if (!session?.access_token) {
         setIsBitbucketConnected(false);
         setIsBitbucketExpired(false);
@@ -83,7 +89,7 @@ export function useBitbucket(activeWorkflow: string, user?: User | null) {
         }
       });
 
-      if (connectionInstanceRef.current !== currentInstance) return;
+      if (isStale()) return;
       if (!res.ok) {
         setIsBitbucketConnected(false);
         setIsBitbucketExpired(false);
@@ -91,7 +97,7 @@ export function useBitbucket(activeWorkflow: string, user?: User | null) {
       }
 
       const data = await res.json();
-      if (connectionInstanceRef.current !== currentInstance) return;
+      if (isStale()) return;
       if (data.status === 'connected') {
         setIsBitbucketConnected(true);
         setIsBitbucketExpired(false);
@@ -106,12 +112,12 @@ export function useBitbucket(activeWorkflow: string, user?: User | null) {
         setIsBitbucketExpired(false);
       }
     } catch (err) {
-      if (connectionInstanceRef.current !== currentInstance) return;
+      if (isStale()) return;
       console.error('Check Bitbucket connection error:', err);
       setIsBitbucketConnected(false);
       setIsBitbucketExpired(false);
     } finally {
-      if (connectionInstanceRef.current === currentInstance) {
+      if (!isStale()) {
         setIsCheckingConnection(false);
         if (user?.id) {
           setCheckedUserId(user.id);

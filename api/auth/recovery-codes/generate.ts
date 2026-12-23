@@ -283,12 +283,18 @@ export default async function handler(req: any, res: any) {
         });
       }
 
-      const body =
-        typeof req.body === "string"
-          ? JSON.parse(req.body)
-          : req.body || {};
+      let body: any = req.body;
+      if (typeof body === "string") {
+        try {
+          body = JSON.parse(body);
+        } catch {
+          body = {};
+        }
+      }
 
-      const currentPassword = body.currentPassword;
+      // A missing or malformed body means no password was sent (401 below), not a server error.
+      const currentPassword =
+        body && typeof body === "object" ? body.currentPassword : undefined;
 
       if (
         typeof currentPassword !== "string" ||

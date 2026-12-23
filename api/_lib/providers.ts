@@ -332,7 +332,8 @@ export type IdentityResult =
 export async function fetchProviderIdentity(provider: ProviderId, accessToken: string): Promise<IdentityResult> {
   const response = await providerFetch(provider, PROVIDER_USER_ENDPOINTS[provider], accessToken);
   if (!response.ok) return { ok: false, status: response.status };
-  const profile = (await response.json()) as Record<string, any>;
+  const body: unknown = await response.json();
+  const profile = (body && typeof body === "object" ? body : {}) as Record<string, any>;
   const providerUserId = extractProviderUserId(provider, profile);
   return providerUserId ? { ok: true, status: response.status, providerUserId, profile } : { ok: false, status: response.status };
 }

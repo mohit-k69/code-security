@@ -123,7 +123,14 @@ export async function recordRateLimitAttempt(
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
 
-  // 1. Update in-memory entry
+  // 1. Update in-memory entry (expired entries are dropped now and then, so the map can't grow forever)
+  if (memoryRateLimits.size > 5000) {
+    for (const [k, entry] of memoryRateLimits) {
+      if (now - entry.firstAttempt >= windowMs && !(entry.blockedUntil && entry.blockedUntil > now)) {
+        memoryRateLimits.delete(k);
+      }
+    }
+  }
   const mem = memoryRateLimits.get(key);
   if (!mem || now - mem.firstAttempt >= windowMs) {
     memoryRateLimits.set(key, { attempts: 1, firstAttempt: now });
@@ -452,7 +459,7 @@ export async function handleRecoveryVerification(
 ): Promise<VerificationResult> {
   const { identifier, code, ip = 'unknown-ip' } = input;
 
-  const normalizedIdentifier = (identifier || '').trim().toLowerCase();
+  const normalizedIdentifier = (typeof identifier === 'string' ? identifier : '').trim().toLowerCase();
   const accountKey = `account:${normalizedIdentifier || 'unknown'}`;
   const ipKey = `ip:${ip}`;
 
@@ -994,6 +1001,15 @@ export async function reconcileAmbiguousPasswordUpdate(
       } catch {
         // Non-fatal immediate local sign-out
       }
+      // The probe signed in on the admin client itself: drop that session from it too, or its
+      // later database calls would carry this user's token instead of the service key.
+      try {
+        if (typeof supabaseAdmin.auth?.signOut === 'function') {
+          await supabaseAdmin.auth.signOut({ scope: 'local' });
+        }
+      } catch {
+        // Non-fatal
+      }
     }
   }
 
@@ -1125,7 +1141,7 @@ export async function handlePasswordResetWithTicket(
   }
 
   // 4. Validate recovery ticket presence (from cookie only)
-  const ticket = (params.ticket || '').trim();
+  const ticket = (typeof params.ticket === 'string' ? params.ticket : '').trim();
   if (!ticket || ticket.length !== 64) {
     await recordRateLimitAttempt(supabaseAdmin, ipKey, PASSWORD_RESET_RATE_LIMIT_MAX);
     await logRecoveryAuditEvent(supabaseAdmin, {
@@ -1144,8 +1160,8 @@ export async function handlePasswordResetWithTicket(
 
   // 5. Validate new password and confirmation BEFORE consuming ticket
   // If the user makes a typo in password confirmation, we do NOT consume their single-use recovery ticket!
-  const newPassword = params.newPassword || '';
-  const confirmPassword = params.confirmPassword || '';
+  const newPassword = typeof params.newPassword === 'string' ? params.newPassword : '';
+  const confirmPassword = typeof params.confirmPassword === 'string' ? params.confirmPassword : '';
 
   if (!newPassword || newPassword.length < 6) {
     await recordRateLimitAttempt(supabaseAdmin, ipKey, PASSWORD_RESET_RATE_LIMIT_MAX);

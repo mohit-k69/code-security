@@ -473,7 +473,8 @@ export function readableName(name: string): string {
 // ─── Issues ──────────────────────────────────────────────────────────────────
 
 export function buildIssues(findings: any[]): ReportIssue[] {
-  const security = (findings || []).filter(isSecurity);
+  const security = (Array.isArray(findings) ? findings : [])
+    .filter((f) => f !== null && typeof f === 'object' && isSecurity(f));
   const sorted = security
     .map((finding, idx) => ({ finding, idx, tier: getTier(finding) }))
     .sort((a, b) => {
@@ -490,7 +491,8 @@ export function buildIssues(findings: any[]): ReportIssue[] {
     const key = getImpactKey(finding);
     const technicalName = getCleanIssueName(finding);
     const description = finding.description || finding.message || '';
-    const file = finding.primaryLocation?.file || finding.file || null;
+    const rawFile = finding.primaryLocation?.file || finding.file;
+    const file = typeof rawFile === 'string' && rawFile ? rawFile : null;
     const line = Number(finding.primaryLocation?.line || finding.line) || null;
     const cwe = preciseCwe(finding);
     const alsoAt = (Array.isArray(finding.occurrences) ? finding.occurrences : [])
@@ -918,7 +920,8 @@ export function buildReportModel(
   ctx: ReportContext
 ): ReportModel {
   const issues = buildIssues(findings);
-  const otherNotes = (findings || []).filter(f => !isSecurity(f));
+  const otherNotes = (Array.isArray(findings) ? findings : [])
+    .filter((f) => f !== null && typeof f === 'object' && !isSecurity(f));
   const failedChecks = getFailedChecks(report);
   const scanLimits = readLimits(report);
   const status: ReportStatus = verdict === 'FAIL' ? 'fail'
@@ -977,10 +980,12 @@ export function getReportLanguages(report: any, findings: any[], kind: ScanKind)
 /** "PR #42 "Add checkout"", "Whole project · main" or the upload's name. */
 export function getScopeLabel(report: any, kind: ScanKind, fallbackName?: string | null): string | null {
   const pr = report?.pullRequest;
-  if (kind === 'project') return `Whole project${pr?.branch ? ` · ${pr.branch}` : ''}`;
+  const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null);
+  if (kind === 'project') return `Whole project${text(pr?.branch) ? ` · ${pr.branch}` : ''}`;
   if (kind === 'pr') {
-    const num = pr?.number ?? report?.repository?.prNumber ?? report?.prNumber;
-    const title = pr?.title || report?.prTitle;
+    const rawNum = pr?.number ?? report?.repository?.prNumber ?? report?.prNumber;
+    const num = typeof rawNum === 'number' || typeof rawNum === 'string' ? rawNum : null;
+    const title = text(pr?.title) || text(report?.prTitle);
     if (num && title) return `PR #${num} "${title}"`;
     if (num) return `PR #${num}`;
     return title || null;

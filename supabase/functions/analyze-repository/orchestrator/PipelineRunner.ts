@@ -1,7 +1,6 @@
-import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.111.0";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.111.0";
 import { ProviderService } from "../services/ProviderService.ts";
 import { GithubService } from "../services/GithubService.ts";
-import { PRSelector } from "../services/PRSelector.ts";
 import { DependencyResolver } from "../services/DependencyResolver.ts";
 import { ContextManager } from "../services/ContextManager.ts";
 import { PatternRegistry } from "../services/PatternRegistry.ts";

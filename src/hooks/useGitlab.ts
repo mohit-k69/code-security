@@ -66,20 +66,26 @@ export function useGitlab(activeWorkflow: string, user?: User | null) {
   const [gitlabUsername, setGitlabUsername] = useState<string | null>(null);
   const [isDisconnectingGitlab, setIsDisconnectingGitlab] = useState(false);
   const connectionInstanceRef = useRef(0);
+  const checkSeqRef = useRef(0);
 
   const checkConnection = useCallback(async () => {
     if (!user?.id) {
       setCheckedUserId(null);
       setGitlabConnectionStatus('checking');
+      checkSeqRef.current += 1; // a check still running for the previous user no longer counts
       return;
     }
     
     const currentInstance = connectionInstanceRef.current;
+    // Only the latest check may set state: an older one (another user, or a re-check) that
+    // answers late would otherwise overwrite the newer answer.
+    const seq = ++checkSeqRef.current;
+    const isStale = () => connectionInstanceRef.current !== currentInstance || checkSeqRef.current !== seq;
     setGitlabConnectionStatus('checking');
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) {
-         if (connectionInstanceRef.current === currentInstance) {
+         if (!isStale()) {
            setGitlabConnectionStatus('disconnected');
            setCheckedUserId(user.id);
          }
@@ -94,10 +100,11 @@ export function useGitlab(activeWorkflow: string, user?: User | null) {
         }
       });
       
-      if (connectionInstanceRef.current !== currentInstance) return;
+      if (isStale()) return;
       if (!res.ok) throw new Error(`HTTP Error: ${res.status}`);
       
       const data = await res.json();
+      if (isStale()) return;
       if (data.error) throw new Error(data.error);
       
       setGitlabConnectionStatus(data.status || 'disconnected');
@@ -105,11 +112,11 @@ export function useGitlab(activeWorkflow: string, user?: User | null) {
         setGitlabUsername(data.username);
       }
     } catch (err) {
-      if (connectionInstanceRef.current !== currentInstance) return;
+      if (isStale()) return;
       console.warn('Failed to check gitlab connection:', err);
       setGitlabConnectionStatus('disconnected');
     } finally {
-      if (connectionInstanceRef.current === currentInstance && user?.id) {
+      if (!isStale() && user?.id) {
         setCheckedUserId(user.id);
       }
     }
