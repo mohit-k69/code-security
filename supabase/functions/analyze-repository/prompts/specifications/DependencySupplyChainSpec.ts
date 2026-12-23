@@ -39,8 +39,10 @@ export const DependencySupplyChainSpec: ReviewSpecification = {
         "using lock files, checksum verification, and immutable dependency resolution.\n\n" +
         "PASS: Lock files (e.g., `package-lock.json`, `yarn.lock`) are checked into version control, " +
         "and checksum/hash verifications are enforced.\n" +
-        "FAIL: Lock files are explicitly ignored (e.g., added to `.gitignore`), checksum validations " +
-        "are disabled (e.g., `strict-ssl=false`), or packages are fetched immutably without hashes.\n" +
+        "FAIL: Lock files are explicitly ignored (e.g., added to `.gitignore`), TLS certificate checks " +
+        "for package downloads are disabled (e.g., `strict-ssl=false`), or packages are installed from a " +
+        "mutable reference (a branch or `latest`) with no integrity hash. Where a package comes from " +
+        "(untrusted Git URLs, HTTP mirrors) is SUPPLY-C3.\n" +
         "NOT_VERIFIED: No package manifests or lock files are present in the provided context.",
     },
 

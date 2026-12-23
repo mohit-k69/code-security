@@ -63,10 +63,10 @@ export const SecretsManagementSpec: ReviewSpecification = {
         "PASS: Sensitive variables are explicitly masked or omitted before logging or " +
         "returning data to the client. Frontend code does not import backend secrets.\n" +
         "FAIL: Actual secrets or credentials (e.g., backend API keys, database passwords, " +
-        "private keys, auth tokens, process.env secrets) are logged (e.g., console.log(process.env)), " +
+        "private keys, auth tokens, users' password hashes, process.env secrets) are logged (e.g., console.log(process.env)), " +
         "included in stack traces, returned directly in API payloads, or embedded in client-side " +
         "JavaScript bundles. Do NOT flag ordinary application/personal data (e.g., names, emails, " +
-        "SSNs, financial records) or database queries selecting user columns (e.g., `ssn`, `password_hash`) " +
+        "SSNs, financial records) or database queries selecting personal columns (e.g., `ssn`, `email`) " +
         "as SECRET_EXPOSURE under this criterion.\n" +
         "NOT_VERIFIED: Logging or response serialization mechanisms are managed globally " +
         "by frameworks not visible in the context.",
@@ -137,7 +137,8 @@ export const SecretsManagementSpec: ReviewSpecification = {
     "- Location: each finding's primaryLocation is the exact line holding that secret. Secrets on different lines are separate findings with different lines; never reuse one finding's location for another. A finding's evidence lines match its primaryLocation.\n" +
     "- Redaction: never reveal a secret value in any field. Name its type only ('AWS access key', 'JWT secret', 'database password') and redact it in evidence (`const key = '***REDACTED***';` or `const key = 'sk_live_...'`). Revealing a secret is a severe violation of this platform's rules.\n" +
     "- Connection URIs with embedded credentials (`mongodb://`, `mongodb+srv://`, `postgres://`, `postgresql://`, `mysql://`, `redis://`) are SECRET_EXPOSURE when the credentials look real, whatever the password's strength.\n" +
-    "- Only real secrets and credentials count: API keys, access tokens, private keys, signing keys, raw secret keys, database credentials. Personal or sensitive application data (names, emails, SSNs, phone numbers, addresses, financial records, queries returning columns like `ssn` or `password_hash`) is not SECRET_EXPOSURE.\n" +
+    "- Only real secrets and credentials count: API keys, access tokens, private keys, signing keys, raw secret keys, database credentials, users' password hashes. Personal or sensitive application data (names, emails, SSNs, phone numbers, addresses, financial records, queries returning columns like `ssn` or `email`) is not SECRET_EXPOSURE.\n" +
+    "- A password hash returned to a client (in an API response, a client bundle or an error message) or written to a log is credential exposure: SECRET-C3, FAIL. Selecting it on the server to compare a login password is normal use, not a finding.\n" +
     "\n" +
     "### Synthetic credentials: never report\n" +
     "- Values containing a dummy marker: EXAMPLE, FAKE, MOCK, DUMMY, PLACEHOLDER, TEST-ONLY, DO-NOT-USE, TRUNCATED, (truncated), ***REDACTED***. This holds inside a real-looking value too (AWS keys ending in EXAMPLE or EXAMPLEKEY, such as AKIAIOSFODNN7EXAMPLE) and after a pre-processor's redaction (`<REDACTED_CLOUD_CREDENTIAL_EXAMPLE>`: the `_EXAMPLE` suffix marks it synthetic).\n" +
