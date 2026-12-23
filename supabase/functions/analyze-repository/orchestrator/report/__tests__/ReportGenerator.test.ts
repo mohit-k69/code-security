@@ -406,6 +406,20 @@ console.log("\n── Test 21: Unseen code behind a can't tell ──");
   // A possible problem set aside for resting on unseen code is reported as such
   const unconfirmed = { ...makeResult("CP4", "Access", "NOT_VERIFIED", 0.5, 0, "completed", undefined, "APPLICABLE"), unconfirmed: true };
   assert(generator.generate([unconfirmed], [], 10, MOCK_REPO_CTX).limits?.unconfirmed === true, "unconfirmed is carried to the report");
+
+  // Its kind and line are carried too, so the report can say what to look at
+  const named = { ...unconfirmed, unconfirmedFindings: [{ vulnerabilityClass: "SECRET_EXPOSURE", cwes: ["CWE-522"], file: "app.js", line: 24 }] };
+  const namedLimits = generator.generate([named], [], 10, MOCK_REPO_CTX).limits;
+  assert(namedLimits?.unconfirmed === true && namedLimits?.unconfirmedItems?.[0]?.line === 24, "the set-aside problem is named with its line");
+  // One at the same place as a reported issue is already covered: no "couldn't confirm" note for it
+  const sameSpot = { ...unconfirmed, unconfirmedFindings: [{ vulnerabilityClass: "AUTH_BYPASS", cwes: ["CWE-347"], file: "app.js", line: 22 }] };
+  const failing = makeResult("CP5", "Sessions", "FAIL", 0.9, 1, "completed", undefined, "APPLICABLE");
+  const covered = generator.generate([failing, sameSpot], [makeFinding("f1", "critical", "app.js", 22)], 10, MOCK_REPO_CTX);
+  assert(covered.limits?.unconfirmed === undefined, "a duplicate of a reported issue adds no note");
+  assert(covered.verdict === "FAIL", "the finding still fails the scan");
+  // Elsewhere in the file it is still reported
+  const elsewhere = generator.generate([failing, named], [makeFinding("f1", "critical", "app.js", 9)], 10, MOCK_REPO_CTX);
+  assert(elsewhere.limits?.unconfirmedItems?.length === 1, "a set-aside problem elsewhere is still named");
 }
 
 // ─── Summary ────────────────────────────────────────────────────

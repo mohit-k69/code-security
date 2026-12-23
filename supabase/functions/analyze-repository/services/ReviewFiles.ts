@@ -78,6 +78,30 @@ export function isSupportedCode(path: string): boolean {
   return SUPPORTED_CODE_EXTS.has(extensionOf(path));
 }
 
+/** Language names for the code files the checks read, as the report shows them. */
+const LANGUAGE_BY_EXT: Record<string, string> = {
+  ".ts": "TypeScript", ".tsx": "TypeScript", ".mts": "TypeScript", ".cts": "TypeScript",
+  ".js": "JavaScript", ".jsx": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript",
+  ".vue": "Vue", ".svelte": "Svelte", ".astro": "Astro", ".html": "HTML", ".htm": "HTML",
+  ".py": "Python", ".go": "Go", ".java": "Java", ".c": "C", ".h": "C", ".cpp": "C++", ".hpp": "C++",
+  ".cs": "C#", ".rb": "Ruby", ".php": "PHP",
+};
+
+/**
+ * The languages of the code a scan read, most code first, at most `max`. Only from the
+ * files' own names (pasted code is named by the language detected in the browser);
+ * settings files (.json, .yml, .env...) are not languages and are left out.
+ */
+export function codeLanguages(files: { path: string; content?: string | null; deleted?: boolean }[], max = 3): string[] {
+  const size = new Map<string, number>();
+  for (const f of files) {
+    if (f.deleted) continue;
+    const lang = LANGUAGE_BY_EXT[extensionOf(f.path)];
+    if (lang) size.set(lang, (size.get(lang) ?? 0) + Math.max(1, f.content?.length ?? 0));
+  }
+  return [...size.entries()].sort((a, b) => b[1] - a[1]).slice(0, max).map(([lang]) => lang);
+}
+
 /**
  * Code in a language the checks cannot review yet. It is never passed over in silence:
  * the report says how many such files were left out, and a scan that skipped code is

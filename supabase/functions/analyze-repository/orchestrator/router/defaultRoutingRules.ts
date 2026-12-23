@@ -322,8 +322,15 @@ export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
   },
   {
     // Authentication leaves password hashing and timing-safe comparison to Cryptography.
+    // Also a password matched inside a database query (WHERE password = ?), or saved with
+    // INSERT / an ORM create: whether it is hashed first is Cryptography's to judge.
     name: "Hand-off: password comparison",
-    contentPatterns: [/\bpassw(or)?d\w*\s*(===?|!==?)\s*\S|(===?|!==?)\s*[\w.]*passw(or)?d\b/i],
+    contentPatterns: [
+      /\bpassw(or)?d\w*\s*(===?|!==?)\s*\S|(===?|!==?)\s*[\w.]*passw(or)?d\b/i,
+      /\bpassw(or)?d\w*\s*=\s*(['"`]?\s*\$\{|['"`]?\s*['"`]?\s*\+|\?|\$\d+|:\w+|@\w+|%s)/i,
+      /\bINSERT\s+INTO\s+[\w."`]+\s*\([^)]*\bpassw(or)?d\w*\b/i,
+      /\.(create|insert|insertOne|insertMany|save|upsert|update|updateOne)\s*\(\s*\{[^}]*\bpassw(or)?d\b/i,
+    ],
     checkpointIds: ["SEC-CRYPTO-001"],
   },
   {

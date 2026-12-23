@@ -36,6 +36,8 @@ export interface ReportLimits {
   unseen?: string[];
   /** A possible problem was flagged, but it could not be confirmed from this code */
   unconfirmed?: boolean;
+  /** Each such problem: its kind and place (never which check raised it). Up to 3. */
+  unconfirmedItems?: { vulnerabilityClass: string; cwes: string[]; file: string | null; line: number | null }[];
   /** Code files in languages the scan cannot review yet */
   unreadFiles?: { count: number; types: string[]; examples: string[] };
   /** Code files left out because the scan hit its size limit */
@@ -127,4 +129,7 @@ export interface SecurityReport {
 
   /** What the scan could not cover; absent when it covered everything */
   limits?: ReportLimits;
+
+  /** Languages of the code the scan read, most code first (e.g. ["TypeScript", "Python"]) */
+  languages?: string[];
 }

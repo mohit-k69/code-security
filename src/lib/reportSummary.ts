@@ -174,6 +174,13 @@ export const PLAIN_ISSUES: Record<ImpactKey, PlainIssue> = {
     doneWhen: 'the key is read from an environment variable and no longer appears in any file.',
     change: 'Read the key from an environment variable on the server instead. Browser code must never hold a secret key.',
   },
+  dataExposure: {
+    title: 'Private data is sent to the wrong people',
+    tag: 'Sensitive data exposure',
+    fixTitle: 'Send only the data each user should see',
+    doneWhen: 'responses contain only the fields the person asking is allowed to see.',
+    change: 'Return only the fields the caller needs, and leave out passwords, tokens and other users\' private details.',
+  },
   nonceReuse: {
     title: 'Encrypted data reuses the same nonce',
     tag: 'Nonce reuse',
@@ -189,6 +196,47 @@ export const PLAIN_ISSUES: Record<ImpactKey, PlainIssue> = {
     change: 'Limit input size and avoid regular expressions or loops whose cost grows with attacker-controlled input.',
   },
 };
+
+/**
+ * Plain names for the scanner's categories, for findings with no plain text of their own.
+ * The scanner's internal category codes (SECRET_EXPOSURE...) are never shown to users.
+ */
+const CATEGORY_PLAIN: Record<string, { title: string; tag: string }> = {
+  SECRET_EXPOSURE: { title: 'Sensitive data can leak', tag: 'Sensitive data exposure' },
+  INPUT_VALIDATION: { title: "Input isn't checked before it's used", tag: 'Unchecked input' },
+  BUSINESS_LOGIC_FLAW: { title: "Your app's rules can be bent", tag: 'Logic flaw' },
+  AUTH_BYPASS: { title: 'Login checks can be skipped', tag: 'Login bypass' },
+  AUTHORIZATION_FAILURE: { title: "Users can do things they shouldn't", tag: 'Missing permission check' },
+  INSECURE_CONFIGURATION: { title: 'A risky setting is turned on', tag: 'Insecure setting' },
+  CRYPTOGRAPHIC_FAILURE: { title: 'Encryption is used unsafely', tag: 'Weak cryptography' },
+  JWT_SECURITY: { title: 'Login tokens are handled unsafely', tag: 'Login token handling' },
+  DEPENDENCY_RISK: { title: 'A package you use is risky', tag: 'Risky package' },
+  SQL_INJECTION: { title: 'Database queries can be hijacked', tag: 'SQL injection' },
+  XSS: { title: 'User content can run code in browsers', tag: 'Cross-site scripting (XSS)' },
+  PATH_TRAVERSAL: { title: 'File paths can escape their folder', tag: 'Path traversal' },
+  SSRF: { title: 'Your server can be told to fetch any URL', tag: 'Server-side request forgery (SSRF)' },
+};
+const GENERIC_PLAIN = { title: 'Possible security problem', tag: 'Security issue' };
+
+/**
+ * Title and tag for a finding with no plain text of its own: the scanner's own words when it
+ * wrote a name, a plain name for its category otherwise. Never an internal code.
+ */
+function fallbackPlain(finding: any, technicalName: string): { title: string; tag: string } {
+  const isCode = /^[A-Z0-9_ ]+$/.test(technicalName) && /[A-Z]/.test(technicalName);
+  const category = String(finding?.vulnerabilityClass || (isCode ? technicalName : '')).toUpperCase().replace(/ /g, '_');
+  const plain = CATEGORY_PLAIN[category] ?? GENERIC_PLAIN;
+  // The scanner's own readable name, with its category's plain name as the small tag.
+  if (technicalName && !isCode && technicalName !== 'Finding') return { title: technicalName, tag: plain.tag };
+  return plain;
+}
+
+/** Plain kind of a problem, for a line about it ("Possible SQL injection at..."); null when unknown. */
+function plainKindTag(finding: any): string | null {
+  const key = getImpactKey(finding);
+  if (key) return PLAIN_ISSUES[key].tag;
+  return CATEGORY_PLAIN[String(finding?.vulnerabilityClass || '')]?.tag ?? null;
+}
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -291,6 +339,8 @@ export interface ReportModel {
   caveat: string | null;
   /** What the scan could not cover and what to do about it; null when it covered everything. */
   limits: LimitsView | null;
+  /** Languages of the code the scan read, most code first (e.g. ["TypeScript"]); empty when unknown. */
+  languages: string[];
   fileLink?: ReportContext['fileLink'];
 }
 
@@ -298,6 +348,11 @@ export interface ReportModel {
 
 /** The fix prompt's length limit: longer prompts get fixes dropped or botched by coding tools. */
 export const MAX_PROMPT_LINES = 40;
+/**
+ * "Fix now" problems never wait for the next scan: they may take the prompt up to this many lines.
+ * Past it (a very long list), the rest of them wait too, and the prompt says so.
+ */
+export const MAX_PROMPT_LINES_URGENT = 60;
 /** A suggested change longer than this many lines is cut in the prompt. */
 const MAX_CHANGE_LINES = 6;
 /** Without the AI's summary, at most this many issues' own impacts are shown. */
@@ -337,17 +392,25 @@ export function maskSecrets(text: string): string {
   return out;
 }
 
-/** The first `count` sentences of a text, cut at a word near `max` characters. */
+/**
+ * Up to `count` whole sentences of a text, as many as fit in about `max` characters. Never cut
+ * mid-sentence: the first sentence is kept whole up to twice `max`, and only a sentence longer
+ * than that is cut at a word.
+ */
 function sentences(text: string, count = 1, max = 220): string {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
   if (!clean) return '';
   // A sentence ends at . ! or ? followed by a space and a capital, digit or quote, so code like
   // jwt.decode() or req.principal, and "e.g. this", stay inside their sentence.
-  const found = clean.replace(/([.!?])\s+(?=[A-Z0-9"'`(\[])/g, '$1\n').split('\n');
-  const picked = found.slice(0, count).join(' ').trim();
-  if (picked.length <= max) return picked;
-  const cut = picked.slice(0, max);
-  return `${cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : max).replace(/[,;:\s]+$/, '')}…`;
+  const found = clean.replace(/([.!?])\s+(?=[A-Z0-9"'`(\[])/g, '$1\n').split('\n').map(s => s.trim()).filter(Boolean);
+  let picked = found[0];
+  for (const next of found.slice(1, count)) {
+    if (picked.length + 1 + next.length > max) break;
+    picked = `${picked} ${next}`;
+  }
+  if (picked.length <= max * 2) return picked;
+  const cut = picked.slice(0, max * 2);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : max * 2).replace(/[,;:\s]+$/, '')}…`;
 }
 
 function getSnippet(finding: any): string | null {
@@ -433,12 +496,13 @@ export function buildIssues(findings: any[]): ReportIssue[] {
     const alsoAt = (Array.isArray(finding.occurrences) ? finding.occurrences : [])
       .filter((o: any) => o && (o.file || o.line) && !((o.file || file) === file && Number(o.line) === line))
       .map((o: any) => `${o.file || file || 'line'}${o.line ? `:${o.line}` : ''}`);
+    const plain = key ? PLAIN_ISSUES[key] : fallbackPlain(finding, technicalName);
     return {
       n: i + 1,
       tier,
       key,
-      title: key ? PLAIN_ISSUES[key].title : readableName(technicalName),
-      tag: `${key ? PLAIN_ISSUES[key].tag : readableName(technicalName)}${cwe ? ` · ${cwe}` : ''}`,
+      title: plain.title,
+      tag: `${plain.tag}${cwe ? ` · ${cwe}` : ''}`,
       why: maskSecrets(sentences(description, 2, 300)),
       file,
       line,
@@ -542,12 +606,12 @@ function buildFixItems(issues: ReportIssue[]): FixItem[] {
   const groups: FixItem[] = [];
   const byId = new Map<string, FixItem>();
   for (const issue of issues) {
-    const id = issue.key ? `k:${issue.key}` : `t:${issue.technicalName.toLowerCase()}`;
+    const id = issue.key ? `k:${issue.key}` : `t:${issue.title.toLowerCase()}`;
     let item = byId.get(id);
     if (!item) {
       const plain = issue.key ? PLAIN_ISSUES[issue.key] : undefined;
       item = {
-        title: plain ? plain.fixTitle : `Fix: ${readableName(issue.technicalName)}`,
+        title: plain ? plain.fixTitle : `Fix: ${issue.title}`,
         issues: [],
         change: '',
         doneWhen: plain ? plain.doneWhen : 'the problem described above is gone and the app still builds.',
@@ -633,9 +697,10 @@ export function buildFixPlan(issues: ReportIssue[], kind: ScanKind): FixPlan | n
     "- If a fix needs a decision I haven't given you, stop and ask me.",
     '- When done, list each file you changed, with one line on what changed.',
   ];
+  // Counted in steps, so the number at the top matches the numbered steps below it.
   const intro = (n: number) => {
     const head = [
-      `Fix ${n} security ${n === 1 ? 'issue' : 'issues'} in this project. Make ONLY the changes below.`,
+      `Make ${n === 1 ? 'this security fix' : `these ${n} security fixes`} in this project, and ONLY these changes.`,
       "Don't refactor, rename or restyle anything else. Line numbers are from before your edits.",
     ];
     if (kind === 'pr') head.push('These issues are in the changes on my current branch.');
@@ -643,23 +708,28 @@ export function buildFixPlan(issues: ReportIssue[], kind: ScanKind): FixPlan | n
     return head;
   };
 
+  // Items come most urgent first (issues are sorted by priority, and each item sits at its first
+  // issue). Every "Fix now" item goes in, up to MAX_PROMPT_LINES_URGENT lines; the others only
+  // while the prompt stays within MAX_PROMPT_LINES.
   const rendered = items.map((item, i) => renderItem(item, i + 1, kind));
+  const urgent = (item: FixItem) => item.issues.some(i => i.tier === 'now');
   let take = 0;
-  let used = intro(issues.length).length + 1 + rules.length;
+  let used = intro(items.length).length + 1 + rules.length;
   while (take < rendered.length) {
     const left = rendered.length - take - 1;
     const cost = rendered[take].length + 1 + (left > 0 ? 2 : 0);
-    if (take > 0 && used + cost > MAX_PROMPT_LINES) break;
+    const limit = urgent(items[take]) ? MAX_PROMPT_LINES_URGENT : MAX_PROMPT_LINES;
+    if (take > 0 && used + cost > limit) break;
     used += rendered[take].length + 1;
     take++;
   }
   const covered = items.slice(0, take).reduce((n, item) => n + item.issues.length, 0);
   const body = rendered.slice(0, take).map(lines => lines.join('\n')).join('\n\n');
-  const leftOut = issues.length - covered;
+  const leftOut = items.length - take;
   const later = leftOut > 0
-    ? `\n\nNot in this prompt: ${leftOut} more ${leftOut === 1 ? 'issue' : 'issues'}. After these fixes, I'll scan again and send them.`
+    ? `\n\nNot in this prompt: ${leftOut} more ${leftOut === 1 ? 'fix' : 'fixes'}. After these, I'll scan again and send ${leftOut === 1 ? 'it' : 'them'}.`
     : '';
-  const prompt = `${intro(covered).join('\n')}\n\n${body}${later}\n\n${rules.join('\n')}`;
+  const prompt = `${intro(take).join('\n')}\n\n${body}${later}\n\n${rules.join('\n')}`;
   return {
     prompt,
     lineCount: prompt.split('\n').length,
@@ -680,6 +750,8 @@ export function buildSingleFixPrompt(issue: ReportIssue, kind: ScanKind): string
 interface ScanLimits {
   unseen: string[];
   unconfirmed: boolean;
+  /** Each possible problem that couldn't be confirmed: its kind and place (newer scans only). */
+  unconfirmedItems: { cwes: string[]; vulnerabilityClass: string; file: string | null; line: number | null }[];
   unreadFiles: { count: number; types: string[]; examples: string[] } | null;
   notCheckedFiles: { count: number; checked: number } | null;
   nothingToCheck: 'no_code' | 'env_no_secrets' | null;
@@ -700,6 +772,15 @@ function readLimits(report: any): ScanLimits {
   return {
     unseen: strings(l.unseen).slice(0, 3),
     unconfirmed: l.unconfirmed === true,
+    unconfirmedItems: (Array.isArray(l.unconfirmedItems) ? l.unconfirmedItems : [])
+      .filter((u: any) => u && typeof u === 'object')
+      .slice(0, 3)
+      .map((u: any) => ({
+        cwes: strings(u.cwes),
+        vulnerabilityClass: typeof u.vulnerabilityClass === 'string' ? u.vulnerabilityClass : '',
+        file: typeof u.file === 'string' && u.file ? u.file : null,
+        line: typeof u.line === 'number' && u.line > 0 ? Math.floor(u.line) : null,
+      })),
     unreadFiles: unread,
     notCheckedFiles: notChecked,
     nothingToCheck: l.nothingToCheck === 'no_code' || l.nothingToCheck === 'env_no_secrets' ? l.nothingToCheck : null,
@@ -720,7 +801,17 @@ function buildLimitsView(limits: ScanLimits, kind: ScanKind): LimitsView | null 
     nextIfNone('Scan again for the full check.');
   }
   if (limits.unconfirmed) {
-    items.push("A possible problem was flagged, but we couldn't confirm it from this code.");
+    if (limits.unconfirmedItems.length) {
+      // Say what and where, so there is something to look at. Never which check raised it.
+      for (const u of limits.unconfirmedItems) {
+        const kind = plainKindTag(u);
+        const what = kind ? `Possible ${/^[A-Z]{2}/.test(kind) ? kind : kind.charAt(0).toLowerCase() + kind.slice(1)}` : 'A possible problem';
+        const where = u.file ? ` in ${u.file}${u.line ? `, line ${u.line}` : ''}` : u.line ? ` on line ${u.line}` : '';
+        items.push(`${what}${where}: we couldn't confirm it from this code.`);
+      }
+    } else {
+      items.push("A possible problem was flagged, but we couldn't confirm it from this code.");
+    }
   }
   if (limits.unseen.length) {
     items.push(`This depends on code that wasn't included: ${limits.unseen.join('; ')}.`);
@@ -729,7 +820,11 @@ function buildLimitsView(limits: ScanLimits, kind: ScanKind): LimitsView | null 
       : kind === 'pr' ? "That code is outside this PR. Scan the whole project to include it."
       : 'Check that part yourself: it isn\'t in the code this scan read.');
   }
-  if (limits.unconfirmed) nextIfNone('Scan again. If this stays, ask someone to look over the code.');
+  if (limits.unconfirmed) {
+    nextIfNone(limits.unconfirmedItems.length
+      ? `Look at ${limits.unconfirmedItems.length === 1 ? 'that line' : 'those lines'} yourself, or ask someone who knows the code to check.`
+      : 'Scan again. If this stays, ask someone to look over the code.');
+  }
   if (limits.unreadFiles) {
     const { count, types, examples } = limits.unreadFiles;
     const which = types.length ? ` (${types.join(', ')})` : '';
@@ -852,8 +947,31 @@ export function buildReportModel(
       ? "We only saw this code. Problems that depend on the rest of your app (like login checks) can't be confirmed here."
       : null,
     limits: status === 'nothing' ? null : buildLimitsView(scanLimits, ctx.kind),
+    languages: status === 'nothing' ? [] : getReportLanguages(report, findings, ctx.kind),
     fileLink: ctx.fileLink,
   };
+}
+
+const LANGUAGE_BY_EXT: Record<string, string> = {
+  js: 'JavaScript', jsx: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript',
+  ts: 'TypeScript', tsx: 'TypeScript', mts: 'TypeScript', cts: 'TypeScript',
+  py: 'Python', go: 'Go', java: 'Java', cs: 'C#', php: 'PHP', rb: 'Ruby',
+  c: 'C', h: 'C', cpp: 'C++', hpp: 'C++', vue: 'Vue', svelte: 'Svelte', astro: 'Astro', html: 'HTML', htm: 'HTML',
+};
+
+/**
+ * Languages of the scanned code: as the scanner reported them; for pasted code from older scans,
+ * from the name the pasted code was given (snippet.py), which comes from its detected language.
+ */
+export function getReportLanguages(report: any, findings: any[], kind: ScanKind): string[] {
+  if (Array.isArray(report?.languages)) {
+    return report.languages.filter((l: unknown): l is string => typeof l === 'string' && l.trim() !== '').slice(0, 3);
+  }
+  if (kind !== 'paste') return [];
+  const file = (findings || []).map(f => f?.primaryLocation?.file || f?.file).find((f: unknown) => typeof f === 'string' && f);
+  const ext = typeof file === 'string' ? file.split('.').pop()?.toLowerCase() : undefined;
+  const lang = ext ? LANGUAGE_BY_EXT[ext] : undefined;
+  return lang ? [lang] : [];
 }
 
 /** "PR #42 "Add checkout"", "Whole project · main" or the upload's name. */
@@ -890,7 +1008,8 @@ export function buildReportMarkdown(model: ReportModel, targetName: string, gene
 
   lines.push('# Cody security report', '');
   const scope = model.scopeLabel && model.scopeLabel !== targetName ? ` · ${model.scopeLabel}` : '';
-  lines.push(`**Scanned:** \`${targetName}\`${scope}${dateStr ? ` · ${dateStr}` : ''}  `);
+  const langs = model.languages.length ? ` · ${model.languages.join(', ')}` : '';
+  lines.push(`**Scanned:** \`${targetName}\`${scope}${langs}${dateStr ? ` · ${dateStr}` : ''}  `);
   lines.push(model.status === 'nothing' ? `**Verdict:** ${model.badge}  ` : `**Verdict:** ${verdictLabel} · ${model.badge}  `);
   lines.push(`**${model.headline}**`, '');
   if (model.urgent) lines.push(`> **Do this first, yourself:** ${model.urgent}`, '');
@@ -908,7 +1027,7 @@ export function buildReportMarkdown(model: ReportModel, targetName: string, gene
     lines.push(`## Issues found (${model.issues.length})`, '');
     for (const issue of model.issues) {
       lines.push(`### ${issue.n}. [${TIER_LABEL[issue.tier]}] ${issue.title}`);
-      lines.push(`<sub>${issue.tag}${issue.tag.includes(issue.technicalName) ? '' : ` · ${issue.technicalName}`}</sub>`, '');
+      lines.push(`<sub>${issue.tag}</sub>`, '');
       if (issue.why) lines.push(issue.why, '');
       const loc = issue.file ? `${issue.file}${issue.line ? `, line ${issue.line}` : ''}` : issue.line ? `Line ${issue.line}` : null;
       if (loc) lines.push(`\`${loc}\``);

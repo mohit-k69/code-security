@@ -124,7 +124,17 @@ export interface CheckpointResult {
   missingContext?: string[];
   /** Set by the guardrail when it set aside every finding of a FAIL, leaving the check undecided */
   unconfirmed?: boolean;
+  /** What the guardrail set aside: kind and place only, so the report can say what to look at */
+  unconfirmedFindings?: UnconfirmedFinding[];
   execution: ExecutionMetadata;
+}
+
+/** A possible problem the guardrail could not confirm: its kind and where it is. */
+export interface UnconfirmedFinding {
+  vulnerabilityClass: string;
+  cwes: string[];
+  file: string | null;
+  line: number | null;
 }
 
 // ─── Checkpoint Runner ──────────────────────────────────────────

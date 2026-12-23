@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { isConfigFile, isEnvFile, withinConfigSizeLimit, MAX_CONFIG_FILE_CHARS } from "../ReviewFiles.ts";
+import { codeLanguages, isConfigFile, isEnvFile, withinConfigSizeLimit, MAX_CONFIG_FILE_CHARS } from "../ReviewFiles.ts";
 import { PatternRegistry } from "../PatternRegistry.ts";
 import { SensitiveDataDetector } from "../SensitiveDataDetector.ts";
 import { focusPackagesByCheckpoint, FOCUS_THRESHOLD_CHARS } from "../../orchestrator/ReviewOrchestrator.ts";
@@ -130,4 +130,17 @@ Deno.test("context - whole-project scans keep .env for the detector and put conf
   const ctx: any = await new ContextManager(provider, new DependencyResolver()).buildProjectContext("o", "r", "sha");
   assertEquals(ctx.fullRepositoryFiles.map((f: any) => f.path).sort(), Object.keys(tree).sort());
   assertEquals(ctx.changedFiles.map((f: any) => f.path), ["package.json", "src/pages/Home.tsx", "supabase/migrations/001.sql"]);
+});
+
+Deno.test("codeLanguages: names the languages of the code read, most code first", () => {
+  assertEquals(codeLanguages([{ path: "snippet.js", content: "x" }]), ["JavaScript"]);
+  assertEquals(codeLanguages([
+    { path: "api/app.py", content: "x".repeat(500) },
+    { path: "web/src/App.tsx", content: "x".repeat(2000) },
+    { path: "web/src/main.ts", content: "x".repeat(100) },
+    { path: "package.json", content: "{}" },
+    { path: ".env", content: "A=1" },
+  ]), ["TypeScript", "Python"]);
+  assertEquals(codeLanguages([{ path: "README.md", content: "x" }, { path: "config.yml", content: "x" }]), []);
+  assertEquals(codeLanguages([{ path: "old.rb", content: "x", deleted: true }]), []);
 });

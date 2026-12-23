@@ -204,7 +204,7 @@ export function getGroupBadge(group: FindingGroup): { label: string; className: 
 export type ImpactKey =
   | 'plaintext' | 'predictable' | 'noExpiry' | 'accessControl' | 'cors' | 'infoLeak' | 'enumeration'
   | 'cleartext' | 'clientStorage' | 'jwt' | 'weakHash' | 'sql' | 'xss' | 'traversal' | 'ssrf'
-  | 'command' | 'secret' | 'dos' | 'nonceReuse' | 'privilege';
+  | 'command' | 'secret' | 'dos' | 'nonceReuse' | 'privilege' | 'dataExposure';
 
 const IMPACT_TEXT: Record<ImpactKey, string> = {
   plaintext: 'Passwords or tokens are kept in readable form. Anyone who gets a copy of the database (a leak, a backup, an insider) can read them directly and log in as your users, and on other sites where they reuse the same password.',
@@ -225,6 +225,7 @@ const IMPACT_TEXT: Record<ImpactKey, string> = {
   command: 'An attacker could inject and execute arbitrary commands or code on the underlying server or host system, potentially gaining shell access, reading filesystem data, or pivoting into internal infrastructure.',
   secret: 'If this hardcoded secret or API key is committed to version control, anyone with access to the repository can extract the credential. An attacker could use the exposed key to perform unauthorized API calls, access private cloud services, exfiltrate data, or incur substantial unexpected billing charges.',
   nonceReuse: 'The same nonce (IV) is used more than once with the same encryption key. Anyone who gets a copy of the encrypted data (a database leak, a backup, an insider) can compare the encrypted values: knowing or guessing one of them can reveal the others, and with AES-GCM they can also create fake encrypted values that the app accepts as genuine.',
+  dataExposure: 'Private data (such as other users\' details) is sent to someone who should not see it. Anyone who can call this part of the app can collect it.',
   privilege: 'A user can give themselves more rights than they were given, such as an admin role, and then do things only trusted people should be able to do.',
   dos: 'Specially crafted inputs could consume excessive CPU or memory resources, causing server degradation or making the application unavailable to legitimate users.',
 };
@@ -248,7 +249,8 @@ const CWE_IMPACT_KEY: Record<string, ImpactKey> = {
   '22': 'traversal', '23': 'traversal', '36': 'traversal', '73': 'traversal',
   '918': 'ssrf',
   '78': 'command', '77': 'command', '94': 'command', '95': 'command',
-  '798': 'secret', '259': 'secret', '321': 'secret', '312': 'secret',
+  '798': 'secret', '259': 'secret', '321': 'secret', '312': 'secret', '540': 'secret', '547': 'secret',
+  '201': 'dataExposure', '359': 'dataExposure', '212': 'dataExposure', '213': 'dataExposure',
   '400': 'dos', '1333': 'dos', '770': 'dos',
   '323': 'nonceReuse', '1204': 'nonceReuse',
   '269': 'privilege', '266': 'privilege', '250': 'privilege', '915': 'privilege',
@@ -313,8 +315,15 @@ export function getImpactKey(finding: any): ImpactKey | undefined {
   //    its kind of problem. The description is not searched: it often names other topics in passing
   //    ("reveals relationships between plaintexts"), which picked the wrong text. The file name in a
   //    "CLASS: file:line" title is left out for the same reason (auth/jwt.ts is not a JWT problem).
+  //    With a precise CWE we have no text for, the category is left out too: the finding is about
+  //    that CWE, not about whatever its category's name suggests (a token a login sends back is
+  //    filed under SECRET_EXPOSURE, but it is not "a secret key in your code").
+  const precise = (finding.cwes || [])
+    .map((raw: unknown) => String(raw).toUpperCase().match(/CWE-(\d+)/)?.[1])
+    .some((x: string | undefined) => !!x && !BROAD_CWES.has(x));
   const title = String(finding.title || '').replace(/:\s*\S+:\d+\s*$/, '');
-  const label = [title, finding.rule, finding.vulnerabilityClass]
+  const titleIsCategory = /^[A-Z0-9_]+$/.test(title.trim());
+  const label = [precise && titleIsCategory ? null : title, finding.rule, precise ? null : finding.vulnerabilityClass]
     .filter(Boolean).join(' ').toLowerCase();
   return impactKeyFromText(label);
 }

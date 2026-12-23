@@ -387,7 +387,7 @@ Deno.test("CheckpointRunner - Regression Test: Hardcoded API key -> SECRET_EXPOS
   assertEquals(result.findings[0].vulnerabilityClass, "SECRET_EXPOSURE");
 });
 
-Deno.test("CheckpointRunner - Regression Test: API returning password_hash/ssn -> should NOT be SECRET_EXPOSURE", async () => {
+Deno.test("CheckpointRunner - Regression Test: API returning password_hash -> kept as a real problem", async () => {
   const piiContext = {
     ...mockContext,
     fullRepositoryFiles: [], changedFiles: [
@@ -423,8 +423,49 @@ Deno.test("CheckpointRunner - Regression Test: API returning password_hash/ssn -
   const runner = new CheckpointRunner(new MockProvider(mockLLMResponse));
   const result = await runner.run(piiContext, "framework", mockSpec);
   
+  // Password hashes sent to the caller are a real leak: the guardrail keeps this finding
+  assertEquals(result.verdict, "FAIL", "Returning password_hash to the caller is a real problem");
+  assertEquals(result.findings.length, 1);
+});
+
+Deno.test("CheckpointRunner - Regression Test: API returning ssn/email (no credentials) -> not SECRET_EXPOSURE", async () => {
+  const piiContext = {
+    ...mockContext,
+    fullRepositoryFiles: [], changedFiles: [
+      {
+        path: "routes/user.js",
+        content: "app.get('/api/user/:id', async (req, res) => { const user = await db.query('SELECT ssn, email FROM users WHERE id = $1', [req.params.id]); res.json(user); });",
+        deleted: false
+      }
+    ]
+  };
+
+  const mockLLMResponse = `{
+    "verdict": "FAIL",
+    "applicability": "APPLICABLE",
+    "confidence": 0.8,
+    "summary": "API queries and returns user record with ssn and email",
+    "findings": [
+      {
+        "criterionId": "SECRET-C3",
+        "vulnerabilityClass": "SECRET_EXPOSURE",
+        "primaryLocation": { "file": "routes/user.js", "line": 1 },
+        "title": "Secret Exposure in User Endpoint",
+        "severity": "critical",
+        "description": "Endpoint returns ssn and email to caller.",
+        "suggestion": "Omit ssn and email from response payload.",
+        "evidence": [
+          { "file": "routes/user.js", "line": 1, "snippet": "const user = await db.query('SELECT ssn, email FROM users WHERE id = $1', [req.params.id]); res.json(user);", "explanation": "DB query and response" }
+        ]
+      }
+    ]
+  }`;
+
+  const runner = new CheckpointRunner(new MockProvider(mockLLMResponse));
+  const result = await runner.run(piiContext, "framework", mockSpec);
+  
   // Guardrail should suppress this finding from being classified as SECRET_EXPOSURE
-  assertEquals(result.verdict, "NOT_VERIFIED", "Returning ssn/password_hash in business query is not SECRET_EXPOSURE and should be suppressed");
+  assertEquals(result.verdict, "NOT_VERIFIED", "Returning ssn/email in a business query is not SECRET_EXPOSURE and should be set aside");
   assertEquals(result.findings.length, 0, "Non-secret database query findings must not produce SECRET_EXPOSURE");
 });
 

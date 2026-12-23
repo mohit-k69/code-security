@@ -120,3 +120,16 @@ Deno.test("routing - hand-offs do not fire on ordinary code", async () => {
   assert(!selected.includes("SEC-AUTH-001") && !selected.includes("SEC-CRYPTO-001") && !selected.includes("SEC-SECRET-001"));
   assert(!(await checksFor("src/ui/PasswordField.tsx", "export const PasswordField = () => <input type=\"password\" />;")).includes("SEC-CRYPTO-001"));
 });
+
+Deno.test("routing - passwords checked or saved through the database reach the password-storage check", async () => {
+  for (const code of [
+    "const rows = await db.query(`SELECT * FROM users WHERE email = '${email}' AND password = '${password}'`);",
+    "db.query('SELECT id FROM users WHERE email = ? AND password = ?', [email, password]);",
+    "await pool.query('INSERT INTO users (email, password) VALUES ($1, $2)', [email, password]);",
+    "await User.create({ email, password });",
+  ]) {
+    assert((await checksFor("server.js", code)).includes("SEC-CRYPTO-001"), code);
+  }
+  // Reading a password field from a form is not enough on its own
+  assert(!(await checksFor("form.js", "const password = req.body.password;")).includes("SEC-CRYPTO-001"));
+});

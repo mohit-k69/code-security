@@ -112,7 +112,20 @@ export class ReportGenerator {
     const undecided = results.filter((r) => r.status === "completed" && r.verdict === "NOT_VERIFIED" && r.applicability !== "NOT_APPLICABLE");
     const unseen = cleanMissingContext(undecided.flatMap((r) => r.missingContext ?? []));
     if (unseen.length) limits.unseen = unseen;
-    if (undecided.some((r) => r.unconfirmed)) limits.unconfirmed = true;
+    if (undecided.some((r) => r.unconfirmed)) {
+      // A set-aside problem at the same place as a reported issue is already covered by it.
+      const items = undecided.flatMap((r) => r.unconfirmedFindings ?? []);
+      const covered = (u: { file: string | null; line: number | null }) =>
+        u.line !== null && findings.some((f) =>
+          f.primaryLocation?.file === u.file && Math.abs((f.primaryLocation?.line ?? -99) - (u.line as number)) <= 2);
+      const open = items.filter((u) => !covered(u));
+      const unique = open.filter((u, i) => open.findIndex((o) => o.file === u.file && o.line === u.line) === i);
+      // Older results carry no details: keep the general note for them.
+      if (!items.length || unique.length) {
+        limits.unconfirmed = true;
+        if (unique.length) limits.unconfirmedItems = unique.slice(0, 3);
+      }
+    }
     if (scope.unreadFiles?.count) limits.unreadFiles = scope.unreadFiles;
     if (scope.notCheckedFiles?.count) limits.notCheckedFiles = scope.notCheckedFiles;
     // "Nothing to check", as the scan reported it, holds only if no AI check ran, nothing

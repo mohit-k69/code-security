@@ -810,3 +810,97 @@ Deno.test("Guardrail: Regression - Multi-endpoint file preserves real AUTH_BYPAS
   assertEquals(guarded.findings[0].primaryLocation.line, 10);
   assertEquals(guarded.findings[0].evidence[0].snippet.trim(), "const token = createSessionToken(user.id);");
 });
+
+// ─── Passwords returned or stored, login tokens, and what is set aside ────────
+
+const ADMIN_USERS_CODE = [
+  "app.get('/admin/users', async (req, res) => {",
+  "  const rows = await db.query('SELECT id, email, password FROM users');",
+  "  res.json(rows);",
+  "});",
+].join("\n");
+
+Deno.test("Guardrail: keep a finding about passwords being selected and returned", () => {
+  const finding: CheckpointFinding = {
+    ...createMockFinding("SECRET-C3", "SECRET_EXPOSURE", "critical", "Passwords returned to the client",
+      "The users query selects the password field and serializes it into the response.",
+      "const rows = await db.query('SELECT id, email, password FROM users');", "Selects passwords."),
+    cwes: ["CWE-522"],
+    primaryLocation: { file: "admin.js", line: 2 },
+  };
+  const guarded = FindingGuardrail.applyGuardrails(createMockResult([finding]),
+    { changedFiles: [{ path: "admin.js", content: ADMIN_USERS_CODE }] } as any);
+  assertEquals(guarded.findings.length, 1);
+  assertEquals(guarded.verdict, "FAIL");
+});
+
+Deno.test("Guardrail: a returned password_hash is kept even without a credential CWE", () => {
+  const finding = createMockFinding("SECRET-C3", "SECRET_EXPOSURE", "critical", "Hash exposure",
+    "User records including password_hash are returned.",
+    "const user = await db.query('SELECT email, password_hash FROM users WHERE id = $1', [id]); res.json(user);", "Returns hashes.");
+  const guarded = FindingGuardrail.applyGuardrails(createMockResult([finding]));
+  assertEquals(guarded.findings.length, 1);
+});
+
+Deno.test("Guardrail: plain user profile data is still not a leaked secret", () => {
+  const finding = createMockFinding("SECRET-C3", "SECRET_EXPOSURE", "warning", "PII in response",
+    "The profile endpoint returns the user's email address.",
+    "const user = await db.users.findOne({ id }); res.json({ email: user.email });", "Returns user data.");
+  const guarded = FindingGuardrail.applyGuardrails(createMockResult([finding]));
+  assertEquals(guarded.findings.length, 0);
+  assertEquals(guarded.unconfirmed, true);
+  assertEquals(guarded.unconfirmedFindings?.length, 1);
+  assertEquals(guarded.unconfirmedFindings?.[0].vulnerabilityClass, "SECRET_EXPOSURE");
+  assertEquals(guarded.unconfirmedFindings?.[0].line, 1);
+});
+
+const LOGIN_CODE = [
+  "app.post('/login', async (req, res) => {",
+  "  const user = await findUser(req.body.email, req.body.password);",
+  "  if (!user) return res.status(401).json({ error: 'Invalid' });",
+  "  const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET, { expiresIn: '1h' });",
+  "  res.json({ token });",
+  "});",
+].join("\n");
+
+function tokenFinding(description: string, cwes = ["CWE-201"]): CheckpointFinding {
+  return {
+    ...createMockFinding("SECRET-C4", "SECRET_EXPOSURE", "warning", "Token exposed in response",
+      description, "res.json({ token });", "The token is sent in the body."),
+    cwes,
+    primaryLocation: { file: "login.js", line: 5 },
+  };
+}
+
+Deno.test("Guardrail: a login sending back the token it just made is not a problem, and not 'unconfirmed'", () => {
+  const ctx = { changedFiles: [{ path: "login.js", content: LOGIN_CODE }] } as any;
+  const guarded = FindingGuardrail.applyGuardrails(
+    createMockResult([tokenFinding("The signed JWT is returned in the JSON response body, exposing the token.")]), ctx);
+  assertEquals(guarded.findings.length, 0);
+  assertEquals(guarded.verdict, "PASS");
+  assertEquals(guarded.unconfirmed, undefined);
+});
+
+Deno.test("Guardrail: a token sent somewhere it can leak is kept", () => {
+  const ctx = { changedFiles: [{ path: "login.js", content: LOGIN_CODE }] } as any;
+  for (const text of [
+    "The token is returned in the response and also written to the logs.",
+    "The token is returned in the response body before checking the password.",
+    "The response includes the token in a URL query string.",
+  ]) {
+    const guarded = FindingGuardrail.applyGuardrails(createMockResult([tokenFinding(text)]), ctx);
+    assertEquals(guarded.findings.length, 1, text);
+  }
+  // A finding about how the token is made (not that it is returned) is kept
+  const unsigned = FindingGuardrail.applyGuardrails(createMockResult([tokenFinding(
+    "The response includes a token that never expires.", ["CWE-613"])]), ctx);
+  assertEquals(unsigned.findings.length, 1);
+});
+
+Deno.test("Guardrail: a token in a response with no token made there is kept", () => {
+  const code = "app.get('/debug', (req, res) => {\n  res.json({ token: process.env.ADMIN_TOKEN });\n});";
+  const finding = { ...tokenFinding("The admin token is returned in the response body."), primaryLocation: { file: "debug.js", line: 2 } };
+  const guarded = FindingGuardrail.applyGuardrails(createMockResult([finding]),
+    { changedFiles: [{ path: "debug.js", content: code }] } as any);
+  assertEquals(guarded.findings.length, 1);
+});

@@ -14,6 +14,8 @@ import {
   getScanKind,
   makeGithubFileLink,
   MAX_PROMPT_LINES,
+  MAX_PROMPT_LINES_URGENT,
+  getReportLanguages,
 } from '../src/lib/reportSummary';
 
 let passed = 0;
@@ -115,7 +117,7 @@ test('without the AI\'s summary: each issue\'s own impact, never stock text', ()
 test('fix prompt: one prompt with scope, a "Now" quote, the change and a check per fix', () => {
   const plan = buildFixPlan(buildIssues([secret, idor, xss]), 'pr')!;
   const p = plan.prompt;
-  assert(p.startsWith('Fix 3 security issues in this project. Make ONLY the changes below.'));
+  assert(p.startsWith('Make these 3 security fixes in this project, and ONLY these changes.'));
   assert(p.includes('Line numbers are from before your edits'));
   assert(p.includes('These issues are in the changes on my current branch.'));
   assert(p.includes('app/api/orders/[id]/route.ts (line 12)'));
@@ -136,24 +138,43 @@ test('fix prompt: one prompt with scope, a "Now" quote, the change and a check p
 test('the same problem in many places becomes one fix', () => {
   const many = Array.from({ length: 5 }, (_, i) => f({ ...idor, primaryLocation: { file: `app/api/r${i}.ts`, line: 5 + i } }));
   const p = buildFixPlan(buildIssues(many), 'project')!.prompt;
-  assert(p.startsWith('Fix 5 security issues'));
+  assert(p.startsWith('Make this security fix in this project'), 'counted in steps: 5 places, 1 fix');
   assert.strictEqual((p.match(/^\d+\) /gm) || []).length, 1);
   assert(p.includes('app/api/r0.ts (line 5), app/api/r1.ts (line 6), app/api/r2.ts (line 7) and 2 more'));
   assert(p.includes('Apply the same fix in each place listed.'));
 });
 
-test('a big scan stays within 40 lines: most urgent first, the rest wait for the next scan', () => {
+test('a big scan: every "Fix now" problem is in the prompt, the rest wait for the next scan', () => {
   const kinds = ['CWE-79', 'CWE-798', 'CWE-639', 'CWE-89', 'CWE-918', 'CWE-78', 'CWE-22', 'CWE-1333', 'CWE-209'];
   const many = kinds.map((c, i) => f({
     cwes: [c], severity: i === 0 ? 'info' : 'critical', description: 'd', primaryLocation: { file: `src/f${i}.ts`, line: 1 },
     suggestion: 'Line one of the fix.\nLine two of the fix.',
   }));
-  const plan = buildFixPlan(buildIssues(many), 'project')!;
-  assert(plan.lineCount <= MAX_PROMPT_LINES, `${plan.lineCount} lines`);
-  assert(plan.covered < plan.total, 'some issues wait');
-  assert(plan.prompt.includes(`Not in this prompt: ${plan.total - plan.covered} more`));
-  assert(plan.prompt.startsWith(`Fix ${plan.covered} security`));
+  const issues = buildIssues(many);
+  const plan = buildFixPlan(issues, 'project')!;
+  assert(plan.lineCount <= MAX_PROMPT_LINES_URGENT, `${plan.lineCount} lines`);
+  const steps = (plan.prompt.match(/^\d+\) /gm) || []).length;
+  assert.strictEqual(steps, issues.filter(i => i.tier === 'now').length, 'all urgent fixes are in');
+  assert(plan.prompt.startsWith(`Make these ${steps} security fixes`), 'the count at the top matches the numbered steps');
+  assert(plan.prompt.includes('Not in this prompt: 1 more fix.'), 'left-out work is counted in fixes too');
   assert(!plan.prompt.includes('src/f0.ts'), 'the "Worth a look" issue is the one left out');
+
+  // Less urgent fixes still keep the prompt within 40 lines
+  const soon = kinds.map((c, i) => f({
+    cwes: [c], severity: 'info', description: 'd', primaryLocation: { file: `src/g${i}.ts`, line: 1 },
+    suggestion: 'Line one of the fix.\nLine two of the fix.',
+  }));
+  const soonPlan = buildFixPlan(buildIssues(soon), 'project')!;
+  assert(soonPlan.lineCount <= MAX_PROMPT_LINES, `${soonPlan.lineCount} lines`);
+  assert(soonPlan.covered < soonPlan.total);
+
+  // A very long urgent list still stops at the hard limit
+  const huge = Array.from({ length: 16 }, (_, i) => f({
+    cwes: [kinds[1 + (i % 8)]], severity: 'critical', description: 'd', primaryLocation: { file: `src/h${i}.ts`, line: 1 },
+    suggestion: 'Line one of the fix.\nLine two of the fix.',
+  }));
+  const hugePlan = buildFixPlan(buildIssues(huge), 'project')!;
+  assert(hugePlan.lineCount <= MAX_PROMPT_LINES_URGENT, `${hugePlan.lineCount} lines`);
 });
 
 test('verdict text: PR fail, clean pass, partial check, paste caveat', () => {
@@ -281,8 +302,11 @@ test('permission problems get a plain name, and unknown scanner labels are made 
   assert.strictEqual(priv.title, 'Users can give themselves more rights');
   assert.strictEqual(priv.tag, 'Privilege escalation · CWE-269');
   const odd = buildIssues([f({ title: 'BUSINESS_LOGIC_FLAW: a.js:3', severity: 'warning', description: 'd', primaryLocation: { file: 'a.js', line: 3 } })]);
-  assert.strictEqual(odd[0].title, 'Business logic flaw');
-  assert(buildFixPlan(odd, 'pr')!.prompt.includes('1) Fix: Business logic flaw: a.js (line 3)'));
+  assert.strictEqual(odd[0].title, "Your app's rules can be bent", 'a category code gets its plain name');
+  assert.strictEqual(odd[0].tag, 'Logic flaw');
+  assert(buildFixPlan(odd, 'pr')!.prompt.includes("1) Fix: Your app's rules can be bent: a.js (line 3)"));
+  const named = buildIssues([f({ title: 'Coupon can be applied twice', severity: 'warning', description: 'd', primaryLocation: { file: 'a.js', line: 3 } })]);
+  assert.strictEqual(named[0].title, 'Coupon can be applied twice', "the scanner's own readable name is kept");
   assert.strictEqual(readableName('XSS_IN_TEMPLATE'), 'XSS in template');
   assert.strictEqual(readableName('Missing ownership check'), 'Missing ownership check', 'readable names are left alone');
 });
@@ -379,6 +403,60 @@ test("the browser's quick check never calls code safe", () => {
   const found = buildReportModel({ quickCheckOnly: true }, [xss], 'FAIL', { kind: 'paste' });
   assert.strictEqual(found.status, 'fail');
   assert(found.limits && /quick check/.test(found.limits.items[0]), 'a problem found by the quick check still says only a quick check ran');
+});
+
+test('explanations end at a full sentence, never mid-sentence', () => {
+  const long = 'The admin endpoint returns every user row from the database, including each password value, to any caller. '
+    + 'An attacker who calls it can collect every password and try them on other sites where people reused them. '
+    + 'This also shows how many users the app has.';
+  const [issue] = buildIssues([f({ ...idor, description: long })]);
+  assert(!issue.why.endsWith('…'), issue.why);
+  assert(/[.!?]$/.test(issue.why), issue.why);
+  assert(issue.why.startsWith('The admin endpoint returns every user row'), issue.why);
+});
+
+test('problem titles: a token sent back is not "a secret key in your code"; no internal codes', () => {
+  const tokenBack = f({
+    title: 'JWT returned in response body', vulnerabilityClass: 'SECRET_EXPOSURE', cwes: ['CWE-201'], severity: 'warning',
+    description: 'The token is sent in the JSON body.', primaryLocation: { file: 'snippet.js', line: 18 },
+  });
+  const [a] = buildIssues([tokenBack]);
+  assert.notStrictEqual(a.key, 'secret', 'CWE-201 is not a hard-coded secret');
+  assert.strictEqual(a.title, 'Private data is sent to the wrong people');
+  // A precise CWE we have no plain text for: the category's plain name, never "A secret key is in your code"
+  const unmapped = f({
+    title: 'SECRET_EXPOSURE', vulnerabilityClass: 'SECRET_EXPOSURE', cwes: ['CWE-525'], severity: 'warning',
+    description: 'Cached.', primaryLocation: { file: 'a.js', line: 3 },
+  });
+  const [b] = buildIssues([unmapped]);
+  assert.notStrictEqual(b.title, 'A secret key is in your code');
+  assert(!/[A-Z]{3,}_[A-Z]{3,}/.test(b.title + b.tag), `internal code shown: ${b.title} / ${b.tag}`);
+  // The download's small line under each issue is the plain tag only
+  const md = buildReportMarkdown(buildReportModel({}, [tokenBack, unmapped, f({ title: 'SQL_INJECTION', vulnerabilityClass: 'SQL_INJECTION', cwes: ['CWE-89'], severity: 'critical', description: 'Query built from input.', primaryLocation: { file: 'a.js', line: 9 } })], 'FAIL', { kind: 'paste' }), 'Pasted code');
+  assert(!/SECRET_EXPOSURE|SQL_INJECTION|INPUT_VALIDATION/.test(md), md);
+});
+
+test('a possible problem that couldn\'t be confirmed is named with its line, never its check', () => {
+  const model = buildReportModel({ limits: { unconfirmed: true, unconfirmedItems: [
+    { vulnerabilityClass: 'SECRET_EXPOSURE', cwes: ['CWE-522'], file: 'snippet.js', line: 24 },
+  ] } }, [], 'NOT_VERIFIED', { kind: 'paste' });
+  assert.deepStrictEqual(model.limits!.items, ["Possible plain-text passwords in snippet.js, line 24: we couldn't confirm it from this code."]);
+  assert.strictEqual(model.limits!.next, 'Look at that line yourself, or ask someone who knows the code to check.');
+  const shown = JSON.stringify(model) + buildReportMarkdown(model, 'Pasted code');
+  assert(!/Secrets|Authentication|Sessions|Cryptography|SEC-|\b[0-9]+ (of [0-9]+ )?checks?\b|What we checked/.test(shown), shown);
+});
+
+test('the coding language shows next to what was scanned', () => {
+  const model = buildReportModel({ languages: ['JavaScript'] }, [idor], 'FAIL', { kind: 'paste', scopeLabel: 'Pasted code' });
+  assert.deepStrictEqual(model.languages, ['JavaScript']);
+  const md = buildReportMarkdown(model, 'Pasted code', '2026-12-22T18:28:00Z');
+  assert(md.includes('**Scanned:** `Pasted code` · JavaScript · '), md.split('\n')[2]);
+  assert.deepStrictEqual(buildReportModel({ languages: ['TypeScript', 'Python'] }, [], 'PASS', { kind: 'project' }).languages, ['TypeScript', 'Python']);
+  // Older pasted-code reports: from the name the paste was given
+  assert.deepStrictEqual(getReportLanguages({}, [{ primaryLocation: { file: 'snippet.py' } }], 'paste'), ['Python']);
+  // Unknown: nothing shown
+  assert.deepStrictEqual(getReportLanguages({}, [], 'project'), []);
+  assert(!buildReportMarkdown(buildReportModel({}, [], 'PASS', { kind: 'project' }), 'acme/shop').includes(' ·  · '));
 });
 
 console.log(`\n  ${passed} report summary tests passed\n`);

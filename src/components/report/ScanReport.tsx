@@ -107,6 +107,10 @@ function VerdictHeader({
         : { circle: 'bg-[#FBF0DC]', icon: <AlertTriangle className="w-[22px] h-[22px] text-[#B26B00]" />, tag: 'bg-[#FBF0DC] text-[#86520A]' };
   // "Nothing to check" is neither safe nor unsafe: no PASS tag next to it.
   const verdictLabel = model.status === 'nothing' ? null : model.verdict === 'NOT_VERIFIED' ? 'NOT VERIFIED' : model.verdict;
+  // What was scanned and in which language(s): "Pasted code · JavaScript".
+  // Alone (the history view names the scan above), the language reads "Written in JavaScript".
+  const langs = model.languages.join(', ');
+  const scanned = model.scopeLabel ? [model.scopeLabel, langs].filter(Boolean).join(' · ') : langs ? `Written in ${langs}` : '';
   // When nothing was found, the headline already says the scan didn't finish.
   const failedNote = model.status === 'unverified' && model.issues.length === 0 ? '' : describeFailedChecks(model.failedChecks);
 
@@ -123,7 +127,7 @@ function VerdictHeader({
         </div>
       </div>
 
-      {model.scopeLabel && <p className="m-0 text-[13px] text-[#646A73] truncate" title={model.scopeLabel}>{model.scopeLabel}</p>}
+      {scanned && <p className="m-0 text-[13px] text-[#646A73] truncate" title={scanned} data-testid="report-scanned">{scanned}</p>}
       {model.status === 'pass' && <p className="m-0 text-[13px] text-[#646A73]">{PASS_DISCLAIMER}</p>}
 
       {model.urgent && model.fix?.humanTasks.length ? (

@@ -30,7 +30,7 @@ import { ReportGenerator } from "./report/ReportGenerator.ts";
 import { SECURITY_REVIEW_FRAMEWORK } from "../prompts/SecurityReviewFramework.ts";
 import { getEnabledCheckpoints } from "./registry/CheckpointRegistry.ts";
 import { VulnerabilityClass } from "./types/VulnerabilityClass.ts";
-import { isEnvFile } from "../services/ReviewFiles.ts";
+import { codeLanguages, isEnvFile } from "../services/ReviewFiles.ts";
 
 export interface OrchestratorConfig {
   /** The LLM provider to use for all checkpoint executions */
@@ -216,6 +216,9 @@ export class ReviewOrchestrator {
       repositoryContext,
       routingDecision.noCode ? { ...options.scope, nothingToCheck: "no_code" } : (options.scope ?? {}),
     );
+
+    const languages = codeLanguages(sanitizedPackage.changedFiles);
+    if (languages.length) report.languages = languages;
 
     // 7b. "What this means for you": one short call that only reads the findings.
     const reported = [...report.findings.critical, ...report.findings.warning, ...report.findings.info];

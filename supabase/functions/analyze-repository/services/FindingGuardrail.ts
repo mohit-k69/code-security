@@ -1,5 +1,11 @@
-import type { CheckpointFinding, CheckpointResult } from "./CheckpointRunner.ts";
+import type { CheckpointFinding, CheckpointResult, UnconfirmedFinding } from "./CheckpointRunner.ts";
 import type { SanitizedContextPackage } from "./types.ts";
+
+/** CWEs about passwords, keys or other credentials being kept or sent unprotected. */
+const CREDENTIAL_CWES = new Set(["256", "257", "259", "260", "261", "312", "313", "319", "321", "522", "523", "798"]);
+/** Credential fields: selecting, storing or returning these is never "just user data". */
+const CREDENTIAL_FIELD = /\b(passw(or)?d\w*|pwd|passwd|password_hash|pass_hash|secret\w*|api_?key\w*|private_?key|access_?key\w*|refresh_?token|totp_?secret|otp_?secret)\b/i;
+
 export class FindingGuardrail {
   /**
    * Applies deterministic guardrail rules to filter or modify findings
@@ -11,9 +17,22 @@ export class FindingGuardrail {
     }
 
     const filteredFindings: CheckpointFinding[] = [];
+    const setAside: UnconfirmedFinding[] = [];
+    let dismissed = 0;
 
     for (const finding of result.findings) {
+      // Known non-issues: dropped, and not counted as an unconfirmed problem.
+      if (this.isKnownNonIssue(finding, contextPackage)) {
+        dismissed++;
+        continue;
+      }
       if (this.shouldSuppress(finding, contextPackage)) {
+        setAside.push({
+          vulnerabilityClass: finding.vulnerabilityClass,
+          cwes: Array.isArray(finding.cwes) ? finding.cwes : [],
+          file: finding.primaryLocation?.file ?? null,
+          line: typeof finding.primaryLocation?.line === "number" ? finding.primaryLocation.line : null,
+        });
         continue;
       }
       
@@ -30,14 +49,61 @@ export class FindingGuardrail {
     // could not confirm, so the check is undecided (never a pass: the false-alarm patterns
     // also match some real flaws), and the report says a possible problem was not confirmed.
     // A rerun would only repeat the same reading of the same code, so none is made.
+    // The report names each set-aside finding (kind and line) so the user knows what to look at.
     if (result.verdict === "FAIL" && filteredFindings.length === 0) {
-      return { ...result, verdict: "NOT_VERIFIED", findings: [], unconfirmed: true };
+      if (setAside.length) {
+        return { ...result, verdict: "NOT_VERIFIED", findings: [], unconfirmed: true, unconfirmedFindings: setAside };
+      }
+      // Every complaint was a known non-issue: nothing is wrong in what the check read.
+      if (dismissed > 0) return { ...result, verdict: "PASS", findings: [] };
     }
 
     return {
       ...result,
       findings: filteredFindings,
     };
+  }
+
+  /**
+   * Complaints that describe how the code is meant to work, not a flaw. Each rule is narrow:
+   * anything that mentions a real way the data could leak keeps the finding.
+   *
+   * 1. A login (or sign-up / refresh) response that sends back the token it just created.
+   *    Handing the signed-in user their own token is how token login works.
+   */
+  public static isKnownNonIssue(finding: CheckpointFinding, contextPackage?: SanitizedContextPackage): boolean {
+    const evidence = (finding.evidence || []).map((e) => e.snippet || "").join("\n");
+    const text = `${finding.title} ${finding.description} ${(finding.evidence || []).map((e) => e.explanation || "").join(" ")}`;
+    const ids = (finding.cwes || []).map((c) => String(c).match(/(\d+)/)?.[1]).filter(Boolean) as string[];
+
+    let lineText = "";
+    let localContext = evidence;
+    if (contextPackage && finding.primaryLocation?.file && typeof finding.primaryLocation.line === "number") {
+      const file = contextPackage.changedFiles.find((f) => f.path === finding.primaryLocation.file);
+      if (file?.content) {
+        const lines = file.content.split("\n");
+        const idx = finding.primaryLocation.line - 1;
+        lineText = lines[idx] || "";
+        const { startIdx, endIdx } = this.getLocalContextRange(lines, idx);
+        localContext = lines.slice(Math.max(0, startIdx), endIdx + 1).join("\n");
+      }
+    }
+
+    // The flagged code sends a token in the response body...
+    const TOKEN_RESPONSE = /\b(res|reply|response|ctx)\s*(\.status\([^)]*\))?\s*\.\s*(json|send)\s*\(\s*\{[^}]*\b(access_?token|refresh_?token|id_?token|token|jwt)\b|\bctx\.body\s*=\s*\{[^}]*\btoken\b|\b(Response|NextResponse)\.json\s*\(\s*\{[^}]*\btoken\b/i;
+    const sendsToken = TOKEN_RESPONSE.test(lineText) || TOKEN_RESPONSE.test(evidence);
+    // ...right after creating it for the user who just signed in.
+    const issuesToken = /\b(jwt\.sign|jose\.SignJWT|new\s+SignJWT|sign(Access|Refresh)?Token|create(Access|Refresh|Session)?Token|generate(Access|Refresh|Auth)?Token|issueToken|createSession)\s*\(/i.test(localContext);
+    // The complaint is only that the token is in the response...
+    const aboutResponse = /\b(response|payload|body|returned|returns|returning|sent back|sends|exposes?|exposing|exposed|disclos\w*|includes?|including)\b/i.test(text)
+      && /\btokens?\b|\bjwt\b|\bbearer\b|\bcredential/i.test(text);
+    // ...not one of the real ways a token leaks or is sent to the wrong person.
+    const realLeak = /\b(log|logs|logged|logging|url|query string|querystring|referr?er|cache|cached|localStorage|sessionStorage|cookie|another user|other users|wrong user|any user|unauthenticated|without (verifying|checking|authentication|a password)|before (verifying|checking)|http:|plain http|cleartext|not encrypted|redirect|third[- ]party|cors|origin)\b/i.test(text);
+    // Data-exposure kinds only: a finding about how the token is signed or checked is kept.
+    const exposureKind = ids.length === 0 || ids.some((id) => ["200", "201", "202", "212", "213", "359", "522"].includes(id));
+    const exposureClass = ["SECRET_EXPOSURE", "INSECURE_CONFIGURATION", "BUSINESS_LOGIC_FLAW", "UNKNOWN"].includes(String(finding.vulnerabilityClass));
+
+    return sendsToken && issuesToken && aboutResponse && !realLeak && exposureKind && exposureClass;
   }
 
   private static shouldSuppress(finding: CheckpointFinding, contextPackage?: SanitizedContextPackage): boolean {
@@ -270,13 +336,18 @@ export class FindingGuardrail {
 
     // 10. Suppression: Non-secret PII / user profile data / database queries misclassified as SECRET_EXPOSURE
     if (finding.vulnerabilityClass === "SECRET_EXPOSURE") {
-      const isQueryingOrReturningUserData = /(SELECT.*(ssn|password_hash|email|phone|address|user)|db\.\w+\.find|res\.(json|send).*(user|profile|data)|req\.(body|params|query))/i.test(combinedEvidenceSnippet) ||
-                                            /\b(ssn|social security|personal data|pii|user profile|password_hash|email address)\b/i.test(combinedText);
+      const isQueryingOrReturningUserData = /(SELECT.*(ssn|email|phone|address|user)|db\.\w+\.find|res\.(json|send).*(user|profile|data)|req\.(body|params|query))/i.test(combinedEvidenceSnippet) ||
+                                          /\b(ssn|social security|personal data|pii|user profile|email address)\b/i.test(combinedText);
       const isActualHardcodedSecret = /=\s*['"][a-zA-Z0-9_\-\.\/+=]{8,}['"]/i.test(combinedEvidenceSnippet) ||
                                       /(AKIA[0-9A-Z]{16}|sk_live_[0-9a-zA-Z]+|ghp_[0-9a-zA-Z]+|-----BEGIN [A-Z ]*PRIVATE KEY-----)/.test(combinedEvidenceSnippet) ||
                                       /(mongodb(\+srv)?|postgres(ql)?|mysql|redis):\/\/[^\s'"]+:[^\s'"]+@/i.test(combinedEvidenceSnippet);
 
-      if (isQueryingOrReturningUserData && !isActualHardcodedSecret) {
+      // Passwords, keys and other credentials being selected, stored or sent back are a real
+      // problem, not "just user data": those findings are kept (a returned password_hash is one).
+      const ids = (finding.cwes || []).map((c: string) => String(c).match(/(\d+)/)?.[1]).filter(Boolean) as string[];
+      const concernsCredentials = ids.some((id) => CREDENTIAL_CWES.has(id)) || CREDENTIAL_FIELD.test(combinedEvidenceSnippet);
+
+      if (isQueryingOrReturningUserData && !isActualHardcodedSecret && !concernsCredentials) {
         return true;
       }
     }
