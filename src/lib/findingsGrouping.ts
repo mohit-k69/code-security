@@ -204,7 +204,7 @@ export function getGroupBadge(group: FindingGroup): { label: string; className: 
 export type ImpactKey =
   | 'plaintext' | 'predictable' | 'noExpiry' | 'accessControl' | 'cors' | 'infoLeak' | 'enumeration'
   | 'cleartext' | 'clientStorage' | 'jwt' | 'weakHash' | 'sql' | 'xss' | 'traversal' | 'ssrf'
-  | 'command' | 'secret' | 'dos' | 'nonceReuse';
+  | 'command' | 'secret' | 'dos' | 'nonceReuse' | 'privilege';
 
 const IMPACT_TEXT: Record<ImpactKey, string> = {
   plaintext: 'Passwords or tokens are kept in readable form. Anyone who gets a copy of the database (a leak, a backup, an insider) can read them directly and log in as your users, and on other sites where they reuse the same password.',
@@ -225,6 +225,7 @@ const IMPACT_TEXT: Record<ImpactKey, string> = {
   command: 'An attacker could inject and execute arbitrary commands or code on the underlying server or host system, potentially gaining shell access, reading filesystem data, or pivoting into internal infrastructure.',
   secret: 'If this hardcoded secret or API key is committed to version control, anyone with access to the repository can extract the credential. An attacker could use the exposed key to perform unauthorized API calls, access private cloud services, exfiltrate data, or incur substantial unexpected billing charges.',
   nonceReuse: 'The same nonce (IV) is used more than once with the same encryption key. Anyone who gets a copy of the encrypted data (a database leak, a backup, an insider) can compare the encrypted values: knowing or guessing one of them can reveal the others, and with AES-GCM they can also create fake encrypted values that the app accepts as genuine.',
+  privilege: 'A user can give themselves more rights than they were given, such as an admin role, and then do things only trusted people should be able to do.',
   dos: 'Specially crafted inputs could consume excessive CPU or memory resources, causing server degradation or making the application unavailable to legitimate users.',
 };
 
@@ -250,6 +251,7 @@ const CWE_IMPACT_KEY: Record<string, ImpactKey> = {
   '798': 'secret', '259': 'secret', '321': 'secret', '312': 'secret',
   '400': 'dos', '1333': 'dos', '770': 'dos',
   '323': 'nonceReuse', '1204': 'nonceReuse',
+  '269': 'privilege', '266': 'privilege', '250': 'privilege', '915': 'privilege',
 };
 
 /** The app's own pattern rules (src/lib/analyzerRules.ts): each rule is one known problem. */

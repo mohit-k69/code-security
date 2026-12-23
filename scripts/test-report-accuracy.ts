@@ -371,6 +371,10 @@ await (async () => {
   assert.strictEqual(parseImpactSummary('{"paragraphs":[{"text":"Issue CWE-79 [f1]."}]}', refs), null, 'jargon is dropped');
   assert.strictEqual(parseImpactSummary('{"paragraphs":[{"text":"No citations here."}]}', refs), null, 'an answer that cites no issue is dropped');
   assert.strictEqual(parseImpactSummary('not json', refs), null);
+  const grouped = parseImpactSummary('{"paragraphs":[{"text":"Both [f1, f2] and [f2 and f9] matter."}],"bottomLine":"Attackers can fully take over your application [f1]."}', refs)!;
+  assert.strictEqual(grouped.paragraphs[0].text, 'Both [f1] [f2] and [f2] matter.', 'grouped citations are split; unknown ids dropped');
+  assert.strictEqual(grouped.bottomLine, undefined, 'a sweeping bottom line is left out, the rest is kept');
+  assert(/one id per bracket/.test(IMPACT_SUMMARY_SYSTEM) && /causes, enables or makes another worse/.test(IMPACT_SUMMARY_SYSTEM));
 
   const inputs = summaryInputs([{ findingId: 'x', severity: 'info' }, { findingId: 'y', severity: 'critical', description: 'Key in code', impact: 'Money taken' }]);
   assert.deepStrictEqual(inputs.map(i => [i.ref, i.finding.findingId]), [['f1', 'y'], ['f2', 'x']], 'most severe first');
@@ -389,5 +393,43 @@ await (async () => {
   assert.deepStrictEqual(await writeImpactSummary(good as any, 'm', [{ findingId: 'y', severity: 'critical' }]), { paragraphs: [{ lead: 'Leaked key', text: 'It can be copied [f1].' }], refs: { f1: 'y' } });
   console.log('  [PASS] citations kept only for real issues; talk of checks, jargon and failed calls leave it out');
 })();
+
+// ─────────────────────────────────────────────────────────────────────────────
+// One problem flagged by two checks under different CWE ids is one issue
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n--- One line flagged by two checks is one issue ---');
+{
+  const quote = 'const decoded = jwt.decode(rawToken, { json: true });';
+  const finding = (id: string, cls: string, cwe: string, line: number, snippet: string, desc: string): any => ({
+    findingId: id, title: `${cls}: snippet.js:${line}`, description: desc, severity: 'critical', vulnerabilityClass: cls,
+    primaryLocation: { file: 'snippet.js', line }, evidence: [{ file: 'snippet.js', line, snippet }], suggestion: 's', cwes: [cwe],
+  });
+  const result = (checkpointId: string, confidence: number, findings: any[]): any => ({
+    checkpointId, checkpointName: checkpointId, status: 'completed', confidence, findings,
+  });
+  const merged = new FindingAggregator().aggregate([
+    result('AUTHZ', 0.9, [finding('a1', 'BUSINESS_LOGIC_FLAW', 'CWE-269', 134, quote, 'Role comes from an unverified token.')]),
+    result('JWT', 0.8, [finding('j1', 'JWT_SECURITY', 'CWE-347', 134, quote, 'jwt.decode does not verify the signature.')]),
+  ]);
+  assert.strictEqual(merged.length, 1, 'the same line and quote from two checks is one issue');
+  assert.strictEqual(merged[0].vulnerabilityClass, 'JWT_SECURITY', 'the precise label wins over the catch-all one');
+  assert.strictEqual(merged[0].cwes[0], 'CWE-347', "the chosen finding's CWE comes first");
+  assert.deepStrictEqual([...merged[0].contributingCheckpoints].sort(), ['AUTHZ', 'JWT']);
+
+  // Kept apart: a different line, a different quote, or two findings from one check.
+  const otherLine = new FindingAggregator().aggregate([
+    result('AUTHZ', 0.9, [finding('a1', 'BUSINESS_LOGIC_FLAW', 'CWE-269', 177, 'if (req.principal.role !== "admin") {', 'Role from token.')]),
+    result('JWT', 0.8, [finding('j1', 'JWT_SECURITY', 'CWE-347', 134, quote, 'No signature check.')]),
+  ]);
+  assert.strictEqual(otherLine.length, 2, 'different lines stay separate');
+  const sameCheck = new FindingAggregator().aggregate([
+    result('JWT', 0.8, [
+      finding('j1', 'JWT_SECURITY', 'CWE-347', 134, quote, 'No signature check.'),
+      finding('j2', 'AUTH_BYPASS', 'CWE-613', 134, quote, 'Expired tokens are accepted forever.'),
+    ]),
+  ]);
+  assert.strictEqual(sameCheck.length, 2, 'one check reporting two problems on a line meant two');
+  console.log('  [PASS] merged across checks by line and quote; precise label and CWE kept; real separate problems stay apart');
+}
 
 console.log('\nAll report accuracy tests passed.');

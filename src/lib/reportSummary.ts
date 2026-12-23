@@ -118,6 +118,13 @@ export const PLAIN_ISSUES: Record<ImpactKey, PlainIssue> = {
     doneWhen: "a token with an edited payload, or with the 'none' algorithm, is rejected.",
     change: "Verify the token's signature with your secret and a fixed algorithm (jwt.verify, not jwt.decode) before trusting anything in it.",
   },
+  privilege: {
+    title: 'Users can give themselves more rights',
+    tag: 'Privilege escalation',
+    fixTitle: 'Decide roles and permissions on the server',
+    doneWhen: "a user can't raise their own role or reach admin-only actions.",
+    change: "Take each user's role from your own records on the server, never from anything the user sends, and check it before every protected action.",
+  },
   weakHash: {
     title: 'Passwords use weak scrambling',
     tag: 'Weak password hashing',
@@ -325,8 +332,10 @@ export function maskSecrets(text: string): string {
 function sentences(text: string, count = 1, max = 220): string {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
   if (!clean) return '';
-  const found = clean.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g) || [clean];
-  const picked = found.slice(0, count).join('').trim();
+  // A sentence ends at . ! or ? followed by a space and a capital, digit or quote, so code like
+  // jwt.decode() or req.principal, and "e.g. this", stay inside their sentence.
+  const found = clean.replace(/([.!?])\s+(?=[A-Z0-9"'`(\[])/g, '$1\n').split('\n');
+  const picked = found.slice(0, count).join(' ').trim();
   if (picked.length <= max) return picked;
   const cut = picked.slice(0, max);
   return `${cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : max).replace(/[,;:\s]+$/, '')}…`;
@@ -380,6 +389,15 @@ export function makeGithubFileLink(owner?: string | null, name?: string | null, 
   };
 }
 
+/** "BUSINESS_LOGIC_FLAW" -> "Business logic flaw": a scanner label made readable when we have no plain name. */
+export function readableName(name: string): string {
+  if (!/^[A-Z0-9_ ]+$/.test(name) || !/[A-Z]/.test(name)) return name;
+  const words = name.toLowerCase().split(/[_ ]+/).filter(Boolean)
+    .map(w => ({ xss: 'XSS', sql: 'SQL', jwt: 'JWT', cors: 'CORS', ssrf: 'SSRF', idor: 'IDOR', csrf: 'CSRF', api: 'API' } as Record<string, string>)[w] ?? w);
+  const text = words.join(' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 // ─── Issues ──────────────────────────────────────────────────────────────────
 
 export function buildIssues(findings: any[]): ReportIssue[] {
@@ -410,8 +428,8 @@ export function buildIssues(findings: any[]): ReportIssue[] {
       n: i + 1,
       tier,
       key,
-      title: key ? PLAIN_ISSUES[key].title : technicalName,
-      tag: `${key ? PLAIN_ISSUES[key].tag : technicalName}${cwe ? ` · ${cwe}` : ''}`,
+      title: key ? PLAIN_ISSUES[key].title : readableName(technicalName),
+      tag: `${key ? PLAIN_ISSUES[key].tag : readableName(technicalName)}${cwe ? ` · ${cwe}` : ''}`,
       why: maskSecrets(sentences(description, 2, 300)),
       file,
       line,
@@ -451,10 +469,14 @@ export function buildImpact(report: any, issues: ReportIssue[]): ImpactView | nu
       const text = maskSecrets(String(p?.text || ''));
       const parts: ImpactPart[] = [];
       let last = 0;
-      for (const m of text.matchAll(/\s*\[(f\d+)\]/gi)) {
+      // Citations: [f1], or several in one bracket such as [f2, f3] or [f2 and f3].
+      for (const m of text.matchAll(CITATION)) {
         if (m.index! > last) parts.push({ text: text.slice(last, m.index) });
-        const n = numberOf(m[1].toLowerCase());
-        if (n && !parts.some(x => 'ref' in x && x.ref === n && parts.indexOf(x) === parts.length - 1)) parts.push({ ref: n });
+        for (const id of m[1].match(/f\d+/gi) || []) {
+          const n = numberOf(id.toLowerCase());
+          const prev = parts[parts.length - 1];
+          if (n && !(prev && 'ref' in prev && prev.ref === n)) parts.push({ ref: n });
+        }
         last = m.index! + m[0].length;
       }
       if (last < text.length) parts.push({ text: text.slice(last) });
@@ -478,6 +500,9 @@ export function buildImpact(report: any, issues: ReportIssue[]): ImpactView | nu
     more: issues.length - shown.length,
   };
 }
+
+/** One or more citation ids in square brackets: [f1], [f2, f3], [f2 and f3]. */
+const CITATION = /\s*\[\s*(f\d+(?:\s*(?:,|;|&|and)\s*f\d+)*)\s*\]/gi;
 
 /** A paragraph as plain text, citing issues as [1]. */
 export function impactText(p: ImpactParagraph): string {
@@ -513,7 +538,7 @@ function buildFixItems(issues: ReportIssue[]): FixItem[] {
     if (!item) {
       const plain = issue.key ? PLAIN_ISSUES[issue.key] : undefined;
       item = {
-        title: plain ? plain.fixTitle : `Fix: ${issue.technicalName}`,
+        title: plain ? plain.fixTitle : `Fix: ${readableName(issue.technicalName)}`,
         issues: [],
         change: '',
         doneWhen: plain ? plain.doneWhen : 'the problem described above is gone and the app still builds.',
@@ -568,9 +593,10 @@ function buildHumanTasks(issues: ReportIssue[]): HumanTask[] {
       title: `Replace the leaked secret key${where}`,
       why: "It was in your code, so assume someone already has it. Moving it out of the code doesn't undo the leak.",
       steps: [
-        "Open that service's dashboard and create a new key.",
-        'Delete the old key so it stops working.',
-        "Add the new key to your hosting provider's environment variables, then redeploy.",
+        "A service's key (Stripe, OpenAI…): make a new one in its dashboard",
+        'Then delete the old key in that dashboard so it stops working',
+        "A key your app made up itself: generate a new long random value",
+        "Put the new key in your hosting provider's settings, then redeploy",
       ],
     });
   }
@@ -750,7 +776,8 @@ export function buildReportMarkdown(model: ReportModel, targetName: string, gene
   const verdictLabel = model.verdict === 'NOT_VERIFIED' ? 'NOT VERIFIED' : model.verdict;
 
   lines.push('# Cody security report', '');
-  lines.push(`**Scanned:** \`${targetName}\`${model.scopeLabel ? ` · ${model.scopeLabel}` : ''}${dateStr ? ` · ${dateStr}` : ''}  `);
+  const scope = model.scopeLabel && model.scopeLabel !== targetName ? ` · ${model.scopeLabel}` : '';
+  lines.push(`**Scanned:** \`${targetName}\`${scope}${dateStr ? ` · ${dateStr}` : ''}  `);
   lines.push(`**Verdict:** ${verdictLabel} · ${model.badge}  `);
   lines.push(`**${model.headline}**`, '');
   if (model.urgent) lines.push(`> **Do this first, yourself:** ${model.urgent}`, '');

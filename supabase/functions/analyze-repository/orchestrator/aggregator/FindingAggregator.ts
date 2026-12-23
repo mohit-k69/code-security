@@ -122,6 +122,10 @@ export class FindingAggregator {
         // reporting two findings did so on purpose, so those stay separate.
         const fromDifferentCheckers = cluster.every(c => c.parentResult.checkpointId !== item.parentResult.checkpointId);
         const sameProblemFromTwoCheckers = sharesSpecificCwe && lineDiff <= 2 && fromDifferentCheckers;
+        // Two checkers flagging the same line and quoting the same code are describing one problem,
+        // even when they file it under different CWE ids (jwt.decode with no signature check came
+        // back once as CWE-269 from the permissions check and once as CWE-347 from the JWT check).
+        const sameLineFromTwoCheckers = isSameLine && hasIdenticalSnippet && fromDifferentCheckers;
 
         // 1. SECRET_EXPOSURE specific deduplication
         if (f1.vulnerabilityClass === "SECRET_EXPOSURE" && f2.vulnerabilityClass === "SECRET_EXPOSURE") {
@@ -220,7 +224,7 @@ export class FindingAggregator {
         // 3. Different classes on the exact same line with shared CWEs, or the same specific CWE
         //    from two checkers within 2 lines
         const sameCwe = Boolean(f1.cwes?.length && f2.cwes?.length && f1.cwes.some(c => f2.cwes?.includes(c)));
-        if ((isSameLine && sameCwe) || sameProblemFromTwoCheckers) {
+        if ((isSameLine && sameCwe) || sameProblemFromTwoCheckers || sameLineFromTwoCheckers) {
           matchedCluster = cluster;
           break;
         }
@@ -247,16 +251,23 @@ export class FindingAggregator {
     // 3. Process each group into a single AggregatedFinding
     for (const group of clusters) {
       // Find the highest confidence to select canonical description/suggestion
+      // A precise class (JWT_SECURITY) names the problem better than a catch-all one
+      // (BUSINESS_LOGIC_FLAW), so it wins first; then the most confident checker.
+      const isCatchAll = (item: { finding: CheckpointFinding }) => CATCH_ALL_CLASSES.has(item.finding.vulnerabilityClass);
       let highestConfidenceFinding = group[0];
       for (const item of group) {
-        if (item.parentResult.confidence > highestConfidenceFinding.parentResult.confidence) {
+        const best = highestConfidenceFinding;
+        if (isCatchAll(best) !== isCatchAll(item)
+          ? isCatchAll(best)
+          : item.parentResult.confidence > best.parentResult.confidence) {
           highestConfidenceFinding = item;
         }
       }
 
       const canonicalFinding = highestConfidenceFinding.finding;
       
-      const cwes = new Set<string>();
+      // The chosen finding's own CWE ids come first, so they name the merged problem.
+      const cwes = new Set<string>(highestConfidenceFinding.finding.cwes || []);
       const contributingCheckpoints = new Set<string>();
       const uniqueEvidence = new Map<string, CheckpointEvidence>();
       

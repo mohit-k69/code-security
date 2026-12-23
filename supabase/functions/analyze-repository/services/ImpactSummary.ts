@@ -44,12 +44,12 @@ export const IMPACT_SUMMARY_SYSTEM = `You explain the results of a code security
 You get the problems that were found, each with an id like f1. Write what they could mean for this person, their app and their users.
 
 Rules:
-- Use only what the problems say. Add no harm, goal or consequence that their text does not support.
-- Name each problem you write about in plain words (for example "the leaked Stripe key" or "the missing ownership check") and cite it right after with its id in square brackets, like [f1]. Cover the most serious problems first; group similar ones.
-- Put problems together in one paragraph only when their own text shows how they combine, and then say how.
+- Use only what the problems say. Add no harm, goal or consequence that their text does not support. Don't add stock harms such as "hijack sessions", "take over your app" or "steal all your data" unless a problem's own text names them.
+- Never say one problem causes, enables or makes another worse unless the text of one of them says exactly that. Problems that don't share a cause go in separate sentences or paragraphs, with no "because" or "also lets" between them.
+- Name each problem you write about in plain words (for example "the leaked Stripe key" or "the missing ownership check") and cite it right after with its id in square brackets, one id per bracket, like [f1] or [f2] [f3]. Cover the most serious problems first; group problems only when they lead to the same harm.
 - No jargon. Never write CWE numbers, tool names, or anything about how the review was done.
 - 1 to 4 paragraphs. Each has a lead of 2 to 7 words and 1 to 3 short sentences. At most 170 words in all.
-- Then one bottom line of at most 25 words: the overall harm, in plain words, supported by the problems.
+- Then one bottom line: a single plain sentence of at most 25 words that sums up the harms named above, without adding any. No "fully", "completely", "everything" or "all".
 
 Answer with JSON only: {"paragraphs":[{"lead":"...","text":"..."}],"bottomLine":"..."}`;
 
@@ -81,6 +81,9 @@ export function buildImpactPrompt(inputs: Array<{ ref: string; finding: SummaryI
   return `Problems found (${inputs.length}):\n\n${blocks.join("\n\n")}`;
 }
 
+/** Sweeping words that claim more than the problems show. */
+const OVERCLAIM = /\b(?:fully|completely|entire(?:ly)?|everything|all (?:of )?(?:your |the )?(?:security|data|checks|users)|take ?over (?:your|the) (?:whole |entire )?(?:app|application|site))\b/i;
+
 /** Text that would say how the review works, which the report must never show. */
 const REVEALS_REVIEW = /\b(?:checkpoints?|checkers?|scanners?|CWE-?\d+|OWASP|prompt|model|LLM)\b/i;
 
@@ -98,7 +101,9 @@ export function parseImpactSummary(text: string, refs: Record<string, string>): 
   if (!raw || !Array.isArray(raw.paragraphs)) return null;
 
   // Keep only citations of problems the model was given.
-  const cleanRefs = (s: string) => s.replace(/\s*\[(f\d+)\]/gi, (m, id) => (refs[id.toLowerCase()] ? ` [${id.toLowerCase()}]` : ""));
+  // [f2, f3] or [f2 and f3] become [f2] [f3]; ids it was not given are dropped.
+  const cleanRefs = (s: string) => s.replace(/\s*\[\s*(f\d+(?:\s*(?:,|;|&|and)\s*f\d+)*)\s*\]/gi, (_m, ids: string) =>
+    (ids.match(/f\d+/gi) || []).map(id => id.toLowerCase()).filter(id => refs[id]).map(id => ` [${id}]`).join(""));
   const paragraphs: ImpactParagraph[] = [];
   for (const p of raw.paragraphs.slice(0, 5)) {
     const body = typeof p?.text === "string" ? cleanRefs(oneLine(p.text, MAX_TEXT)) : "";
@@ -107,7 +112,9 @@ export function parseImpactSummary(text: string, refs: Record<string, string>): 
     paragraphs.push(lead ? { lead, text: body } : { text: body });
   }
   if (!paragraphs.length) return null;
-  const bottomLine = typeof raw.bottomLine === "string" ? oneLine(raw.bottomLine, MAX_BOTTOM).replace(/\s*\[f\d+\]/gi, "") : "";
+  let bottomLine = typeof raw.bottomLine === "string" ? oneLine(raw.bottomLine, MAX_BOTTOM).replace(/\s*\[[^\]]*\bf\d+[^\]]*\]/gi, "") : "";
+  // A sweeping bottom line claims more than any one problem shows: leave it out, keep the rest.
+  if (OVERCLAIM.test(bottomLine)) bottomLine = "";
 
   const all = [...paragraphs.map(p => `${p.lead ?? ""} ${p.text}`), bottomLine].join(" ");
   if (REVEALS_REVIEW.test(all)) return null;

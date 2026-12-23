@@ -8,6 +8,7 @@ import {
   buildImpact,
   buildFixPlan,
   impactText,
+  readableName,
   buildReportMarkdown,
   maskSecrets,
   getScanKind,
@@ -256,6 +257,45 @@ test('the vault nonce example: the scanner\'s own fix, no extra steps', () => {
   // With no scanner text, the stock change asks to save the nonce only if it is missing.
   const bare = buildFixPlan(buildIssues([{ ...vault, impact: undefined, suggestion: undefined }]), 'paste')!.prompt;
   assert(bare.includes('if it is not already saved'), bare);
+});
+
+test('explanations keep code names like jwt.decode() and req.principal whole', () => {
+  const d = 'requireAuth calls jwt.decode(), which reads the token without checking its signature. It copies the role into req.principal, and the admin check trusts it. A third sentence.';
+  const issue = buildIssues([f({ description: d, cwes: ['CWE-347'], severity: 'critical', primaryLocation: { file: 'a.js', line: 1 } })])[0];
+  assert.strictEqual(issue.why, 'requireAuth calls jwt.decode(), which reads the token without checking its signature. It copies the role into req.principal, and the admin check trusts it.');
+  const eg = buildIssues([f({ description: 'Uses a weak hash, e.g. md5 for passwords. Second one.', cwes: ['CWE-916'], primaryLocation: { file: 'a.js', line: 1 } })])[0];
+  assert.strictEqual(eg.why, 'Uses a weak hash, e.g. md5 for passwords. Second one.');
+});
+
+test('several issues cited in one bracket become issue numbers', () => {
+  const a = { ...idor, findingId: 'a' }, b = { ...xss, findingId: 'b' };
+  const issues = buildIssues([a, b]);
+  for (const text of ['Both [f1, f2] matter.', 'Both [f1 and f2] matter.', 'Both [f1][f2] matter.', 'Both [f1, f1, f2] matter.']) {
+    const impact = buildImpact({ impactSummary: { paragraphs: [{ text }], refs: { f1: 'a', f2: 'b' } } }, issues)!;
+    assert.strictEqual(impactText(impact.paragraphs[0]), 'Both [1] [2] matter.', text);
+  }
+});
+
+test('permission problems get a plain name, and unknown scanner labels are made readable', () => {
+  const priv = buildIssues([f({ title: 'BUSINESS_LOGIC_FLAW: snippet.js:134', cwes: ['CWE-269'], severity: 'critical', description: 'd', primaryLocation: { file: 'snippet.js', line: 134 } })])[0];
+  assert.strictEqual(priv.title, 'Users can give themselves more rights');
+  assert.strictEqual(priv.tag, 'Privilege escalation · CWE-269');
+  const odd = buildIssues([f({ title: 'BUSINESS_LOGIC_FLAW: a.js:3', severity: 'warning', description: 'd', primaryLocation: { file: 'a.js', line: 3 } })]);
+  assert.strictEqual(odd[0].title, 'Business logic flaw');
+  assert(buildFixPlan(odd, 'pr')!.prompt.includes('1) Fix: Business logic flaw: a.js (line 3)'));
+  assert.strictEqual(readableName('XSS_IN_TEMPLATE'), 'XSS in template');
+  assert.strictEqual(readableName('Missing ownership check'), 'Missing ownership check', 'readable names are left alone');
+});
+
+test('leaked-key steps fit a service key and a key the app made itself', () => {
+  const steps = buildFixPlan(buildIssues([secret]), 'paste')!.humanTasks[0].steps.join(' | ');
+  assert(/dashboard/.test(steps) && /made up itself/.test(steps) && /redeploy/.test(steps), steps);
+});
+
+test('the download names pasted code once', () => {
+  const model = buildReportModel({}, [idor], 'FAIL', { kind: 'paste', scopeLabel: 'Pasted code' });
+  const md = buildReportMarkdown(model, 'Pasted code', '2026-12-22T18:28:00Z');
+  assert(md.includes('**Scanned:** `Pasted code` · ') && !md.includes('Pasted code · Pasted code'), md.split('\n')[2]);
 });
 
 console.log(`\n  ${passed} report summary tests passed\n`);
