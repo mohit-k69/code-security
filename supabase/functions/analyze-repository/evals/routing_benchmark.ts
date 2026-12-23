@@ -8,7 +8,7 @@
 //   deno run -A evals/routing_benchmark.ts --misses (also list misses)
 //
 // "repo" routes like a GitHub scan (path + code); "paste" routes like Paste
-// Code (code only, before the AI classifier that runs when nothing matches).
+// Code (code only; code that matches no rule is sent to every check).
 
 import { CheckpointRouter } from "../orchestrator/router/CheckpointRouter.ts";
 import type { EvalDataset } from "./types.ts";

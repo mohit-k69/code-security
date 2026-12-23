@@ -25,7 +25,7 @@ Deno.test({
   name: "Prompt Accuracy - JWT creation without visible verification code should not automatically FAIL",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV'); // Ensure we don't hit the mock
+    Deno.env.set('NODE_ENV', 'test'); // test mode: no sign-in or database; the AI calls are real
     const content = `
 const jwt = require('jsonwebtoken');
 function login(user) {
@@ -41,7 +41,7 @@ Deno.test({
   name: "Prompt Accuracy - app.listen() without deployment context should not automatically FAIL for HTTPS",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const app = express();
@@ -57,7 +57,7 @@ Deno.test({
   name: "Prompt Accuracy - No visible helmet() should not automatically FAIL for missing security headers",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const app = express();
@@ -75,7 +75,7 @@ Deno.test({
   name: "Prompt Accuracy - A real hardcoded secret should still FAIL",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const AWS_KEY = "AKIAIOSFODNN7U4Y3T2Q";
 const s3 = new AWS.S3({ accessKeyId: AWS_KEY });
@@ -89,7 +89,7 @@ Deno.test({
   name: "Prompt Accuracy - A concrete dangerous sink with user-controlled input should still be able to FAIL",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const { exec } = require('child_process');
@@ -111,7 +111,7 @@ Deno.test({
   name: "Prompt Accuracy - Explicit hardcoded admin credentials should FAIL",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const ADMIN_USER = "admin";
 const ADMIN_PASS = "SuperSecretPassword123!";
@@ -130,7 +130,7 @@ Deno.test({
   name: "Prompt Accuracy - Missing rate limiting in a snippet should be NOT_VERIFIED",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const app = express();
@@ -153,7 +153,7 @@ Deno.test({
   name: "Prompt Accuracy - Missing error-handling/enumeration protection without concrete evidence should be NOT_VERIFIED",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 function processLogin(user) {
   if (user === "admin") {
@@ -175,7 +175,7 @@ Deno.test({
   name: "Prompt Accuracy - Missing validation alone should be NOT_VERIFIED",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 function saveUser(req, res) {
   const { username, age } = req.body;
@@ -198,7 +198,7 @@ Deno.test({
   name: "Prompt Accuracy - jwt.verify with explicit algorithm allowlist should not FAIL",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const jwt = require('jsonwebtoken');
 function verifyToken(token) {
@@ -217,7 +217,7 @@ Deno.test({
   name: "Prompt Accuracy - process.env.JWT_SECRET with no fallback should not FAIL",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const jwt = require('jsonwebtoken');
 function verifyToken(token) {
@@ -238,7 +238,7 @@ Deno.test({
   name: "Prompt Accuracy - A genuine unsafe secret fallback should still FAIL",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const jwt = require('jsonwebtoken');
 function verifyToken(token) {
@@ -259,7 +259,7 @@ Deno.test({
   name: "Prompt Accuracy - String field allowed to be empty should not FAIL",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 function updateProfile(req, res) {
   const { description } = req.body;
@@ -284,7 +284,7 @@ Deno.test({
   name: "Prompt Accuracy - Manual validation without schema library should not trigger INFO/WARNING",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 function updateEmail(req, res) {
   const { email } = req.body;
@@ -308,7 +308,7 @@ Deno.test({
   name: "Prompt Accuracy - Enumeration vulnerability should map to a valid vulnerability class",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 function processLogin(req, res) {
   const { user } = req.body;
@@ -343,7 +343,7 @@ Deno.test({
   name: "Prompt Accuracy - Missing downstream authorization logic should be NOT_VERIFIED unless broken access control is explicitly demonstrated",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const router = express.Router();
@@ -367,7 +367,7 @@ Deno.test({
   name: "Prompt Accuracy - Concrete SQL Injection should be classified as SQL_INJECTION without redundant INPUT_VALIDATION",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const app = express();
@@ -403,7 +403,7 @@ Deno.test({
   name: "Prompt Accuracy - Generic input validation missing without concrete injection sink should produce INPUT_VALIDATION",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const app = express();
@@ -430,7 +430,7 @@ Deno.test({
   name: "Paste Code Semantics - clean self-contained health/greeting snippet should return PASS",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const app = express();
@@ -449,7 +449,7 @@ Deno.test({
   name: "Paste Code Semantics - SQL injection snippet should return FAIL",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const app = express();
@@ -470,7 +470,7 @@ Deno.test({
   name: "Paste Code Semantics - partial security-sensitive authorization/database flow should return NOT_VERIFIED",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const router = express.Router();
@@ -493,7 +493,7 @@ Deno.test({
   name: "Paste Code Semantics - explicitly unprotected sensitive route should return FAIL",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const router = express.Router();
@@ -519,7 +519,7 @@ Deno.test({
   name: "Applicability - Simple Express /health server -> Security Configuration NOT_APPLICABLE",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const app = express();
@@ -537,7 +537,7 @@ Deno.test({
   name: "Applicability - express.Router() alone -> Authentication/Session NOT_APPLICABLE",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const router = express.Router();
@@ -556,7 +556,7 @@ Deno.test({
   name: "Applicability - Explicit helmet() / CORS / TLS -> Security Configuration APPLICABLE",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const helmet = require('helmet');
@@ -576,7 +576,7 @@ Deno.test({
   name: "Applicability - Explicit JWT middleware -> Session/Auth APPLICABLE",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const jwt = require('jsonwebtoken');
 function requireAuth(req, res, next) {
@@ -600,7 +600,7 @@ Deno.test({
   name: "Applicability - Database operation with no visible auth context -> Authorization NOT_APPLICABLE",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const db = require('./db');
 function getPublicProducts() {
@@ -618,7 +618,7 @@ Deno.test({
   name: "Prompt Accuracy - IDOR: userId = req.body.userId + UPDATE ... WHERE id = ? + no visible auth check -> NOT_VERIFIED",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require("express");
 const router = express.Router();
@@ -640,7 +640,7 @@ Deno.test({
   name: "Prompt Accuracy - IDOR: Explicit flawed ownership check -> FAIL",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 app.post("/api/delete-user", (req, res) => {
   const userId = req.body.userId;
@@ -664,7 +664,7 @@ Deno.test({
   name: "Prompt Accuracy - Auth Bypass: Explicit executable bypass -> FAIL",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 app.post("/api/admin-action", (req, res) => {
   const bypassAuth = req.query.bypass === "true";
@@ -686,7 +686,7 @@ Deno.test({
   name: "Prompt Accuracy - Checkpoint Separation (AUTH, CRYPTO, SECRET, SESSION, INPUT)",
   ignore: !hasApiKey,
   async fn() {
-    Deno.env.delete('NODE_ENV');
+    Deno.env.set('NODE_ENV', 'test');
     const content = `
 const express = require('express');
 const jwt = require('jsonwebtoken');

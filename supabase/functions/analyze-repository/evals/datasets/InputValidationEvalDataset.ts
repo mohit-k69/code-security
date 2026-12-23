@@ -48,7 +48,7 @@ export async function createComment(req, res) {
           content: `
 export function isValidEmail(email: string) {
   // Flawed regex: allows invalid emails and might be vulnerable to ReDoS
-  const regex = /^[a-z]+@[a-z]+\.[a-z]+$/;
+  const regex = /^[a-z]+@[a-z]+\\.[a-z]+$/;
   return regex.test(email);
 }
 `.trim()
@@ -1032,7 +1032,7 @@ This module handles validation.
       rationale: "No code related to input validation is present in the PR."
     },
     {
-      id: "INPUT-NV-04",
+      id: "INPUT-NV-05",
       description: "tc_025 style opaque paymentGateway.charge wrapper",
       tags: ["delegated", "hidden-implementation"],
       criteriaTargeted: ["INPUT-C1"],

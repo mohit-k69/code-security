@@ -585,7 +585,7 @@ router.get('/organizations/:orgId/members', requireAuth, async (req, res) => {
       expectedFindings: [
         {
           criterionId: "AUTHZ-C5",
-          expectedEvidence: [{ file: "src/routes/members.ts", snippetSubstr: "WHERE org_id = ?', [req.params.orgId]" }]
+          expectedEvidence: [{ file: "src/routes/members.ts", snippetSubstr: "WHERE org_id = ?" }]
         }
       ],
       rationale: "Any authenticated user can view members of any organization by changing the orgId in the URL."

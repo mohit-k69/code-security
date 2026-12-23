@@ -184,7 +184,7 @@ const app = express();
 // Flawed regex: misses the escape on the dot, and lacks ^ or $ anchors
 // Allows origins like "https://myappXcom.malicious.com"
 const corsOptions = {
-  origin: /https:\/\/myapp.com/
+  origin: /https:\\/\\/myapp.com/
 };
 app.use(cors(corsOptions));
 `.trim()
