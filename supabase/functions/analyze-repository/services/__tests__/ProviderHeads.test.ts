@@ -182,3 +182,11 @@ Deno.test("GitHub: one file that fails to download is skipped, the rest are read
   const files = await new GithubService("t").getRepositoryFiles("o", "r", "sha1", () => true);
   assertEquals(files, [{ path: "a.ts", content: "A" }]);
 }));
+
+Deno.test("GitLab and Bitbucket: a listing reply with no file list is an error, not an empty project", withFetch([
+  [/\/repository\/tree\?/, () => json({ message: "unexpected" })],
+  [/\/src\/sha1\/\?pagelen=100/, () => json({ error: "unexpected" })],
+], async () => {
+  await assertRejects(() => new GitlabService("t").getRepositoryFiles("grp", "grp/app", "sha1", () => true), Error, "no file list");
+  await assertRejects(() => new BitbucketService("t").getRepositoryFiles("ws", "app", "sha1", () => true), Error, "no file list");
+}));

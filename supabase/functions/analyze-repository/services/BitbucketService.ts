@@ -160,7 +160,8 @@ export class BitbucketService implements ProviderService {
     for (let page = 0; next && page < MAX_SRC_PAGES; page++) {
       const res = await this.fetchBitbucketApi(next);
       const data = await res.json();
-      for (const item of Array.isArray(data?.values) ? data.values : []) {
+      if (!Array.isArray(data?.values)) throw new Error('Bitbucket returned no file list for this commit.');
+      for (const item of data.values) {
         if (item?.type === 'commit_file' && typeof item.path === 'string' && isSupportedFile(item.path)) {
           supported.push(item.path);
         }

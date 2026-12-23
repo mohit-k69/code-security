@@ -170,7 +170,7 @@ export class GitlabService implements ProviderService {
     for (let page = 0; next && page < MAX_TREE_PAGES; page++) {
       const res = await this.fetchGitlabApi(next);
       const entries = await res.json();
-      if (!Array.isArray(entries)) break;
+      if (!Array.isArray(entries)) throw new Error('GitLab returned no file list for this commit.');
       for (const entry of entries) {
         if (entry?.type === 'blob' && typeof entry.path === 'string') paths.push(entry.path);
       }
