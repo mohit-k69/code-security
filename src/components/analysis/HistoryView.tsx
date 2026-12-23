@@ -243,7 +243,8 @@ export function HistoryView({
       
       {/* Reviews List */}
       <div className="flex-1 overflow-y-auto custom-scrollbar">
-        <div className="flex flex-col">
+        {/* Bottom room so the last reviews can scroll clear of the scans-left counter */}
+        <div className="flex flex-col pb-24 md:pb-32">
           {filteredItems.map((item, i) => {
             const itemDate = item.date instanceof Date ? item.date : new Date(item.date || Date.now());
             const formattedDate = formatReviewDate(itemDate);

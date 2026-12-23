@@ -24,7 +24,7 @@ export function WorkflowSelector({
       initial={{ opacity: 0, y: 10 }} 
       animate={{ opacity: 1, y: 0 }} 
       transition={{ duration: 0.2 }}
-      className="flex flex-col items-center justify-start text-center max-w-lg mx-auto w-full pt-4 sm:pt-6 md:pt-0 md:justify-center md:mt-20"
+      className="flex flex-col items-center justify-start text-center max-w-lg mx-auto w-full pt-[calc(1rem+5vh)] sm:pt-[calc(1.5rem+5vh)] md:pt-0 md:justify-center md:mt-[100px]"
     >
       <div className="mb-6 md:mb-12">
         <h2 className="text-[22px] min-[375px]:text-[24px] md:text-[26px] font-semibold text-gray-900 tracking-tight mb-2 md:mb-3 px-2">

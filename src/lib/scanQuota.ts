@@ -101,4 +101,4 @@ export function isDailyLimitError(details: FunctionErrorDetails): boolean {
 
 /** Shown when a scan button is used while the client already knows the limit is reached. */
 export const DAILY_LIMIT_REACHED_MESSAGE =
-  "You've reached your daily scan limit. The sidebar shows when your next scan is available.";
+  "You've reached your daily scan limit. The scans-left counter on the home screen shows when your next scan is available.";

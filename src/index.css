@@ -141,3 +141,40 @@
     transform: none !important;
   }
 }
+
+/* Header logo: a silver 3D "C" that slowly turns left and right. Layers stacked in depth give it
+   its edge; the front layer carries the metal shine. Still for people who ask for less motion. */
+.cody-logo3d { position: relative; flex: none; display: inline-block; perspective: 240px; }
+.cody-c3d { position: absolute; inset: 0; transform-style: preserve-3d; animation: cody-sway 3.8s ease-in-out infinite alternate; }
+.cody-c3d > span {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-weight: 800; font-size: 1em; line-height: 1;
+}
+.cody-c3d > .cody-c3d-front {
+  background: linear-gradient(170deg, #ffffff 0%, #d9dce1 20%, #7f858e 44%, #f4f5f7 58%, #a7adb5 76%, #5c626b 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  -webkit-text-stroke: 0.8px #565c65;
+}
+@keyframes cody-sway {
+  from { transform: rotateY(-30deg) translateX(-2px); }
+  to { transform: rotateY(30deg) translateX(2px); }
+}
+
+/* Main tabs. Computer: a brown fill slides between two separate pills.
+   Phone: the chosen pill grows a little sideways, with a small bounce. */
+.cody-tab-slide { transition: left 0.35s cubic-bezier(0.3, 0.7, 0.2, 1), width 0.35s cubic-bezier(0.3, 0.7, 0.2, 1); }
+.cody-tab { transition: color 0.25s ease, transform 0.15s ease; }
+.cody-tab:active { transform: scale(0.97); }
+.cody-ptab { transition: flex-grow 0.45s cubic-bezier(0.34, 1.4, 0.64, 1), background-color 0.3s ease, color 0.3s ease, box-shadow 0.3s ease, transform 0.15s ease; }
+.cody-ptab:active { transform: scale(0.96); }
+.cody-tab-badge { transition: background-color 0.3s ease; }
+
+/* Phone scan counter: a small circle that opens leftwards to say what changed. */
+.cody-limit { transition: width 0.55s cubic-bezier(0.34, 1.25, 0.64, 1), opacity 0.3s ease, transform 0.3s ease; }
+.cody-limit-text { transition: opacity 0.25s ease; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cody-c3d { animation: none; }
+  .cody-tab-slide, .cody-tab, .cody-ptab, .cody-tab-badge, .cody-limit, .cody-limit-text { transition: none; }
+}

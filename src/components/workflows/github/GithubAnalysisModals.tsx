@@ -40,7 +40,7 @@ export function GithubAnalysisModals({
               </div>
               <h3 className="text-gray-900 font-semibold text-lg mb-2">Daily Scan Limit Reached</h3>
               <p className="text-gray-500 text-sm mb-6">
-                {analysisState.message || "You've reached your daily scan limit. The sidebar shows when your next scan is available."}
+                {analysisState.message || "You've reached your daily scan limit. The scans-left counter on the home screen shows when your next scan is available."}
               </p>
               <button
                 onClick={() => setAnalysisState({ status: 'idle' })}

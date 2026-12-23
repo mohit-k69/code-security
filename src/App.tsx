@@ -1,6 +1,6 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import { useIsPhone } from './hooks/useIsPhone';
-import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import { ChevronLeft } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import { identifyUser, resetUser, trackPageView, trackEvent } from './lib/posthog';
@@ -14,8 +14,9 @@ import { useGitlab } from './hooks/useGitlab';
 import { useBitbucket } from './hooks/useBitbucket';
 
 // Core Layout & Home Components (Direct Imports)
-import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
+import { DesktopMainTabs, PhoneMainTabs } from './components/layout/MainTabs';
+import { DesktopScanLimit, PhoneScanLimit } from './components/layout/ScanLimit';
 import { WorkflowSelector } from './components/workflows/WorkflowSelector';
 
 // Lazily Loaded Feature Workflows & Modals for Fast Initial Render
@@ -235,7 +236,6 @@ export default function App() {
     checkRecoverySetup();
   }, [user?.id, user?.recoveryPromptSeenAt, setUser]);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
-  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
   const [switchAccountError, setSwitchAccountError] = useState<string | null>(null);
   const [prefillEmail, setPrefillEmail] = useState<string>('');
@@ -271,7 +271,7 @@ export default function App() {
   const hasScanFor = (workflow: string) => scanningIn === workflow || Boolean(resultFor(workflow)?.verdict);
 
   // A repository scan (PR or whole project) is running or its result is showing.
-  // It then uses the Upload Files 2-pane layout: no sidebar, repo & PRs left, results right.
+  // It then uses the Upload Files 2-pane layout: no main tabs, repo & PRs left, results right.
   const isGithubAnalysisActive = activeWorkflow === 'github' && selectedRepoId !== null && hasScanFor('github');
   const isGitlabAnalysisActive = activeWorkflow === 'gitlab' && hasScanFor('gitlab');
   const isBitbucketAnalysisActive = activeWorkflow === 'bitbucket' && hasScanFor('bitbucket');
@@ -293,6 +293,12 @@ export default function App() {
     setPhoneResultsOpen(hasReport || hasUploadError);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPhone, isPhoneSplitWorkflow, activeWorkflow, isAnalyzing, analysisResult, analysisError]);
+
+  // Inside a workflow (phone: the header shows Back instead of the main tabs).
+  const isInWorkflow = activeTab === 'new' && ['paste', 'upload', 'github', 'gitlab', 'bitbucket', 'sync'].includes(activeWorkflow);
+  const isHomeOrReviews = activeTab === 'reviewed' || (activeTab === 'new' && activeWorkflow === 'none');
+  // Computer: the main tabs give the 2-pane screens their whole height.
+  const desktopNavClass = (activeTab === 'new' && (activeWorkflow === 'paste' || activeWorkflow === 'upload')) || isRepoScanActive ? 'hidden' : 'hidden md:flex';
 
   // Derived states
   const hasUploadedCode = uploadedFiles.length > 0;
@@ -457,56 +463,6 @@ export default function App() {
 
   return (
     <div className="flex h-screen bg-white font-sans overflow-hidden relative">
-      {/* Desktop & Tablet Sidebar (hidden on mobile, and hidden in the 2-pane modes: Paste Code, Upload Files, active repository scans) */}
-      <div 
-        id="desktop-sidebar-container"
-        className={`${(activeTab === 'new' && (activeWorkflow === 'paste' || activeWorkflow === 'upload')) || isRepoScanActive ? 'hidden' : 'hidden md:flex'} h-full shrink-0 transition-all duration-150`}
-      >
-        <Sidebar 
-          activeTab={activeTab} 
-          setActiveTab={setActiveTab} 
-          reviewedItems={reviewedItems} 
-          scanQuota={scanQuota}
-        />
-      </div>
-
-      {/* Mobile Off-Canvas Sidebar Drawer */}
-      <AnimatePresence>
-        {isMobileSidebarOpen && (
-          <>
-            <motion.div
-              key="mobile-sidebar-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              onClick={() => setIsMobileSidebarOpen(false)}
-              className="fixed inset-0 bg-black/40 z-40 md:hidden backdrop-blur-xs"
-              aria-hidden="true"
-            />
-            <motion.div
-              key="mobile-sidebar-drawer"
-              initial={{ x: '-100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '-100%' }}
-              transition={shouldReduceMotion ? { duration: 0 } : { type: 'spring', damping: 28, stiffness: 280 }}
-              className="fixed inset-y-0 left-0 z-50 w-[225px] max-w-[85vw] h-full md:hidden shadow-2xl"
-            >
-              <Sidebar 
-                activeTab={activeTab} 
-                setActiveTab={(tab) => {
-                  setActiveTab(tab);
-                  setIsMobileSidebarOpen(false);
-                }} 
-                reviewedItems={reviewedItems}
-                scanQuota={scanQuota}
-                onClose={() => setIsMobileSidebarOpen(false)}
-              />
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
-
       <div className="flex flex-col flex-1 bg-gray-50 min-w-0 w-full">
         <Header 
           user={user}
@@ -517,8 +473,7 @@ export default function App() {
           onSwitchAccount={handleSwitchAccount}
           showRecoveryPrompt={showRecoveryPrompt}
           onDismissRecoveryPrompt={() => setShowRecoveryPrompt(false)}
-          onToggleMobileSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
-          showBackButton={activeTab === 'new' && (activeWorkflow === 'paste' || activeWorkflow === 'upload' || activeWorkflow === 'github' || activeWorkflow === 'gitlab' || activeWorkflow === 'bitbucket' || activeWorkflow === 'sync')}
+          showBackButton={isInWorkflow}
           onBack={() => {
             if (phoneResultsOpen) {
               // On a phone the report is its own page: Back returns to the files or pull requests.
@@ -542,6 +497,18 @@ export default function App() {
             }
           }}
         />
+
+        {/* Main tabs (New review / Reviews) under the header, where the sidebar used to be.
+            Computer: centred, hidden in the 2-pane screens (Paste Code, Upload Files, repository scans).
+            Phone: full width on home and Reviews; inside a workflow the header has a Back button instead. */}
+        <div className={`${desktopNavClass} relative z-[1] justify-center pt-6 pb-2 shrink-0 ${activeTab === 'reviewed' ? 'bg-white' : 'bg-[#FAFAFA]'}`}>
+          <DesktopMainTabs activeTab={activeTab} setActiveTab={setActiveTab} reviewCount={reviewedItems.length} />
+        </div>
+        {!isInWorkflow && (
+          <div className={`md:hidden relative z-[1] px-4 pt-3.5 pb-1 shrink-0 ${activeTab === 'reviewed' ? 'bg-white' : 'bg-[#FAFAFA]'}`}>
+            <PhoneMainTabs activeTab={activeTab} setActiveTab={setActiveTab} reviewCount={reviewedItems.length} />
+          </div>
+        )}
 
         <div className="flex-1 flex overflow-hidden">
           {activeTab === 'reviewed' ? (
@@ -817,6 +784,16 @@ export default function App() {
           )}
         </div>
       </div>
+
+      {/* Scans left today: a card in the bottom-right corner on computers (home and Reviews);
+          a small circle on phones that opens after each scan. */}
+      {/* Hidden while the first-login recovery-codes prompt dims the page. */}
+      {!showRecoveryPrompt && (
+        <>
+          {isHomeOrReviews && <DesktopScanLimit quota={scanQuota} />}
+          <PhoneScanLimit quota={scanQuota} pinned={isHomeOrReviews} />
+        </>
+      )}
 
       <Suspense fallback={null}>
         {isProfileModalOpen && (

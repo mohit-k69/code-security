@@ -86,7 +86,7 @@ async function main() {
 
   await runTest('7. No client code enforces the old lifetime limit', () => {
     const files = [
-      'src/hooks/useAnalysis.ts', 'src/lib/reviewsService.ts', 'src/components/layout/Sidebar.tsx',
+      'src/hooks/useAnalysis.ts', 'src/lib/reviewsService.ts', 'src/components/layout/ScanLimit.tsx',
       'src/components/workflows/GithubWorkflow.tsx', 'src/components/workflows/GitlabWorkflow.tsx',
       'src/components/workflows/BitbucketWorkflow.tsx', 'src/components/workflows/AzureWorkflow.tsx',
     ];
