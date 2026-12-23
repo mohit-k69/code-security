@@ -15,15 +15,13 @@ export interface User {
   gitlabUsername?: string;
   isBitbucketLinked?: boolean;
   bitbucketUsername?: string;
-  isAzureLinked?: boolean;
-  azureUsername?: string;
-  authProvider?: 'email' | 'github' | 'google' | 'gitlab' | 'bitbucket' | 'azure';
+  authProvider?: 'email' | 'github' | 'google' | 'gitlab' | 'bitbucket';
   recoveryPromptSeenAt?: string;
 }
 
 export function isOAuthUser(user: any, identities: any[] = []): boolean {
   if (!user) return false;
-  const oauthProviders = ['google', 'github', 'gitlab', 'bitbucket', 'azure'];
+  const oauthProviders = ['google', 'github', 'gitlab', 'bitbucket'];
   const primaryProvider = user.app_metadata?.provider;
   if (primaryProvider && oauthProviders.includes(primaryProvider)) return true;
 
@@ -49,11 +47,10 @@ try {
 // NOTE: Strictly avoids inferring from primary Supabase auth metadata and NEVER silently falls back!
 export function resolveFlowProvider(
   explicitProvider?: string | null
-): 'github' | 'gitlab' | 'bitbucket' | 'azure' | null {
-  const validProviders: Array<'gitlab' | 'bitbucket' | 'azure'> = [
+): 'github' | 'gitlab' | 'bitbucket' | null {
+  const validProviders: Array<'gitlab' | 'bitbucket'> = [
     'gitlab',
     'bitbucket',
-    'azure'
   ];
 
   if (explicitProvider) {
@@ -118,12 +115,12 @@ export function cleanOAuthCallbackUrl(workflowOverride?: string | null): void {
     // Only fallback to storage for providers that still use the legacy flow
     if (!targetWorkflow) {
       const stored = window.sessionStorage?.getItem('cody_oauth_flow_provider') || window.localStorage?.getItem('cody_oauth_flow_provider');
-      if (stored && ['gitlab', 'bitbucket', 'azure'].includes(stored.toLowerCase())) {
+      if (stored && ['gitlab', 'bitbucket'].includes(stored.toLowerCase())) {
         targetWorkflow = stored;
       }
     }
 
-    const cleanSearch = (targetWorkflow && ['github', 'gitlab', 'bitbucket', 'azure'].includes(targetWorkflow.toLowerCase()))
+    const cleanSearch = (targetWorkflow && ['github', 'gitlab', 'bitbucket'].includes(targetWorkflow.toLowerCase()))
       ? `?workflow=${targetWorkflow.toLowerCase()}`
       : '';
 
@@ -157,12 +154,10 @@ export function extractLinkedProviders(identities: any[]) {
   const githubIdentity = ids.find((id: any) => id.provider === 'github');
   const gitlabIdentity = ids.find((id: any) => id.provider === 'gitlab');
   const bitbucketIdentity = ids.find((id: any) => id.provider === 'bitbucket');
-  const azureIdentity = ids.find((id: any) => id.provider === 'azure');
 
   const isGithubLinked = Boolean(githubIdentity);
   const isGitlabLinked = Boolean(gitlabIdentity);
   const isBitbucketLinked = Boolean(bitbucketIdentity);
-  const isAzureLinked = Boolean(azureIdentity);
 
   const githubUsername = githubIdentity?.identity_data?.user_name ||
     githubIdentity?.identity_data?.preferred_username ||
@@ -176,9 +171,6 @@ export function extractLinkedProviders(identities: any[]) {
     bitbucketIdentity?.identity_data?.nickname ||
     bitbucketIdentity?.identity_data?.display_name;
 
-  const azureUsername = azureIdentity?.identity_data?.name ||
-    azureIdentity?.identity_data?.preferred_username;
-
   return {
     isGithubLinked,
     githubUsername,
@@ -186,8 +178,6 @@ export function extractLinkedProviders(identities: any[]) {
     gitlabUsername,
     isBitbucketLinked,
     bitbucketUsername,
-    isAzureLinked,
-    azureUsername,
   };
 }
 
@@ -206,8 +196,6 @@ export function updateUserWithIdentities(
     gitlabUsername: linked.gitlabUsername || baseUser.gitlabUsername,
     isBitbucketLinked: Boolean(linked.isBitbucketLinked || explicitProvider === 'bitbucket' || baseUser.isBitbucketLinked),
     bitbucketUsername: linked.bitbucketUsername || baseUser.bitbucketUsername,
-    isAzureLinked: Boolean(linked.isAzureLinked || explicitProvider === 'azure' || baseUser.isAzureLinked),
-    azureUsername: linked.azureUsername || baseUser.azureUsername,
   };
 }
 
@@ -279,8 +267,7 @@ export function useAuth() {
       return;
     }
     const providerName = provider === 'gitlab' ? 'GitLab'
-      : (provider as string) === 'bitbucket' ? 'Bitbucket'
-      : (provider as string) === 'azure' ? 'Azure DevOps'
+      : provider === 'bitbucket' ? 'Bitbucket'
       : 'GitHub';
 
     try {
@@ -290,10 +277,9 @@ export function useAuth() {
       // 1. First test if a valid connection is ALREADY stored and working in the database
       if (accessToken) {
         try {
-          const isVercelProvider = (provider as string) === 'bitbucket' || (provider as string) === 'azure';
+          const isVercelProvider = provider === 'bitbucket';
           const testFn = provider === 'gitlab' ? 'fetch-gitlab-projects'
-            : (provider as string) === 'bitbucket' ? 'fetch-bitbucket-repos'
-            : (provider as string) === 'azure' ? 'fetch-azure-repos'
+            : provider === 'bitbucket' ? 'fetch-bitbucket-repos'
             : 'fetch-github-repositories';
 
           let repos: any = null;
@@ -331,7 +317,7 @@ export function useAuth() {
 
       // 2. If session has provider_token, invoke store-provider-token with explicit Authorization header & provider
       if (session?.provider_token && accessToken) {
-        if ((provider as string) === 'bitbucket' || (provider as string) === 'azure') {
+        if (provider === 'bitbucket') {
           return;
         }
         
@@ -420,7 +406,6 @@ export function useAuth() {
       const flowProv = resolveFlowProvider();
       const providerLabel = flowProv === 'gitlab' ? 'GitLab'
         : flowProv === 'bitbucket' ? 'Bitbucket'
-        : flowProv === 'azure' ? 'Azure DevOps'
         : flowProv === 'github' ? 'GitHub'
         : 'Provider';
       const userFriendlyError = isAccessDenied 
@@ -448,7 +433,7 @@ export function useAuth() {
       isStoringTokenRef.current = true;
       lastStoredTokenRef.current = session.provider_token;
 
-      if ((provider as string) === 'bitbucket' || (provider as string) === 'azure') {
+      if (provider === 'bitbucket') {
         isStoringTokenRef.current = false;
         return;
       }
@@ -487,8 +472,6 @@ export function useAuth() {
           window.dispatchEvent(new CustomEvent('codevibe_gitlab_connected'));
         } else if ((provider as string) === 'bitbucket') {
           window.dispatchEvent(new CustomEvent('codevibe_bitbucket_connected'));
-        } else if ((provider as string) === 'azure') {
-          window.dispatchEvent(new CustomEvent('codevibe_azure_connected'));
         } else {
           window.dispatchEvent(new CustomEvent('codevibe_github_connected'));
         }
@@ -503,7 +486,6 @@ export function useAuth() {
           try {
             const testFn = provider === 'gitlab' ? 'fetch-gitlab-projects'
               : (provider as string) === 'bitbucket' ? 'fetch-bitbucket-repos'
-              : (provider as string) === 'azure' ? 'fetch-azure-repos'
               : 'fetch-github-repositories';
             const { data: testRepos, error: testErr } = await supabase.functions.invoke(testFn, {
               headers: { Authorization: `Bearer ${session.access_token}` }
@@ -518,8 +500,6 @@ export function useAuth() {
                 window.dispatchEvent(new CustomEvent('codevibe_gitlab_connected'));
               } else if ((provider as string) === 'bitbucket') {
                 window.dispatchEvent(new CustomEvent('codevibe_bitbucket_connected'));
-              } else if ((provider as string) === 'azure') {
-                window.dispatchEvent(new CustomEvent('codevibe_azure_connected'));
               } else {
                 window.dispatchEvent(new CustomEvent('codevibe_github_connected'));
               }
@@ -529,7 +509,6 @@ export function useAuth() {
         }
         const providerName = provider === 'gitlab' ? 'GitLab'
           : (provider as string) === 'bitbucket' ? 'Bitbucket'
-          : (provider as string) === 'azure' ? 'Azure DevOps'
           : 'GitHub';
         setProviderTokenSetupError(err.message || `${providerName} was connected, but token storage failed. Please try again.`);
       } finally {
@@ -628,8 +607,6 @@ export function useAuth() {
             gitlabUsername: prev?.gitlabUsername,
             isBitbucketLinked: prev?.isBitbucketLinked,
             bitbucketUsername: prev?.bitbucketUsername,
-            isAzureLinked: prev?.isAzureLinked,
-            azureUsername: prev?.azureUsername,
           };
           const explicitProv = session.provider_token ? flowProvider : null;
           const next = updateUserWithIdentities(baseUser, identities, explicitProv);
@@ -658,10 +635,10 @@ export function useAuth() {
           console.warn('[AUTH] Background getUserIdentities sync error:', e);
         });
 
-        // Vercel providers (Bitbucket/Azure) use a server-side OAuth callback and write directly to the DB,
+        // Bitbucket uses a server-side OAuth callback on Vercel and write directly to the DB,
         // so their connection state won't appear in getUserIdentities.
         // We must automatically verify them if we just returned from their OAuth flow.
-        if (wasPendingOAuthCallback && flowProvider && (flowProvider === 'bitbucket' || flowProvider === 'azure')) {
+        if (wasPendingOAuthCallback && flowProvider && flowProvider === 'bitbucket') {
           retryProviderTokenSetup(flowProvider);
         }
       } catch (err) {
@@ -747,7 +724,7 @@ export function useAuth() {
         if (session?.provider_token) {
           try {
             const provider = resolveFlowProvider();
-            if (provider && provider !== 'bitbucket' && provider !== 'azure') {
+            if (provider && provider !== 'bitbucket') {
               await supabase.functions.invoke('store-provider-token', {
                 headers: session.access_token ? { Authorization: `Bearer ${session.access_token}` } : undefined,
                 body: { 
@@ -792,7 +769,6 @@ export function useAuth() {
         if (type === 'codevibe_github_connected') return { ...prev, isGithubLinked: true };
         if (type === 'codevibe_gitlab_connected') return { ...prev, isGitlabLinked: true };
         if (type === 'codevibe_bitbucket_connected') return { ...prev, isBitbucketLinked: true };
-        if (type === 'codevibe_azure_connected') return { ...prev, isAzureLinked: true };
         return prev;
       });
 
@@ -811,8 +787,6 @@ export function useAuth() {
               gitlabUsername: linked.gitlabUsername || prev.gitlabUsername,
               isBitbucketLinked: linked.isBitbucketLinked || prev.isBitbucketLinked,
               bitbucketUsername: linked.bitbucketUsername || prev.bitbucketUsername,
-              isAzureLinked: linked.isAzureLinked || prev.isAzureLinked,
-              azureUsername: linked.azureUsername || prev.azureUsername,
             };
           });
         }
@@ -835,7 +809,6 @@ export function useAuth() {
     window.addEventListener('codevibe_github_connected', handleProviderConnected);
     window.addEventListener('codevibe_gitlab_connected', handleProviderConnected);
     window.addEventListener('codevibe_bitbucket_connected', handleProviderConnected);
-    window.addEventListener('codevibe_azure_connected', handleProviderConnected);
     window.addEventListener('codevibe_github_disconnected', handleProviderDisconnected);
     window.addEventListener('codevibe_gitlab_disconnected', handleProviderDisconnected);
     window.addEventListener('codevibe_bitbucket_disconnected', handleProviderDisconnected);
@@ -852,7 +825,6 @@ export function useAuth() {
       window.removeEventListener('codevibe_github_connected', handleProviderConnected);
       window.removeEventListener('codevibe_gitlab_connected', handleProviderConnected);
       window.removeEventListener('codevibe_bitbucket_connected', handleProviderConnected);
-      window.removeEventListener('codevibe_azure_connected', handleProviderConnected);
       window.removeEventListener('codevibe_github_disconnected', handleProviderDisconnected);
       window.removeEventListener('codevibe_gitlab_disconnected', handleProviderDisconnected);
       window.removeEventListener('codevibe_bitbucket_disconnected', handleProviderDisconnected);

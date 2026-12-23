@@ -28,7 +28,7 @@ async function main() {
   console.log('==================================================================');
 
   await runTest('1. Repository workflows never save scans from the browser (the server does)', () => {
-    for (const f of ['GithubWorkflow', 'GitlabWorkflow', 'BitbucketWorkflow', 'AzureWorkflow']) {
+    for (const f of ['GithubWorkflow', 'GitlabWorkflow', 'BitbucketWorkflow']) {
       const src = read(`src/components/workflows/${f}.tsx`);
       assert(!src.includes('saveUserReview'), `${f} still calls saveUserReview`);
     }
@@ -80,7 +80,7 @@ async function main() {
   });
 
   await runTest('8. Every repository workflow uses the shared history helper', () => {
-    for (const f of ['src/components/workflows/GithubWorkflow.tsx', 'src/components/workflows/AzureWorkflow.tsx', 'src/hooks/useRepoScans.ts']) {
+    for (const f of ['src/components/workflows/GithubWorkflow.tsx', 'src/hooks/useRepoScans.ts']) {
       assert(read(f).includes('reviewedItemFromServerScan(data'), f);
     }
     for (const f of ['GitlabWorkflow', 'BitbucketWorkflow']) {

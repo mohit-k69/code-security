@@ -4,7 +4,6 @@ import { reserveScan, finalizeScan, releaseScan, startHeartbeat, countFindings }
 import { GithubService } from "./services/GithubService.ts";
 import { GitlabService } from "./services/GitlabService.ts";
 import { BitbucketService } from "./services/BitbucketService.ts";
-import { AzureDevOpsService } from "./services/AzureDevOpsService.ts";
 import { PRSelector } from "./services/PRSelector.ts";
 import { listPullRequests, recordNoCodeScan } from "./services/PRStatus.ts";
 import type { ProviderService, PullRequest } from "./services/ProviderService.ts";
@@ -48,8 +47,8 @@ Deno.serve(async (req) => {
     const reqBody = await req.json();
     const provider = reqBody.provider || 'github';
     const owner = reqBody.owner || '';
-    const repo = reqBody.repo || (reqBody.projectId ? String(reqBody.projectId) : '') || reqBody.repositoryId || '';
-    const prNumber = reqBody.prNumber || reqBody.mrIid || reqBody.pullRequestId;
+    const repo = reqBody.repo || (reqBody.projectId ? String(reqBody.projectId) : '') || '';
+    const prNumber = reqBody.prNumber || reqBody.mrIid;
 
     if (!repo) {
       return jsonResponse({ error: 'Missing repository/project parameters.' }, 400);
@@ -72,7 +71,6 @@ Deno.serve(async (req) => {
         github: 'GitHub',
         gitlab: 'GitLab',
         bitbucket: 'Bitbucket',
-        azure: 'Azure DevOps',
       };
       const label = providerLabels[provider] || provider;
       return jsonResponse({ error: `${label} is not connected. Please connect your account.` }, 404);
@@ -83,8 +81,6 @@ Deno.serve(async (req) => {
       providerService = new GitlabService(connection.access_token);
     } else if (provider === 'bitbucket') {
       providerService = new BitbucketService(connection.access_token);
-    } else if (provider === 'azure') {
-      providerService = new AzureDevOpsService(connection.access_token, reqBody.organization || '', reqBody.project || '');
     } else {
       providerService = new GithubService(connection.access_token);
     }

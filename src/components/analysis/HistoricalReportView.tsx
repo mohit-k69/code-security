@@ -137,7 +137,6 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
     github: 'GitHub Review',
     gitlab: 'GitLab Review',
     bitbucket: 'Bitbucket Review',
-    azure: 'Azure DevOps Review',
   };
   const reviewType = review.reviewType || (isPasteReview ? 'paste' : report?.repository ? 'github' : 'upload');
   const getReviewTypeLabel = () => {

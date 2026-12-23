@@ -124,7 +124,7 @@ async function runAll() {
   await runTest('TEST 3 — resolveFlowProvider strictly returns null when context is unknown', () => {
     assert.strictEqual(resolveFlowProvider('gitlab'), 'gitlab');
     assert.strictEqual(resolveFlowProvider('bitbucket'), 'bitbucket');
-    assert.strictEqual(resolveFlowProvider('azure'), 'azure');
+    assert.strictEqual(resolveFlowProvider('azure'), null, 'Azure DevOps is no longer offered');
     assert.strictEqual(resolveFlowProvider('github'), 'github');
     assert.strictEqual(resolveFlowProvider('unknown_prov'), null);
     assert.strictEqual(resolveFlowProvider(null), null);
@@ -139,7 +139,7 @@ async function runAll() {
     'api/_lib/providers.ts',
     'api/_lib/oauth.ts',
   ].map((p) => fs.readFileSync(path.resolve(p), 'utf8')).join('\n');
-    assert(serverCode.includes('VALID_PROVIDERS: readonly ProviderId[] = ["github", "gitlab", "bitbucket", "azure"]'));
+    assert(serverCode.includes('VALID_PROVIDERS: readonly ProviderId[] = ["github", "gitlab", "bitbucket"]'));
     assert(serverCode.includes("Missing or invalid provider"));
     assert(!serverCode.includes("provider = validProviders.includes(requestedProvider) ? requestedProvider : 'github'"));
   });

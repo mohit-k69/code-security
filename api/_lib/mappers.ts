@@ -6,9 +6,6 @@
 
 type Json = Record<string, any>;
 
-const stripHeadsRef = (ref: unknown): string =>
-  typeof ref === "string" ? ref.replace(/^refs\/heads\//, "") : "";
-
 export const mapGithubRepo = (repo: Json) => ({
   id: repo.id,
   name: repo.name,
@@ -125,56 +122,8 @@ export const mapBitbucketPull = (pr: Json) => ({
   sha: pr.source?.commit?.hash || "",
 });
 
-export const mapAzureRepo = (org: string) => (r: Json) => ({
-  id: r.id,
-  name: r.name,
-  full_name: `${org}/${r.project?.name}/${r.name}`,
-  organization: org,
-  project_name: r.project?.name || "",
-  project_id: r.project?.id || "",
-  description: r.project?.description || "",
-  default_branch: stripHeadsRef(r.defaultBranch) || "main",
-  web_url: r.webUrl || r.remoteUrl,
-  size: r.size || 0,
-  is_disabled: Boolean(r.isDisabled),
-});
-
-export const mapAzurePull = (pr: Json) => {
-  const sourceBranch = stripHeadsRef(pr.sourceRefName);
-  const targetBranch = stripHeadsRef(pr.targetRefName);
-  const authorName = pr.createdBy?.displayName || "Unknown";
-  const authorUsername = pr.createdBy?.uniqueName || "unknown";
-  const authorAvatar = pr.createdBy?._links?.avatar?.href || pr.createdBy?.imageUrl || "";
-  return {
-    id: pr.pullRequestId,
-    number: pr.pullRequestId,
-    pullRequestId: pr.pullRequestId,
-    title: pr.title,
-    description: pr.description || "",
-    state: pr.status || "active",
-    status: typeof pr.status === "string" ? pr.status.toLowerCase() : "active",
-    created_at: pr.creationDate,
-    web_url: pr.url || "",
-    author: {
-      name: authorName,
-      username: authorUsername,
-      avatar_url: authorAvatar,
-      displayName: authorName,
-      uniqueName: authorUsername,
-      imageUrl: authorAvatar,
-    },
-    source_branch: sourceBranch,
-    target_branch: targetBranch,
-    sourceRefName: sourceBranch,
-    targetRefName: targetBranch,
-    mergeStatus: pr.mergeStatus,
-    sha: pr.lastMergeSourceCommit?.commitId || pr.lastMergeCommit?.commitId || "",
-    lastMergeCommit: pr.lastMergeCommit?.commitId || "",
-  };
-};
-
-/** Coerces a provider list payload (bare array or `{ values }` / `{ value }` envelope) to an array. */
-export function listFrom(payload: unknown, key?: "values" | "value"): Json[] {
+/** Coerces a provider list payload (bare array or `{ values }` envelope) to an array. */
+export function listFrom(payload: unknown, key?: "values"): Json[] {
   // Only objects are kept: a stray null or string in a provider list would crash its mapper.
   const objectsOnly = (list: unknown[]): Json[] =>
     list.filter((item): item is Json => item !== null && typeof item === "object" && !Array.isArray(item));

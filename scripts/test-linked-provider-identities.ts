@@ -6,7 +6,7 @@
  * 2. GitHub becomes connected after linking (Email user links GitHub -> isGithubLinked = true).
  * 3. GitLab becomes connected after linking.
  * 4. Bitbucket becomes connected after linking.
- * 5. Azure becomes connected after linking.
+ * 5. Azure DevOps is no longer offered: no Azure linked state is tracked.
  * 6. A stale session.identities array cannot force a false disconnected state.
  * 7. A successful provider-connected event cannot immediately get overwritten back to false.
  * 8. The existing Cody login session remains active and unchanged.
@@ -74,10 +74,10 @@ async function runAllTests() {
     assert(useAuthCode.includes("bitbucketUsername: linked.bitbucketUsername"), 'authoritative sync sets bitbucketUsername via helper');
   });
 
-  // 5. Scenario: User links Azure DevOps -> isAzureLinked becomes true
-  await runTest('5. User links Azure DevOps -> isAzureLinked becomes true', () => {
-    assert(useAuthCode.includes("isAzureLinked: Boolean(linked.isAzureLinked"), 'authoritative sync sets isAzureLinked via helper');
-    assert(useAuthCode.includes("azureUsername: linked.azureUsername"), 'authoritative sync sets azureUsername via helper');
+  // 5. Azure DevOps was removed from the app
+  await runTest('5. Azure DevOps is no longer offered: no Azure linked state is tracked', () => {
+    assert(!useAuthCode.includes('isAzureLinked'), 'useAuth no longer tracks isAzureLinked');
+    assert(!useAuthCode.includes('azureUsername'), 'useAuth no longer tracks azureUsername');
   });
 
   // 6. Stale session.identities array cannot force a false disconnected state
@@ -86,7 +86,6 @@ async function runAllTests() {
     assert(useAuthCode.includes("|| baseUser.isGithubLinked"), 'helper preserves existing isGithubLinked');
     assert(useAuthCode.includes("|| baseUser.isGitlabLinked"), 'helper preserves existing isGitlabLinked');
     assert(useAuthCode.includes("|| baseUser.isBitbucketLinked"), 'helper preserves existing isBitbucketLinked');
-    assert(useAuthCode.includes("|| baseUser.isAzureLinked"), 'helper preserves existing isAzureLinked');
   });
 
   // 7. Successful provider-connected event cannot immediately be overwritten with false
@@ -110,7 +109,6 @@ async function runAllTests() {
     assert(useAuthCode.includes("const githubIdentity = ids.find((id: any) => id.provider === 'github')"), 'extractLinkedProviders uses ids.find provider github');
     assert(useAuthCode.includes("const gitlabIdentity = ids.find((id: any) => id.provider === 'gitlab')"), 'extractLinkedProviders uses ids.find provider gitlab');
     assert(useAuthCode.includes("const bitbucketIdentity = ids.find((id: any) => id.provider === 'bitbucket')"), 'extractLinkedProviders uses ids.find provider bitbucket');
-    assert(useAuthCode.includes("const azureIdentity = ids.find((id: any) => id.provider === 'azure')"), 'extractLinkedProviders uses ids.find provider azure');
   });
 
   // 10. Existing Cody login session remains active and unchanged
@@ -128,7 +126,6 @@ async function runAllTests() {
       const githubIdentity = ids.find((id: any) => id.provider === 'github');
       const gitlabIdentity = ids.find((id: any) => id.provider === 'gitlab');
       const bitbucketIdentity = ids.find((id: any) => id.provider === 'bitbucket');
-      const azureIdentity = ids.find((id: any) => id.provider === 'azure');
 
       return {
         isGithubLinked: Boolean(githubIdentity),
@@ -137,8 +134,6 @@ async function runAllTests() {
         gitlabUsername: gitlabIdentity?.identity_data?.user_name || gitlabIdentity?.identity_data?.name,
         isBitbucketLinked: Boolean(bitbucketIdentity),
         bitbucketUsername: bitbucketIdentity?.identity_data?.username || bitbucketIdentity?.identity_data?.display_name,
-        isAzureLinked: Boolean(azureIdentity),
-        azureUsername: azureIdentity?.identity_data?.name,
       };
     };
 
@@ -173,17 +168,18 @@ async function runAllTests() {
     const res3 = extractLinkedProviders(emailWithBitbucket);
     assert.strictEqual(res3.isBitbucketLinked, true);
     assert.strictEqual(res3.bitbucketUsername, 'bb_user');
-    assert.strictEqual(res3.isAzureLinked, false);
+    assert.strictEqual(res3.isGitlabLinked, false);
 
-    // Case 4: Email user links Azure
+    // Case 4: a leftover Azure identity links nothing (Azure DevOps is no longer offered)
     const emailWithAzure = [
       { provider: 'email' },
       { provider: 'azure', identity_data: { name: 'azure_dev' } }
     ];
     const res4 = extractLinkedProviders(emailWithAzure);
-    assert.strictEqual(res4.isAzureLinked, true);
-    assert.strictEqual(res4.azureUsername, 'azure_dev');
     assert.strictEqual(res4.isGithubLinked, false);
+    assert.strictEqual(res4.isGitlabLinked, false);
+    assert.strictEqual(res4.isBitbucketLinked, false);
+    assert(!('isAzureLinked' in res4), 'no Azure field');
   });
 
   console.log('\n==================================================================');

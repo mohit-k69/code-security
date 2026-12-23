@@ -4,11 +4,10 @@
  * Verifies:
  * 1. GitLab ConnectCard visual structure matches GitHub ConnectionError (container, icon, title, description, button).
  * 2. Bitbucket ConnectCard visual structure matches GitHub ConnectionError.
- * 3. Azure DevOps ConnectCard visual structure matches GitHub ConnectionError.
- * 4. Large "Read-Only Minimum Scopes Enforced" panels removed from all 3 connect cards.
- * 5. Button styling, typography, spacing, and hierarchy match GitHub.
- * 6. Error states in GitLab, Bitbucket, and Azure workflows do NOT simultaneously render "No projects / repos found" empty state.
- * 7. Empty state ("No GitLab projects found", etc.) only renders when request succeeds with 0 items.
+ * 3. Large "Read-Only Minimum Scopes Enforced" panels removed from both connect cards.
+ * 4. Button styling, typography, spacing, and hierarchy match GitHub.
+ * 5. Error states in GitLab and Bitbucket workflows do NOT simultaneously render "No projects / repos found" empty state.
+ * 6. Empty state ("No GitLab projects found", etc.) only renders when request succeeds with 0 items.
  */
 
 import assert from 'assert';
@@ -40,17 +39,11 @@ async function runAllTests() {
   const bitbucketConnectPath = path.resolve('src/components/workflows/bitbucket/BitbucketConnectCard.tsx');
   const bitbucketConnectCode = fs.readFileSync(bitbucketConnectPath, 'utf8');
 
-  const azureConnectPath = path.resolve('src/components/workflows/azure/AzureConnectCard.tsx');
-  const azureConnectCode = fs.readFileSync(azureConnectPath, 'utf8');
-
   const gitlabWorkflowPath = path.resolve('src/components/workflows/GitlabWorkflow.tsx');
   const gitlabWorkflowCode = fs.readFileSync(gitlabWorkflowPath, 'utf8');
 
   const bitbucketWorkflowPath = path.resolve('src/components/workflows/BitbucketWorkflow.tsx');
   const bitbucketWorkflowCode = fs.readFileSync(bitbucketWorkflowPath, 'utf8');
-
-  const azureWorkflowPath = path.resolve('src/components/workflows/AzureWorkflow.tsx');
-  const azureWorkflowCode = fs.readFileSync(azureWorkflowPath, 'utf8');
 
   // 1. GitHub ConnectionError serves as visual source of truth
   await runTest('1. GitHub ConnectionError structure is established as benchmark', () => {
@@ -78,15 +71,6 @@ async function runAllTests() {
     assert(!bitbucketConnectCode.includes('Read-Only Minimum Scopes Enforced'), 'Large info box removed from Bitbucket');
   });
 
-  // 4. Azure DevOps ConnectCard visual parity
-  await runTest('4. Azure DevOps ConnectCard matches GitHub layout, typography, and button style', () => {
-    assert(azureConnectCode.includes('w-16 h-16 bg-gray-50 rounded-full flex items-center justify-center mb-4 border border-gray-200 shadow-sm'), 'Azure icon container matches GitHub');
-    assert(azureConnectCode.includes('text-[18px] font-semibold text-gray-900 mb-2'), 'Azure title typography matches GitHub');
-    assert(azureConnectCode.includes('text-[14px] text-gray-500 mb-6'), 'Azure description typography matches GitHub');
-    assert(azureConnectCode.includes('px-6 py-2.5 bg-gray-900 text-white rounded-full text-[14px] font-medium transition-colors shadow-sm mb-4'), 'Azure button matches GitHub');
-    assert(!azureConnectCode.includes('Read-Only Minimum Scopes Enforced'), 'Large info box removed from Azure DevOps');
-  });
-
   // 5. Error / Empty-state separation in GitLab workflow
   await runTest('5. GitLab workflow does not render empty state when API error is present', () => {
     assert(gitlabWorkflowCode.includes('gitlabProjectsError && gitlabProjects.length === 0'), 'GitLab workflow checks for projects error before rendering list');
@@ -95,11 +79,6 @@ async function runAllTests() {
   // 6. Error / Empty-state separation in Bitbucket workflow
   await runTest('6. Bitbucket workflow does not render empty state when API error is present', () => {
     assert(bitbucketWorkflowCode.includes('bitbucketReposError && bitbucketRepos.length === 0'), 'Bitbucket workflow checks for repos error before rendering list');
-  });
-
-  // 7. Error / Empty-state separation in Azure workflow
-  await runTest('7. Azure DevOps workflow does not render empty state when API error is present', () => {
-    assert(azureWorkflowCode.includes('azureReposError && azureRepos.length === 0'), 'Azure workflow checks for repos error before rendering list');
   });
 
   console.log('\nAll Connect Card & Error/Empty-State tests passed successfully!\n');

@@ -5,7 +5,7 @@
  * 1. GitHub OAuth callback establishes/restores the session.
  * 2. GitLab OAuth callback establishes/restores the session.
  * 3. Bitbucket OAuth callback establishes/restores the session.
- * 4. Azure OAuth callback establishes/restores the session.
+ * 4. Azure DevOps is no longer offered: no Azure callback handling remains.
  * 5. OAuth callback parameters are not removed before Supabase processes them (no premature replaceState).
  * 6. Workflow is restored correctly after callback.
  * 7. Successful OAuth does not return to the unauthenticated onboarding screen.
@@ -66,10 +66,11 @@ async function runAllTests() {
     assert(useAuthCode.includes("explicitProvider === 'bitbucket'"), 'useAuth binds explicit provider_token with bitbucket');
   });
 
-  // 4. Azure OAuth callback establishes/restores the session
-  await runTest('4. Azure OAuth callback establishes/restores the session (Isolated)', () => {
-    assert(!appCode.includes("targetWorkflow === 'azure'"), 'App.tsx does NOT handle targetWorkflow azure (Isolated)');
+  // 4. Azure DevOps was removed from the app
+  await runTest('4. Azure DevOps is no longer offered: no Azure callback handling remains', () => {
+    assert(!appCode.includes("targetWorkflow === 'azure'"), 'App.tsx does NOT handle targetWorkflow azure');
     assert(!appCode.includes("setActiveWorkflow('azure')"), 'App.tsx does NOT set active workflow to azure');
+    assert(!useAuthCode.includes("'azure'"), 'useAuth does not handle an azure provider');
   });
 
   // 5. OAuth callback parameters are not removed before Supabase processes them
@@ -83,7 +84,7 @@ async function runAllTests() {
   // 6. Workflow is restored correctly after callback
   await runTest('6. Workflow parameter is safely preserved during URL cleanup', () => {
     assert(useAuthCode.includes('cleanOAuthCallbackUrl'), 'useAuth defines cleanOAuthCallbackUrl');
-    assert(useAuthCode.includes("['github', 'gitlab', 'bitbucket', 'azure'].includes(targetWorkflow.toLowerCase())"), 'cleanOAuthCallbackUrl preserves workflow for all 4 providers');
+    assert(useAuthCode.includes("['github', 'gitlab', 'bitbucket'].includes(targetWorkflow.toLowerCase())"), 'cleanOAuthCallbackUrl preserves workflow for all 3 providers');
     assert(appCode.includes("sessionFlow"), 'App.tsx restores workflow from sessionStorage fallback');
   });
 
@@ -101,7 +102,6 @@ async function runAllTests() {
     assert(useAuthCode.includes("retryProviderTokenSetup"), 'retryProviderTokenSetup exists');
     assert(useAuthCode.includes("provider === 'gitlab' ? 'fetch-gitlab-projects'"), 'retryProviderTokenSetup checks appropriate provider test endpoint');
     assert(useAuthCode.includes("=== 'bitbucket' ? 'fetch-bitbucket-repos'"), 'retryProviderTokenSetup handles bitbucket');
-    assert(useAuthCode.includes("=== 'azure' ? 'fetch-azure-repos'"), 'retryProviderTokenSetup handles azure');
   });
 
   // 9. Email/password authentication remains unchanged
@@ -114,7 +114,7 @@ async function runAllTests() {
   // 10. Google authentication remains unchanged
   await runTest('10. Google authentication remains recognized and unchanged', () => {
     assert(useAuthCode.includes("'google'"), 'Google provider recognized');
-    assert(useAuthCode.includes("oauthProviders = ['google', 'github', 'gitlab', 'bitbucket', 'azure']"), 'isOAuthUser supports google, github, gitlab, bitbucket, azure');
+    assert(useAuthCode.includes("oauthProviders = ['google', 'github', 'gitlab', 'bitbucket']"), 'isOAuthUser supports google, github, gitlab, bitbucket');
     assert(useAuthCode.includes("primaryProvider === 'google'"), 'resolveAuthProvider recognizes google');
   });
 
@@ -123,7 +123,7 @@ async function runAllTests() {
     // Dynamically test the logic of isOAuthUser
     const testIsOAuthUser = (user: any, identities: any[] = []) => {
       if (!user) return false;
-      const oauthProviders = ['google', 'github', 'gitlab', 'bitbucket', 'azure'];
+      const oauthProviders = ['google', 'github', 'gitlab', 'bitbucket'];
       const primaryProvider = user.app_metadata?.provider;
       if (primaryProvider && oauthProviders.includes(primaryProvider)) return true;
 
@@ -141,7 +141,7 @@ async function runAllTests() {
     assert.strictEqual(testIsOAuthUser({ app_metadata: { provider: 'github' } }), true, 'github user is OAuth user');
     assert.strictEqual(testIsOAuthUser({ app_metadata: { provider: 'gitlab' } }), true, 'gitlab user is OAuth user');
     assert.strictEqual(testIsOAuthUser({ app_metadata: { provider: 'bitbucket' } }), true, 'bitbucket user is OAuth user');
-    assert.strictEqual(testIsOAuthUser({ app_metadata: { provider: 'azure' } }), true, 'azure user is OAuth user');
+    assert.strictEqual(testIsOAuthUser({ app_metadata: { provider: 'azure' } }), false, 'Azure DevOps is no longer a sign-in provider');
     assert.strictEqual(testIsOAuthUser({ app_metadata: { provider: 'google' } }), true, 'google user is OAuth user');
     assert.strictEqual(testIsOAuthUser({ app_metadata: { provider: 'email' } }), false, 'email user is not OAuth user');
     assert.strictEqual(testIsOAuthUser({ app_metadata: { provider: 'email' } }, [{ provider: 'gitlab' }]), true, 'email user with linked gitlab identity is recognized as OAuth user');

@@ -23,7 +23,7 @@ Deno.serve(async (req) => {
       throw new Error('Missing provider token');
     }
 
-    const validProviders = ['github', 'gitlab', 'bitbucket', 'azure'];
+    const validProviders = ['github', 'gitlab', 'bitbucket'];
     if (!requestedProvider || !validProviders.includes(requestedProvider)) {
       throw new Error('Missing or invalid provider');
     }
@@ -76,22 +76,6 @@ Deno.serve(async (req) => {
 
       const bbUser = await bbUserRes.json();
       providerUserId = String(bbUser.account_id || bbUser.uuid || bbUser.username || 'bitbucket_user');
-    } else if (provider === 'azure') {
-      const azureUserRes = await fetch('https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=6.0', {
-        headers: {
-          'Authorization': `Bearer ${providerToken}`,
-          'Accept': 'application/json',
-          'User-Agent': 'CodeVibe-Edge-Function'
-        }
-      });
-
-      // A token the provider rejects is not saved, as for the other providers.
-      if (!azureUserRes.ok) {
-        throw new Error('Failed to validate Azure DevOps token with provider');
-      }
-
-      const azureUser = await azureUserRes.json();
-      providerUserId = String(azureUser.id || azureUser.publicAlias || 'azure_user');
     } else {
       const githubUserRes = await fetch('https://api.github.com/user', {
         headers: {

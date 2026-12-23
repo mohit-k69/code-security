@@ -192,6 +192,9 @@ async function main() {
   await runTest('2. Dispatcher: unknown op 404, auth required (OCR included)', async () => {
     assert.strictEqual((await call('does-not-exist', { token: 'good-token' })).status, 404);
     assert.strictEqual((await call('__proto__', { token: 'good-token' })).status, 404, 'prototype keys are not operations');
+    for (const removed of ['fetch-azure-repos', 'fetch-azure-prs']) {
+      assert.strictEqual((await call(removed, { token: 'good-token' })).status, 404, `${removed} was removed with Azure DevOps`);
+    }
     assert.strictEqual((await call('fetch-github-repositories')).status, 401, 'missing token');
     assert.strictEqual((await call('fetch-github-repositories', { token: 'forged' })).status, 401, 'invalid token');
     assert.strictEqual((await call('upload-ocr', { body: { base64: 'AAAA' } })).status, 401, 'OCR requires auth');
@@ -203,12 +206,9 @@ async function main() {
 
   await runTest('3. Path-segment injection is rejected before any provider call', async () => {
     connect('github');
-    connect('azure');
     for (const body of [{ owner: '..', repo: 'x' }, { owner: 'a/b', repo: 'x' }, { owner: 'a', repo: 'x?y=1' }, { owner: ['a'], repo: 'x' }]) {
       assert.strictEqual((await call('fetch-github-pull-requests', { token: 'good-token', body })).status, 400, JSON.stringify(body));
     }
-    const azure = await call('fetch-azure-prs', { token: 'good-token', body: { organization: 'org/../x', repositoryId: 'r' } });
-    assert.strictEqual(azure.status, 400);
     assert.strictEqual(fetchCalls.length, 0);
   });
 

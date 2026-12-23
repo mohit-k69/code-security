@@ -1,8 +1,8 @@
 # Cody: code security review
 
 Cody reviews code for security vulnerabilities. Users paste code, upload files or
-screenshots, or connect GitHub, GitLab, Bitbucket or Azure DevOps and review pull
-requests. Findings come from a checkpoint-based LLM review pipeline.
+screenshots, or connect GitHub, GitLab or Bitbucket and review pull requests.
+Findings come from a checkpoint-based LLM review pipeline.
 
 Live: https://codyreview.vercel.app
 

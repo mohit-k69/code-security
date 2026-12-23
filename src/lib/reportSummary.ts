@@ -444,7 +444,7 @@ export function getScanKind(report: any, workflowOrReviewType?: string | null): 
   if (t === 'paste' || report?.reviewType === 'paste') return 'paste';
   if (t === 'upload' || report?.reviewType === 'upload') return 'upload';
   if (report?.scope === 'project' || report?.pullRequest?.scope === 'project') return 'project';
-  if (['github', 'gitlab', 'bitbucket', 'azure'].includes(t)) return 'pr';
+  if (['github', 'gitlab', 'bitbucket'].includes(t)) return 'pr';
   if (report?.repository?.name === 'paste_snippet') return 'paste';
   if (report?.pullRequest || report?.repository?.prNumber) return 'pr';
   return 'upload';

@@ -5,7 +5,7 @@
  * 1. GitLab OAuth token storage sends provider='gitlab'.
  * 2. GitHub token storage still sends provider='github'.
  * 3. Bitbucket token storage still identifies Bitbucket correctly.
- * 4. Azure token storage still identifies Azure correctly.
+ * 4. Azure DevOps is no longer offered (removed from the app).
  * 5. GitLab token validation uses the GitLab API (GET https://gitlab.com/api/v4/user).
  * 6. fetch-gitlab-projects is reachable and returns proper CORS/auth responses.
  * 7. fetch-gitlab-merge-requests is reachable and returns proper CORS/auth responses.
@@ -42,9 +42,6 @@ async function runAllTests() {
 
   const bitbucketConnectPath = path.resolve('src/components/workflows/bitbucket/BitbucketConnectCard.tsx');
   const bitbucketConnectCode = fs.readFileSync(bitbucketConnectPath, 'utf8');
-
-  const azureConnectPath = path.resolve('src/components/workflows/azure/AzureConnectCard.tsx');
-  const azureConnectCode = fs.readFileSync(azureConnectPath, 'utf8');
 
   const githubWorkflowPath = path.resolve('src/components/workflows/GithubWorkflow.tsx');
   const githubWorkflowCode = fs.readFileSync(githubWorkflowPath, 'utf8');
@@ -86,10 +83,10 @@ async function runAllTests() {
     assert(useAuthCode.includes("'bitbucket'"), 'useAuth recognizes bitbucket workflow');
   });
 
-  // 4. Azure token storage identifies Azure correctly
-  await runTest('4. Azure DevOps token storage identifies provider="azure"', () => {
-    assert(azureConnectCode.includes("cody_oauth_flow_provider', 'azure'"), 'AzureConnectCard marks provider as azure');
-    assert(useAuthCode.includes("'azure'"), 'useAuth recognizes azure workflow');
+  // 4. Azure DevOps was removed from the app
+  await runTest('4. Azure DevOps is no longer offered', () => {
+    assert(!fs.existsSync(path.resolve('src/components/workflows/azure')), 'Azure connect screens are removed');
+    assert(!useAuthCode.includes("'azure'"), 'useAuth no longer knows an azure provider');
   });
 
   // 5. GitLab token validation uses the GitLab API

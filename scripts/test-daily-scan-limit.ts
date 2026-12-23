@@ -88,7 +88,7 @@ async function main() {
     const files = [
       'src/hooks/useAnalysis.ts', 'src/lib/reviewsService.ts', 'src/components/layout/ScanLimit.tsx',
       'src/components/workflows/GithubWorkflow.tsx', 'src/components/workflows/GitlabWorkflow.tsx',
-      'src/components/workflows/BitbucketWorkflow.tsx', 'src/components/workflows/AzureWorkflow.tsx',
+      'src/components/workflows/BitbucketWorkflow.tsx',
     ];
     for (const f of files) {
       const src = read(f);

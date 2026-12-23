@@ -38,8 +38,6 @@ import {
 } from "../_lib/providers.js";
 import {
   listFrom,
-  mapAzurePull,
-  mapAzureRepo,
   mapBitbucketPull,
   mapBitbucketRepo,
   mapGithubPull,
@@ -250,72 +248,6 @@ const fetchBitbucketPrs: Operation = async (ctx) => {
 };
 
 // -----------------------------------------------------------------------------
-// Azure DevOps
-// -----------------------------------------------------------------------------
-
-const fetchAzureRepos: Operation = async (ctx) => {
-  const token = await requireToken(ctx, "azure");
-  if (!token) return;
-
-  let orgNames: string[] = [];
-  const memberId = token.connection.provider_user_id;
-  if (memberId) {
-    try {
-      const orgsRes = await providerFetch(
-        "azure",
-        `https://app.vssps.visualstudio.com/_apis/accounts?memberId=${encodeURIComponent(memberId)}&api-version=6.0`,
-        token.accessToken,
-      );
-      if (orgsRes.ok) {
-        orgNames = listFrom(await orgsRes.json(), "value").map((o) => o.accountName);
-      }
-    } catch (err) {
-      console.warn(`[fetch-azure-repos] Organization lookup failed: ${describeError(err)}`);
-    }
-  }
-  if (orgNames.length === 0 && process.env.AZURE_DEVOPS_ORG) orgNames = [process.env.AZURE_DEVOPS_ORG];
-
-  const validOrgs = orgNames.filter((org) => typeof org === "string" && safeSegment(org));
-  const perOrg = await Promise.all(
-    validOrgs.map(async (org) => {
-      try {
-        const reposRes = await providerFetch(
-          "azure",
-          `https://dev.azure.com/${encodeURIComponent(org)}/_apis/git/repositories?api-version=6.0`,
-          token.accessToken,
-        );
-        return reposRes.ok ? listFrom(await reposRes.json(), "value").map(mapAzureRepo(org)) : [];
-      } catch (err) {
-        console.warn(`[fetch-azure-repos] Repository lookup failed for an organization: ${describeError(err)}`);
-        return [];
-      }
-    }),
-  );
-  return sendJson(ctx.res, 200, perOrg.flat());
-};
-
-const fetchAzurePrs: Operation = async (ctx) => {
-  const organization = safeSegment(readParam(ctx.req, ctx.body, "organization"));
-  const repositoryId = safeSegment(readParam(ctx.req, ctx.body, "repositoryId"));
-  const rawProject = readParam(ctx.req, ctx.body, "project");
-  const project = rawProject ? safeSegment(rawProject) : "";
-  if (!organization || !repositoryId || project === null) {
-    return sendJson(ctx.res, 400, { error: "Missing organization or repositoryId parameter" });
-  }
-
-  const token = await requireToken(ctx, "azure");
-  if (!token) return;
-
-  const prsRes = await providerFetch(
-    "azure",
-    `https://dev.azure.com/${organization}/${project ? `${project}/` : ""}_apis/git/repositories/${repositoryId}/pullrequests?searchCriteria.status=active&api-version=6.0`,
-    token.accessToken,
-  );
-  if (!prsRes.ok) return upstreamError(ctx.res, "azure", prsRes.status, "pull requests");
-  return sendJson(ctx.res, 200, listFrom(await prsRes.json(), "value").map(mapAzurePull));
-};
-
-// -----------------------------------------------------------------------------
 // Connection status, storage and disconnect
 // -----------------------------------------------------------------------------
 
@@ -345,9 +277,6 @@ const storeProviderToken: Operation = async (ctx) => {
   let providerUserId: string;
   if (identity.ok) {
     providerUserId = identity.providerUserId;
-  } else if (provider === "azure") {
-    // Azure profile lookups fail for some account types; keep the previous behaviour of binding to the Cody user.
-    providerUserId = ctx.user.id;
   } else {
     return sendJson(ctx.res, 400, { error: `Failed to validate ${PROVIDER_LABELS[provider]} token with provider` });
   }
@@ -468,8 +397,6 @@ const OPERATIONS: Record<string, Operation> = {
   "fetch-gitlab-merge-requests": fetchGitlabMergeRequests,
   "fetch-bitbucket-repos": fetchBitbucketRepos,
   "fetch-bitbucket-prs": fetchBitbucketPrs,
-  "fetch-azure-repos": fetchAzureRepos,
-  "fetch-azure-prs": fetchAzurePrs,
   "check-github-connection": checkConnection("github"),
   "check-gitlab-connection": checkConnection("gitlab"),
   "check-bitbucket-connection": checkConnection("bitbucket"),

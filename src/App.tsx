@@ -649,7 +649,6 @@ export default function App() {
                                 gitlabConnectionStatus={gitlabConnectionStatus}
                                 bitbucketConnectionStatus={bitbucketConnectionStatus}
                                 isBitbucketConnected={isBitbucketConnected}
-                                isAzureConnected={Boolean(user?.isAzureLinked)}
                               />
                             )}
 

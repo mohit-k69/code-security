@@ -44,8 +44,6 @@ const PROXY_FUNCTIONS = new Set([
   'fetch-gitlab-merge-requests',
   'fetch-bitbucket-repos',
   'fetch-bitbucket-prs',
-  'fetch-azure-repos',
-  'fetch-azure-prs',
   'check-github-connection',
   'check-gitlab-connection',
   'check-bitbucket-connection',

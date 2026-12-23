@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-export type WorkflowState = 'none' | 'upload' | 'paste' | 'github' | 'gitlab' | 'bitbucket' | 'azure' | 'sync';
+export type WorkflowState = 'none' | 'upload' | 'paste' | 'github' | 'gitlab' | 'bitbucket' | 'sync';
 
 function getInitialWorkflow(): WorkflowState {
   if (typeof window === 'undefined') return 'none';

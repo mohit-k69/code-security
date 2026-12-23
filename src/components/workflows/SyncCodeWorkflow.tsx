@@ -3,16 +3,15 @@ import { motion } from 'motion/react';
 import { ChevronLeft, Github, ArrowRight } from 'lucide-react';
 
 interface SyncCodeWorkflowProps {
-  setActiveWorkflow: (workflow: 'none' | 'upload' | 'paste' | 'github' | 'gitlab' | 'bitbucket' | 'azure' | 'sync') => void;
+  setActiveWorkflow: (workflow: 'none' | 'upload' | 'paste' | 'github' | 'gitlab' | 'bitbucket' | 'sync') => void;
   githubConnectionStatus?: string;
   gitlabConnectionStatus?: string;
   bitbucketConnectionStatus?: string;
   isBitbucketConnected?: boolean;
-  isAzureConnected?: boolean;
 }
 
 interface ProviderItem {
-  id: 'github' | 'gitlab' | 'bitbucket' | 'azure';
+  id: 'github' | 'gitlab' | 'bitbucket';
   name: string;
   description: string;
   isAvailable: boolean;
@@ -26,7 +25,6 @@ export function SyncCodeWorkflow({
   gitlabConnectionStatus = 'disconnected',
   bitbucketConnectionStatus,
   isBitbucketConnected = false,
-  isAzureConnected = false,
 }: SyncCodeWorkflowProps) {
   const isGithubConnected = githubConnectionStatus === 'connected';
   const isGithubExpired = githubConnectionStatus === 'expired';

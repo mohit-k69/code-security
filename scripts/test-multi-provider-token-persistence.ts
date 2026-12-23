@@ -4,9 +4,9 @@
  * Verifies:
  * 1. resolveFlowProvider() strictly returns null on missing context (never silently defaults to github).
  * 2. store-provider-token validates provider field strictly (no fallback to github).
- * 3. Token validation targets the correct provider API for each provider (GitLab, Bitbucket, Azure, GitHub).
+ * 3. Token validation targets the correct provider API for each provider (GitLab, Bitbucket, GitHub).
  * 4. oauth_connections table stores separate rows per (user_id, provider).
- * 5. All 4 providers (GitHub, GitLab, Bitbucket, Azure) can simultaneously coexist for a single Cody user.
+ * 5. All 3 providers (GitHub, GitLab, Bitbucket) can simultaneously coexist for a single Cody user.
  * 6. Connecting one provider does not overwrite, delete, or corrupt another provider's connection.
  * 7. fetch-{provider}-repos/projects correctly reads its respective provider's row.
  * 8. Stored connections survive browser refresh and user session reloads.
@@ -74,9 +74,9 @@ async function runAllTests() {
 
   // 3. store-provider-token strictly rejects missing or invalid provider
   await runTest('3. store-provider-token rejects missing/invalid provider without defaulting to github', () => {
-    assert(serverCode.includes('VALID_PROVIDERS: readonly ProviderId[] = ["github", "gitlab", "bitbucket", "azure"]'), 'Server validates against valid providers list');
+    assert(serverCode.includes('VALID_PROVIDERS: readonly ProviderId[] = ["github", "gitlab", "bitbucket"]'), 'Server validates against valid providers list');
     assert(serverCode.includes("Missing or invalid provider"), 'Server rejects invalid or missing provider with error');
-    assert(storeTokenCode.includes("validProviders = ['github', 'gitlab', 'bitbucket', 'azure']"), 'Edge function validates provider');
+    assert(storeTokenCode.includes("validProviders = ['github', 'gitlab', 'bitbucket']"), 'Edge function validates provider');
     assert(storeTokenCode.includes("Missing or invalid provider"), 'Edge function rejects missing provider');
   });
 
@@ -90,8 +90,9 @@ async function runAllTests() {
     assert(serverCode.includes('https://api.bitbucket.org/2.0/user'), 'Server validates Bitbucket token with Bitbucket API');
     assert(storeTokenCode.includes('https://api.bitbucket.org/2.0/user'), 'Edge function validates Bitbucket token');
 
-    // Azure: https://app.vssps.visualstudio.com/_apis/profile/profiles/me
-    assert(serverCode.includes('app.vssps.visualstudio.com/_apis/profile/profiles/me'), 'Server validates Azure token with Azure API');
+    // Azure DevOps is no longer a provider
+    assert(!serverCode.includes('app.vssps.visualstudio.com'), 'Server no longer validates Azure tokens');
+    assert(!storeTokenCode.includes('app.vssps.visualstudio.com'), 'Edge function no longer validates Azure tokens');
 
     // GitHub: https://api.github.com/user
     assert(serverCode.includes('https://api.github.com/user'), 'Server validates GitHub token with GitHub API');
@@ -228,7 +229,6 @@ async function runAllTests() {
     assert(serverCode.includes('.eq("provider", provider)'), 'queries oauth_connections by provider');
     assert(serverCode.includes('requireToken(ctx, "gitlab")'), 'fetch-gitlab-projects queries provider=gitlab');
     assert(serverCode.includes('requireToken(ctx, "bitbucket")'), 'fetch-bitbucket-repos queries provider=bitbucket');
-    assert(serverCode.includes('requireToken(ctx, "azure")'), 'fetch-azure-repos queries provider=azure');
     assert(serverCode.includes('requireToken(ctx, "github")'), 'fetch-github-repositories queries provider=github');
   });
 

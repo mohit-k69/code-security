@@ -1,15 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describeError } from "./http.js";
 
-export type ProviderId = "github" | "gitlab" | "bitbucket" | "azure";
+export type ProviderId = "github" | "gitlab" | "bitbucket";
 
-export const VALID_PROVIDERS: readonly ProviderId[] = ["github", "gitlab", "bitbucket", "azure"];
+export const VALID_PROVIDERS: readonly ProviderId[] = ["github", "gitlab", "bitbucket"];
 
 export const PROVIDER_LABELS: Record<ProviderId, string> = {
   github: "GitHub",
   gitlab: "GitLab",
   bitbucket: "Bitbucket",
-  azure: "Azure DevOps",
 };
 
 export function isProviderId(value: unknown): value is ProviderId {
@@ -28,7 +27,6 @@ const ACCEPT_HEADER: Record<ProviderId, string> = {
   github: "application/vnd.github.v3+json",
   gitlab: "application/json",
   bitbucket: "application/json",
-  azure: "application/json",
 };
 
 /** Authenticated GET (by default) against a provider API, bounded by a timeout. */
@@ -83,7 +81,6 @@ export function getClientCredentials(provider: ProviderId): ClientCredentials | 
       env.BITBUCKET_CLIENT_ID || env.VITE_BITBUCKET_CLIENT_ID,
       env.BITBUCKET_CLIENT_SECRET || env.VITE_BITBUCKET_CLIENT_SECRET,
     ],
-    azure: [undefined, undefined],
   };
   const [clientId, clientSecret] = pairs[provider];
   return clientId && clientSecret ? { clientId, clientSecret } : null;
@@ -295,7 +292,6 @@ export const PROVIDER_USER_ENDPOINTS: Record<ProviderId, string> = {
   github: "https://api.github.com/user",
   gitlab: "https://gitlab.com/api/v4/user",
   bitbucket: "https://api.bitbucket.org/2.0/user",
-  azure: "https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=6.0",
 };
 
 /** Picks the stable account identifier out of a provider's "current user" payload. */
@@ -303,8 +299,6 @@ export function extractProviderUserId(provider: ProviderId, profile: Record<stri
   switch (provider) {
     case "bitbucket":
       return String(profile.account_id || profile.uuid || profile.username || "bitbucket_user");
-    case "azure":
-      return String(profile.id || profile.publicAlias || "azure_user");
     default:
       return profile.id === undefined || profile.id === null ? "" : String(profile.id);
   }
