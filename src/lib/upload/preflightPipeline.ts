@@ -296,7 +296,8 @@ export async function runPreflightPipeline(
   }
 
   if (totalSuspiciousUrlCount > 0 || totalSuspiciousFileCount > 0) {
-    notify('suspicious_content', 'warning', `${totalSuspiciousFileCount} suspicious pattern(s) flagged`);
+    // Flagged links count too: an upload with only a flagged link said "0 suspicious pattern(s)".
+    notify('suspicious_content', 'warning', `${totalSuspiciousFileCount + totalSuspiciousUrlCount} suspicious pattern(s) flagged`);
   } else {
     notify('suspicious_content', 'passed', 'No malicious execution patterns');
   }

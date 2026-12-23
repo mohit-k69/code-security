@@ -145,30 +145,6 @@ export function ProfileModal({ user, setUser, isOpen, setIsOpen }: ProfileModalP
 
       if (error) throw error;
 
-      try {
-        const changesMade = [];
-        if (profileName.trim() && profileName.trim() !== user.name) {
-          changesMade.push(`Name changed to: ${profileName.trim()}`);
-        }
-        if (profileNewPassword) {
-          changesMade.push('Password was changed');
-        }
-
-        if (changesMade.length > 0) {
-          // Best-effort notice: the saved profile never waits on it.
-          void supabase.functions.invoke('send-profile-update-email', {
-            body: { 
-              email: user.email, 
-              name: profileName.trim() || user.name,
-              changes: changesMade,
-              timestamp: new Date().toISOString()
-            }
-          });
-        }
-      } catch (emailErr) {
-        console.error('Failed to send email notification:', emailErr);
-      }
-
       setProfileName('');
       setProfileNewPassword('');
       setProfileConfirmPassword('');
