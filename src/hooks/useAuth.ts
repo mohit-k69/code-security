@@ -635,10 +635,10 @@ export function useAuth() {
           console.warn('[AUTH] Background getUserIdentities sync error:', e);
         });
 
-        // Bitbucket uses a server-side OAuth callback on Vercel and write directly to the DB,
-        // so their connection state won't appear in getUserIdentities.
-        // We must automatically verify them if we just returned from their OAuth flow.
-        if (wasPendingOAuthCallback && flowProvider && flowProvider === 'bitbucket') {
+        // Bitbucket uses a server-side OAuth callback on Vercel that writes directly to the DB,
+        // so its connection state won't appear in getUserIdentities.
+        // We must automatically verify it if we just returned from its OAuth flow.
+        if (wasPendingOAuthCallback && flowProvider === 'bitbucket') {
           retryProviderTokenSetup(flowProvider);
         }
       } catch (err) {
