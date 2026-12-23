@@ -71,7 +71,8 @@ export class SensitiveDataSanitizer {
           // Ensure the string actually matches what we expect (sanity check)
           const actualValue = currentLine.substring(startIdx, endIdx);
           if (actualValue !== finding.matchedValue) {
-            console.error(`Mismatch: actual='${actualValue}', matched='${finding.matchedValue}'`);
+            // Never log the values themselves: they are secrets. The validator re-scans the result.
+            console.error(`Redaction skipped: ${path} line ${lineNumber} no longer holds the detected value`);
           }
           
           // Check for synthetic markers
@@ -112,6 +113,7 @@ export class SensitiveDataSanitizer {
     });
 
     const sanitizedDependencies = originalPackage.dependencies.map(file => {
+      if (!file.content) return { ...file };
       return {
         ...file,
         content: sanitizeFileContent(file.path, file.content)

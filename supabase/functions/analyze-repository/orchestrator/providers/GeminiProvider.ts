@@ -65,7 +65,8 @@ export class GeminiProvider implements ILLMProvider {
     }
 
     if (!response.ok) {
-      const errorBody = await response.text();
+      // A body that fails to read must not hide the status: retries are decided by its type.
+      const errorBody = await response.text().catch(() => "");
       let type: import("./ProviderError.ts").ProviderErrorType = "UNKNOWN";
       
       if (response.status === 401 || response.status === 403) type = "AUTH_FAILURE";
