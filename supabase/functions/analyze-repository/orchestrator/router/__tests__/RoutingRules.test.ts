@@ -133,3 +133,22 @@ Deno.test("routing - passwords checked or saved through the database reach the p
   // Reading a password field from a form is not enough on its own
   assert(!(await checksFor("form.js", "const password = req.body.password;")).includes("SEC-CRYPTO-001"));
 });
+
+Deno.test("every content pattern stays fast on long text built to trip it", async () => {
+  const { DEFAULT_ROUTING_RULES } = await import("../defaultRoutingRules.ts");
+  // Each of these once kept one pattern busy for 6 to 30 seconds at 200,000 characters.
+  const pieces = ["  SELECT ", "\tSELECT ", "..SELECT ", "1secret", "api_keysecret", "api_key", "console.log(`",
+    "console.log(", "curl =", "curl ", "createCipheriv(`", "import "];
+  const N = 100_000;
+  for (const piece of pieces) {
+    const text = piece.repeat(Math.ceil(N / piece.length));
+    for (const rule of DEFAULT_ROUTING_RULES) {
+      for (const [i, pattern] of (rule.contentPatterns ?? []).entries()) {
+        const start = performance.now();
+        pattern.test(text);
+        const ms = performance.now() - start;
+        assert(ms < 1500, `${rule.name} pattern ${i} took ${Math.round(ms)} ms on ${JSON.stringify(piece)} repeated`);
+      }
+    }
+  }
+});

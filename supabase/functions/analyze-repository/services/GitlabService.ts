@@ -4,6 +4,9 @@ import { capFilesToRead } from './ProjectFiles.ts';
 /** Pages of the file tree to read at most (100 entries each), so a huge repository cannot run away. */
 const MAX_TREE_PAGES = 30;
 
+/** Pages of a merge request's changed files to read at most (100 each). */
+const MAX_CHANGED_FILE_PAGES = 30;
+
 /** Files to download at most in one scan, most security-relevant first. */
 const MAX_FILES_TO_READ = 300;
 
@@ -86,9 +89,17 @@ export class GitlabService implements ProviderService {
 
   async getChangedFiles(owner: string, repo: string, pullNumber: number): Promise<PRFile[]> {
     const project = this.getProjectIdentifier(owner, repo);
-    // Use the per-file Merge Request diffs endpoint with pagination support
-    const res = await this.fetchGitlabApi(`/projects/${project}/merge_requests/${pullNumber}/diffs?per_page=100`);
-    const diffs = await res.json();
+    // The per-file Merge Request diffs endpoint, every page: files past the first 100 used to be
+    // left out without a word in the report.
+    const diffs: any[] = [];
+    let next: string | null = `/projects/${project}/merge_requests/${pullNumber}/diffs?per_page=100`;
+    for (let page = 0; next && page < MAX_CHANGED_FILE_PAGES; page++) {
+      const res = await this.fetchGitlabApi(next);
+      const batch = await res.json();
+      if (!Array.isArray(batch)) throw new Error('GitLab returned no file list for this merge request.');
+      diffs.push(...batch);
+      next = this.nextPageUrl(res);
+    }
 
     return diffs.map((diff: any) => {
       const filename = diff.new_path || diff.old_path;
@@ -200,38 +211,35 @@ export class GitlabService implements ProviderService {
     commitSha: string,
     isSupportedFile: (path: string) => boolean
   ): Promise<{ path: string; content: string }[]> {
-    try {
-      const project = this.getProjectIdentifier(owner, repo);
-      const supported = (await this.listTreeBlobs(project, commitSha)).filter((path) => isSupportedFile(path));
-      const files = capFilesToRead(supported, MAX_FILES_TO_READ).map((path) => ({ path }));
-      if (files.length < supported.length) {
-        console.warn(`[GitLabService] Reading ${files.length} of ${supported.length} files (most security-relevant first).`);
-      }
-
-      const results: { path: string; content: string }[] = [];
-
-      for (let i = 0; i < files.length; i += 10) {
-        const chunk = files.slice(i, i + 10);
-        const chunkResults = await Promise.all(
-          chunk.map(async (file: any) => {
-            try {
-              const content = await this.getFileContent(owner, repo, file.path, commitSha);
-              return { path: file.path, content };
-            } catch {
-              return null;
-            }
-          })
-        );
-
-        for (const r of chunkResults) {
-          if (r) results.push(r);
-        }
-      }
-
-      return results;
-    } catch (e) {
-      console.error('Failed to fetch GitLab repository files:', e);
-      return [];
+    // A failed listing is an error, not an empty project: an empty list would report "Nothing to check".
+    // A single file that fails to download is skipped below.
+    const project = this.getProjectIdentifier(owner, repo);
+    const supported = (await this.listTreeBlobs(project, commitSha)).filter((path) => isSupportedFile(path));
+    const files = capFilesToRead(supported, MAX_FILES_TO_READ).map((path) => ({ path }));
+    if (files.length < supported.length) {
+      console.warn(`[GitLabService] Reading ${files.length} of ${supported.length} files (most security-relevant first).`);
     }
+
+    const results: { path: string; content: string }[] = [];
+
+    for (let i = 0; i < files.length; i += 10) {
+      const chunk = files.slice(i, i + 10);
+      const chunkResults = await Promise.all(
+        chunk.map(async (file: any) => {
+          try {
+            const content = await this.getFileContent(owner, repo, file.path, commitSha);
+            return { path: file.path, content };
+          } catch {
+            return null;
+          }
+        })
+      );
+
+      for (const r of chunkResults) {
+        if (r) results.push(r);
+      }
+    }
+
+    return results;
   }
 }

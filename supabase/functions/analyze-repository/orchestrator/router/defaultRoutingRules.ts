@@ -9,6 +9,11 @@
 // such as "key", "env" or "config", which appear in almost every file and
 // would make every checkpoint run on every scan.
 //
+// Each pattern runs over a whole file, so open-ended repeats inside one are
+// capped ({0,200} rather than *): an uncapped one took up to 30 seconds on a
+// 200,000-character line built to trip it. The caps sit far above anything
+// real code has between the parts they join.
+//
 // To add a checkpoint's routing, add a RoutingRule. The router never changes.
 
 import type { RoutingRule } from "./types.ts";
@@ -113,7 +118,7 @@ export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
     ],
     pathPatterns: [SUPABASE_SQL],
     contentPatterns: [
-      /\b(select\s+[\w*.,\s]+\s+from|insert\s+into|update\s+\w+\s+set|delete\s+from)\b/i,
+      /\b(select\s[\w*.,\s]{1,2000}?\sfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b/i,
       /\.(query|execute|raw|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe|rpc)\s*\(/,
       /\b(knex\.raw|sequelize\.query|db\.(query|exec|run|all|get|prepare)|cursor\.execute|connection\.query|pool\.query)\s*\(/,
       /\b(exec|execSync|spawn|spawnSync|execFile|execFileSync|fork)\s*\(/,
@@ -141,7 +146,7 @@ export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
     pathPatterns: [CI_FILES, /(^|\/)(\.npmrc|config\/(keys|secrets|credentials)[^/]*)$/],
     contentPatterns: [
       // A literal value assigned to a secret-named variable: apiKey = "abc123..."
-      /(secret|token|passw(or)?d|pwd|api[_-]?key|private[_-]?key|access[_-]?key|client[_-]?secret|auth[_-]?key|credentials?|webhook[_-]?secret|signing[_-]?key)\w*['"]?\s*[:=]\s*['"`][^'"`\s]{8,}/i,
+      /(secret|token|passw(or)?d|pwd|api[_-]?key|private[_-]?key|access[_-]?key|client[_-]?secret|auth[_-]?key|credentials?|webhook[_-]?secret|signing[_-]?key)\w{0,200}['"]?\s*[:=]\s*['"`][^'"`\s]{8,}/i,
       // Well-known key formats
       /\b(sk_live_|sk_test_|rk_live_|whsec_|AKIA[0-9A-Z]{12}|ghp_|gho_|github_pat_|glpat-|xox[bpas]-|AIza[0-9A-Za-z_-]{20}|sk-[A-Za-z0-9_-]{20}|sk-ant-|SG\.[\w-]{16})/,
       /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
@@ -153,7 +158,7 @@ export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
       // An environment variable with a hard-coded fallback
       /(process\.env\.\w+|process\.env\[[^\]]+\]|Deno\.env\.get\([^)]*\)|import\.meta\.env\.\w+|os\.environ\.get\([^)]*\)|os\.getenv\([^)]*\))\s*(\|\||\?\?|\bor\b|,)\s*['"`][^'"`\s]{6,}/,
       // Secrets printed to logs or sent back in a response
-      /\b(console\.(log|info|debug|warn|error)|print|logger\.\w+|res\.(json|send))\s*\([^)\n]*(secret|token|password|api_?key|private_?key|process\.env|Deno\.env|headers|authorization|cookie|uri\b|connection_?string|database_url|dsn|credentials?)/i,
+      /\b(console\.(log|info|debug|warn|error)|print|logger\.\w+|res\.(json|send))\s*\([^)\n]{0,1000}(secret|token|password|api_?key|private_?key|process\.env|Deno\.env|headers|authorization|cookie|uri\b|connection_?string|database_url|dsn|credentials?)/i,
       // The whole environment handed around (sent, logged, stored)
       /\bprocess\.env\b(?![.\[])/,
       // Signing secrets, database credentials, OAuth clients
@@ -205,8 +210,8 @@ export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
       /\b(salt|nonce|initialization[_ ]vector)\b/i,
       /((token|secret|password|otp|salt|nonce|reset|invite|api_?key|session|code)[\s\S]{0,120}Math\.random|Math\.random\(\)[^\n]{0,40}(token|secret|password|otp|salt|nonce|session))/i,
       /\bMath\.random\(\)\.toString\(\s*36\s*\)/,
-      /(token|secret|nonce|otp|code)\w*\s*=\s*[^\n]{0,60}(Date\.now\(\)|new\s+Date\(\)\.getTime\(\)|uuid\.v1|uuidv1)/i,
-      /(reset|verification|verify|invite|magic|otp|api)_?\w*tokens?\b/i,
+      /(token|secret|nonce|otp|code)\w{0,200}\s*=\s*[^\n]{0,60}(Date\.now\(\)|new\s+Date\(\)\.getTime\(\)|uuid\.v1|uuidv1)/i,
+      /(reset|verification|verify|invite|magic|otp|api)_?\w{0,200}tokens?\b/i,
       /\b(rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED|verify\s*=\s*False|InsecureSkipVerify|CERT_NONE|checkServerIdentity)\b/,
     ],
     checkpointIds: ["SEC-CRYPTO-001"],
@@ -297,7 +302,7 @@ export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
       /<script[^>]+src\s*=\s*['"](https?:)?\/\//i,
       /\bimport\s[^\n]*from\s+['"]https?:\/\//,
       /\b(esm\.sh|cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|cdn\.skypack\.dev)\b/,
-      /\b(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(sh|bash)\b/,
+      /\b(curl|wget)\b[^\n|]{0,2000}\|\s*(sudo\s+)?(sh|bash)\b/,
       /\b(npm|pnpm|yarn|pip|pip3|gem|go)\s+(install|add|get)\b/,
       /\buses\s*:\s*[\w.-]+\/[\w.-]+@/,
       /\b(require|import)\s*\(\s*[^'"`\s)]/,
@@ -337,7 +342,7 @@ export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
     // Cryptography leaves hard-coded keys to Secrets Management.
     name: "Hand-off: literal key in a crypto call",
     contentPatterns: [
-      /\b(createCipheriv|createDecipheriv|createHmac|createSign|importKey|HMAC|AES\.(encrypt|decrypt))\s*\([^)\n]*['"`][^'"`\s]{16,}['"`]/,
+      /\b(createCipheriv|createDecipheriv|createHmac|createSign|importKey|HMAC|AES\.(encrypt|decrypt))\s*\([^)\n]{0,1000}['"`][^'"`\s]{16,}['"`]/,
     ],
     checkpointIds: ["SEC-SECRET-001"],
   },

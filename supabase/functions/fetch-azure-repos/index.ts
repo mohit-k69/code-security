@@ -59,7 +59,7 @@ Deno.serve(async (req) => {
     // 1. Get Accounts / Organizations for user
     let orgNames: string[] = [];
     try {
-      const orgsRes = await fetch('https://app.vssps.visualstudio.com/_apis/accounts?memberId=' + (connection.provider_user_id || '') + '&api-version=6.0', {
+      const orgsRes = await fetch('https://app.vssps.visualstudio.com/_apis/accounts?memberId=' + encodeURIComponent(connection.provider_user_id || '') + '&api-version=6.0', {
         headers: {
           'Authorization': `Bearer ${azureToken}`,
           'Accept': 'application/json',

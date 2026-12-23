@@ -64,6 +64,13 @@ Deno.test("project context - every code file goes to the secret detector, a capp
   const empty: any = await new ContextManager({ getRepositoryFiles: async () => [] } as any, new DependencyResolver()).buildProjectContext("o", "r", "s");
   assertEquals(empty.stage, "context_manager");
   assert(empty.message.includes("No supported source files"));
+
+  // A listing the provider could not give is a failed scan, never "Nothing to check".
+  const failing = { getRepositoryFiles: async () => { throw new Error("GitHub API failure: Forbidden"); } };
+  const failed: any = await new ContextManager(failing as any, new DependencyResolver()).buildProjectContext("o", "r", "s");
+  assertEquals(failed.fatal, true);
+  assertEquals(failed.scope, undefined);
+  assert(!failed.message.includes("No supported source files"));
 });
 
 Deno.test("capFilesToRead keeps .env and security-relevant files first", () => {

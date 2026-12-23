@@ -46,18 +46,8 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ error: 'Failed to disconnect.' }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 });
     }
 
-    // Attempt to unlink the old Supabase auth identity if it exists, so `user.isGithubLinked` clears.
-    // This is a safe cleanup for older linkIdentity users.
-    const { data: identities } = await supabaseAdmin.auth.admin.getUserById(user.id);
-    const githubIdentity = identities?.user?.identities?.find((id: any) => id.provider === 'github');
-    
-    if (githubIdentity) {
-      try {
-        await supabaseAdmin.auth.admin.unlinkIdentity(user.id, githubIdentity);
-      } catch (e) {
-        console.warn('Failed to unlink legacy github identity:', e);
-      }
-    }
+    // No "unlink the old GitHub sign-in identity" step: auth.admin has no unlinkIdentity, so it
+    // always failed. The Vercel version of this endpoint dropped it too.
 
     return new Response(JSON.stringify({ success: true }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 });
   } catch (error: any) {

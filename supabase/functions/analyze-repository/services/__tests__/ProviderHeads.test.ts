@@ -1,11 +1,13 @@
 /**
  * GitLab and Bitbucket: the live code on the default branch (for whole-project
  * scans and the "Whole project" card), paged file listings, and PR fields the
- * picker shows. Uses a fake fetch; no network.
+ * picker shows. All three providers: every page of a PR's changed files, and a
+ * failed listing is an error rather than an empty project. Uses a fake fetch; no network.
  */
 import { assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { GitlabService } from "../GitlabService.ts";
 import { BitbucketService } from "../BitbucketService.ts";
+import { GithubService } from "../GithubService.ts";
 
 type Route = [RegExp, (url: string) => Response];
 
@@ -113,4 +115,70 @@ Deno.test("Bitbucket: open PRs are newest first and keep the draft flag", withFe
 ], async () => {
   const [pr] = await new BitbucketService("t").getOpenPullRequests("ws", "app");
   assertEquals([pr.number, pr.draft, pr.state, pr.head.ref, pr.head.sha], [7, true, "open", "feat", "abc"]);
+}));
+
+// ---------------------------------------------------------------- Changed files and failed listings
+
+const names = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `src/f${from + i}.ts`);
+
+Deno.test("GitHub: a PR's changed files are read past the first 100", withFetch([
+  [/\/pulls\/9\/files\?per_page=100&page=1$/, () => json(names(100).map((filename) => ({ filename, status: "modified" })))],
+  [/\/pulls\/9\/files\?per_page=100&page=2$/, () => json(names(3, 100).map((filename) => ({ filename, status: "added" })))],
+], async (calls) => {
+  const files = await new GithubService("t").getChangedFiles("o", "r", 9);
+  assertEquals(files.length, 103);
+  assertEquals(files[102].filename, "src/f102.ts");
+  assertEquals(calls.length, 2);
+}));
+
+Deno.test("GitHub: a PR with fewer than 100 files takes one call", withFetch([
+  [/\/pulls\/9\/files\?per_page=100&page=1$/, () => json(names(2).map((filename) => ({ filename, status: "modified" })))],
+], async (calls) => {
+  assertEquals((await new GithubService("t").getChangedFiles("o", "r", 9)).length, 2);
+  assertEquals(calls.length, 1);
+}));
+
+Deno.test("GitLab: a merge request's changed files follow the next-page link", withFetch([
+  [/\/merge_requests\/4\/diffs\?.*page=2/, () => json([{ new_path: "src/b.ts", diff: "+x" }])],
+  [/\/merge_requests\/4\/diffs\?per_page=100$/, () =>
+    json([{ new_path: "src/a.ts", new_file: true, diff: "+a" }], {
+      link: '<https://gitlab.com/api/v4/projects/grp%2Fapp/merge_requests/4/diffs?page=2&per_page=100>; rel="next"',
+    })],
+], async () => {
+  const files = await new GitlabService("t").getChangedFiles("grp", "grp/app", 4);
+  assertEquals(files.map((f) => [f.filename, f.status]), [["src/a.ts", "added"], ["src/b.ts", "modified"]]);
+}));
+
+Deno.test("Bitbucket: a PR's changed files follow next pages on the same host only", withFetch([
+  [/\/diffstat\?page=2/, () =>
+    json({ values: [{ status: "added", new: { path: "src/b.ts" } }], next: "https://evil.example/diffstat?page=3" })],
+  [/\/pullrequests\/5\/diffstat\?pagelen=100$/, () =>
+    json({
+      values: [{ status: "modified", new: { path: "src/a.ts" }, lines_added: 2 }],
+      next: "https://api.bitbucket.org/2.0/repositories/ws/app/pullrequests/5/diffstat?page=2",
+    })],
+], async (calls) => {
+  const files = await new BitbucketService("t").getChangedFiles("ws", "app", 5);
+  assertEquals(files.map((f) => f.filename), ["src/a.ts", "src/b.ts"]);
+  assertEquals(calls.some((u) => u.includes("evil.example")), false);
+}));
+
+Deno.test("GitHub: a failed file listing is an error, not an empty project", withFetch([], async () => {
+  await assertRejects(() => new GithubService("t").getRepositoryFiles("o", "r", "sha1", () => true), Error);
+}));
+
+Deno.test("GitLab: a failed file listing is an error, not an empty project", withFetch([], async () => {
+  await assertRejects(() => new GitlabService("t").getRepositoryFiles("grp", "grp/app", "sha1", () => true), Error);
+}));
+
+Deno.test("Bitbucket: a failed file listing is an error, not an empty project", withFetch([], async () => {
+  await assertRejects(() => new BitbucketService("t").getRepositoryFiles("ws", "app", "sha1", () => true), Error);
+}));
+
+Deno.test("GitHub: one file that fails to download is skipped, the rest are read", withFetch([
+  [/\/git\/trees\/sha1\?recursive=1$/, () => json({ tree: [{ type: "blob", path: "a.ts" }, { type: "blob", path: "b.ts" }] })],
+  [/\/contents\/a\.ts\?ref=sha1$/, () => new Response("A")],
+], async () => {
+  const files = await new GithubService("t").getRepositoryFiles("o", "r", "sha1", () => true);
+  assertEquals(files, [{ path: "a.ts", content: "A" }]);
 }));

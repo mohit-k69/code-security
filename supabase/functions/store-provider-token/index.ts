@@ -85,12 +85,13 @@ Deno.serve(async (req) => {
         }
       });
 
-      if (azureUserRes.ok) {
-        const azureUser = await azureUserRes.json();
-        providerUserId = String(azureUser.id || azureUser.publicAlias || 'azure_user');
-      } else {
-        providerUserId = user.id;
+      // A token the provider rejects is not saved, as for the other providers.
+      if (!azureUserRes.ok) {
+        throw new Error('Failed to validate Azure DevOps token with provider');
       }
+
+      const azureUser = await azureUserRes.json();
+      providerUserId = String(azureUser.id || azureUser.publicAlias || 'azure_user');
     } else {
       const githubUserRes = await fetch('https://api.github.com/user', {
         headers: {
