@@ -22,7 +22,6 @@
  */
 
 import {
-  ThreatGateDecision,
   ThreatGateEvaluation,
   ExtractedProjectFile,
   SuspiciousFinding,

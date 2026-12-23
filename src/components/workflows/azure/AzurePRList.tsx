@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { GitPullRequest, GitMerge, ArrowLeft, Loader2, CheckCircle2, Shield } from 'lucide-react';
+import { GitPullRequest, ArrowLeft, Loader2, CheckCircle2, Shield } from 'lucide-react';
 import { AzureRepo, AzurePullRequest } from '../../../hooks/useAzure';
 
 interface AzurePRListProps {

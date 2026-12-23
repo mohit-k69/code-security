@@ -174,7 +174,9 @@ export function classifyUrlRisk(
   fullUrl: string,
   host: string,
   lineContext: string,
-  _fileName: string
+  _fileName: string,
+  /** Whether lineContext calls a request function, when the caller already knows (one test per line). */
+  lineIsRequestSink?: () => boolean
 ): {
   classification: UrlRiskClassification;
   isInternal: boolean;
@@ -210,7 +212,9 @@ export function classifyUrlRisk(
   }
 
   // 2. Check if the URL is used inside an actual request sink / outbound network call
-  const isRequestSink = REQUEST_SINK_PATTERNS.some(pattern => pattern.test(lineContext));
+  const isRequestSink = lineIsRequestSink
+    ? lineIsRequestSink()
+    : REQUEST_SINK_PATTERNS.some(pattern => pattern.test(lineContext));
 
   if (isRequestSink) {
     return {
@@ -264,7 +268,8 @@ function createMaskedSnippet(lineText: string, match: string): string {
   if (!match) return '[SECRET DETECTED - VALUE MASKED]';
   const prefix = match.slice(0, Math.min(4, Math.floor(match.length / 4)));
   const maskedVal = `${prefix}••••••••[REDACTED]`;
-  const safeLine = lineText.replace(match, maskedVal).trim();
+  // A function, so a "$&" in the value can't paste the full secret back in.
+  const safeLine = lineText.replace(match, () => maskedVal).trim();
   // Truncate to reasonable preview length
   if (safeLine.length > 120) {
     return `${safeLine.slice(0, 117)}...`;
@@ -336,11 +341,17 @@ export function scanFileForRisks(
       }
     }
 
+    // The same answers for every match on this line, worked out once: a long line with many
+    // matches (minified code) took seconds when each match re-read the whole line.
+    let trimmedLineStart: string | undefined;
+    let lineSink: boolean | undefined;
+    const lineIsRequestSink = () =>
+      (lineSink ??= REQUEST_SINK_PATTERNS.some(pattern => pattern.test(line)));
+
     // 2. Scan for command execution & suspicious scripts
     for (const rule of COMMAND_EXEC_RULES) {
       rule.regex.lastIndex = 0;
-      let match: RegExpExecArray | null;
-      while ((match = rule.regex.exec(line)) !== null) {
+      while (rule.regex.exec(line) !== null) {
         findingCounter.count++;
         findings.push({
           id: `sec-${findingCounter.count}`,
@@ -350,7 +361,7 @@ export function scanFileForRisks(
           description: rule.description,
           fileName: file.relativePath,
           line: lineNumber,
-          maskedSnippet: line.trim().slice(0, 100),
+          maskedSnippet: (trimmedLineStart ??= line.trim().slice(0, 100)),
         });
       }
     }
@@ -363,7 +374,7 @@ export function scanFileForRisks(
       const schemeMatch = fullUrl.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//);
       const afterScheme = fullUrl.slice(schemeMatch ? schemeMatch[0].length : 0);
       const host = afterScheme.replace(/^\/+/, '').split(/[\/:]/)[0] || '';
-      const risk = classifyUrlRisk(fullUrl, host, line, file.relativePath);
+      const risk = classifyUrlRisk(fullUrl, host, line, file.relativePath, lineIsRequestSink);
 
       // Only HIGH_CONFIDENCE_DANGEROUS and POTENTIAL_REQUEST_TARGET produce security findings.
       // Merely decorative or example/placeholder URLs are excluded from SSRF false positives.

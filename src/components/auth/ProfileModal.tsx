@@ -64,8 +64,9 @@ export function ProfileModal({ user, setUser, isOpen, setIsOpen }: ProfileModalP
   const isPasswordRestricted = isRestricted(nextPasswordUpdate);
 
   const handleUnlockName = async () => {
+    // Enter can be pressed again while a check is running: one sign-in check at a time.
+    if (!promptPassword || isUnlocking) return;
     setPromptError('');
-    if (!promptPassword) return;
     setIsUnlocking(true);
     try {
       const { error } = await supabase.auth.signInWithPassword({

@@ -67,7 +67,6 @@ export default function App() {
     setPastedCode,
     uploadedFiles,
     setUploadedFiles,
-    fileContents,
     setFileContents,
     reviewedItems,
     setReviewedItems,

@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { analyzeCode, type AnalysisResult, type Finding } from '../analyzer';
+import { analyzeCode, type AnalysisResult } from '../analyzer';
 import { supabase } from '../lib/supabase';
 import { type ReviewedItem, fetchUserReviews, saveUserReview, getCachedUserReviews } from '../lib/reviewsService';
 import { type ScanQuota, fetchScanQuota, readFunctionError, isDailyLimitError, dailyLimitMessage } from '../lib/scanQuota';

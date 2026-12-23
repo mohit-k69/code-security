@@ -1,6 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ChevronLeft, Search, LayoutGrid, List, RefreshCw, ArrowLeftRight } from 'lucide-react';
+import { ChevronLeft, Search, LayoutGrid, List, RefreshCw } from 'lucide-react';
 
 interface GithubHeaderProps {
   setActiveWorkflow: (workflow?: any) => void;

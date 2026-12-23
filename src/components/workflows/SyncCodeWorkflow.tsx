@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { ChevronLeft, Github, GitBranch, Terminal, Shield, ArrowRight } from 'lucide-react';
+import { ChevronLeft, Github, ArrowRight } from 'lucide-react';
 
 interface SyncCodeWorkflowProps {
   setActiveWorkflow: (workflow: 'none' | 'upload' | 'paste' | 'github' | 'gitlab' | 'bitbucket' | 'azure' | 'sync') => void;

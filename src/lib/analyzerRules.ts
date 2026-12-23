@@ -77,7 +77,11 @@ export const rules: Rule[] = [
   },
   {
     id: 'SEC-009',
-    pattern: /SELECT\s+.*\s+FROM\s+.*\+\s*['"]?\s*\+|f['"]SELECT|['"]SELECT.*\{/i,
+    // Same lines as /SELECT\s+.*\s+FROM\s+.*\+\s*['"]?\s*\+|f['"]SELECT|['"]SELECT.*\{/i, without its slow
+    // retries (a long line with many SELECTs or FROMs froze the page for seconds; now ~1 ms): on a line
+    // with no break inside, the first SELECT and the first FROM after it are taken once (lookahead + \1).
+    // A line with a \r or U+2028 inside keeps the old reading (the ^ branch).
+    pattern: /^(?![\s\S]*[\r\n\u2028\u2029][\s\S])(?=(.*?SELECT\s))\1(?=(.*?\s+FROM\s+))\2.*\+\s*['"]?\s*\+|^(?=[\s\S]*[\r\n\u2028\u2029][\s\S])[\s\S]*?SELECT\s+.*\s+FROM\s+.*\+\s*['"]?\s*\+|f['"]SELECT|['"]SELECT.*\{/i,
     severity: 'critical',
     category: 'security',
     message: 'Potential SQL injection — string concatenation in query',
@@ -227,7 +231,9 @@ export const rules: Rule[] = [
   },
   {
     id: 'PERF-004',
-    pattern: /\.\s*forEach\s*\(.*\.\s*(push|concat|splice)\s*\(/,
+    // Same lines as /\.\s*forEach\s*\(.*\.\s*(push|concat|splice)\s*\(/, taking the first forEach once
+    // (lookahead + \1) on a line with no break inside, so many forEach calls can't freeze the page.
+    pattern: /^(?![\s\S]*[\r\n\u2028\u2029][\s\S])(?=(.*?\.\s*forEach\s*\())\1.*\.\s*(push|concat|splice)\s*\(|^(?=[\s\S]*[\r\n\u2028\u2029][\s\S])[\s\S]*?\.\s*forEach\s*\(.*\.\s*(push|concat|splice)\s*\(/,
     severity: 'info',
     category: 'performance',
     message: 'Array mutation inside forEach — consider using map/filter/reduce',

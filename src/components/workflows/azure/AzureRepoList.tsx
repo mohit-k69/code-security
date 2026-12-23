@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
-import { Lock, Globe, Clock, Check, GitBranch, FolderGit, Loader2 } from 'lucide-react';
+import { Lock, Check, GitBranch, FolderGit, Loader2 } from 'lucide-react';
 import { AzureRepo } from '../../../hooks/useAzure';
 
 interface AzureRepoListProps {

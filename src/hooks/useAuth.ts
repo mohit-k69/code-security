@@ -563,12 +563,6 @@ export function useAuth() {
         const meta = session.user.user_metadata;
         const identities = session.user.identities || [];
         const flowProvider = resolveFlowProvider();
-        const sessionLinked = extractLinkedProviders(identities);
-
-        const isGithubLinked = sessionLinked.isGithubLinked || Boolean(session.provider_token && flowProvider === 'github');
-        const isGitlabLinked = sessionLinked.isGitlabLinked || Boolean(session.provider_token && flowProvider === 'gitlab');
-        const isBitbucketLinked = sessionLinked.isBitbucketLinked || Boolean(session.provider_token && flowProvider === 'bitbucket');
-        const isAzureLinked = sessionLinked.isAzureLinked || Boolean(session.provider_token && flowProvider === 'azure');
 
         // Determine if the user authenticated via an OAuth provider (Google or GitHub)
         const isOAuth = isOAuthUser(session.user, identities) || Boolean(session.provider_token);

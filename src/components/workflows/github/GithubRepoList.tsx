@@ -42,6 +42,16 @@ export function GithubRepoList({
     return terms.every(term => searchableText.includes(term));
   });
 
+  // A search with no match says so (as GitLab and Bitbucket do) instead of leaving a blank list.
+  if (filteredRepos.length === 0 && githubSearchQuery.trim()) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center text-gray-500">
+        <Github className="w-12 h-12 text-gray-300 mb-4" />
+        <p className="text-[14px]">No repositories matching &quot;{githubSearchQuery}&quot;.</p>
+      </div>
+    );
+  }
+
   return (
     <motion.div 
       layout
