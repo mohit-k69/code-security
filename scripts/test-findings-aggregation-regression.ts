@@ -8,7 +8,7 @@ import {
   getImpactSectionTitle,
   generateRemediationMarkdown,
 } from '../src/components/workflows/SecurityReportPanel';
-import { getFailedChecks, getPasteVerdict, describeFailedChecks } from '../src/lib/findingsGrouping';
+import { getFailedChecks, getReportVerdict, describeFailedChecks } from '../src/lib/findingsGrouping';
 
 console.log('==================================================================');
 console.log('   AUTOMATED REGRESSION TEST SUITE: FINDINGS AGGREGATION & CATEGORIES');
@@ -383,9 +383,14 @@ console.log('\n--- Test 9: Failed checks are shown and block PASS ---');
   };
   const failed = getFailedChecks(report);
   assert.deepStrictEqual(failed, [{ id: 'SEC-SESSION-001', name: 'Session security' }]);
-  assert.strictEqual(getPasteVerdict(0, failed), 'NOT_VERIFIED', 'nothing found + a failed check is not PASS');
-  assert.strictEqual(getPasteVerdict(2, failed), 'FAIL');
-  assert.strictEqual(getPasteVerdict(0, []), 'PASS');
+  // A report without its own verdict (old history) gets the scanner's rule.
+  assert.strictEqual(getReportVerdict(report, 0), 'NOT_VERIFIED', 'nothing found + a failed check is not PASS');
+  assert.strictEqual(getReportVerdict(report, 2), 'FAIL');
+  assert.strictEqual(getReportVerdict({}, 0), 'PASS');
+  // The scanner's own verdict is shown as it is, for pasted code too.
+  assert.strictEqual(getReportVerdict({ ...report, verdict: 'NOT_VERIFIED', reviewType: 'paste' }, 0), 'NOT_VERIFIED');
+  assert.strictEqual(getReportVerdict({ verdict: 'PASS', reviewType: 'paste' }, 0), 'PASS');
+  assert.strictEqual(getReportVerdict({ verdict: 'bogus' }, 1), 'FAIL', 'an unknown verdict falls back to the rule');
   const note = describeFailedChecks(failed);
   assert(/Part of the scan couldn't finish/.test(note), 'the note says the scan is incomplete');
   assert(!/Session security|\d/.test(note), 'the note names no check and gives no count');

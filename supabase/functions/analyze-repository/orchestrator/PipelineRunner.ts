@@ -11,6 +11,9 @@ import { SensitiveDataSanitizer } from "../services/SensitiveDataSanitizer.ts";
 import { SanitizationValidator } from "../services/SanitizationValidator.ts";
 import { OpenRouterProvider } from "./providers/OpenRouterProvider.ts";
 import { ReviewOrchestrator, ReviewExecutionResult } from "./ReviewOrchestrator.ts";
+import { ReportGenerator } from "./report/ReportGenerator.ts";
+import type { ScanScope } from "./report/types.ts";
+import { getEnabledCheckpoints } from "./registry/CheckpointRegistry.ts";
 
 export interface PipelineConfig {
   owner: string;
@@ -60,7 +63,7 @@ export class PipelineRunner {
         contextPackage.message.includes('No supported source files') ||
         contextPackage.message.includes('No changed files')
       ) {
-        return { type: 'empty', data: emptyReport(owner, repo, selectionResult.prNumber!, selectionResult.commitSha!), message: contextPackage.message };
+        return { type: 'empty', data: emptyReport(owner, repo, selectionResult.prNumber!, selectionResult.commitSha!, contextPackage.scope), message: contextPackage.message };
       }
       return { type: 'error', message: contextPackage.message, status: 400 };
     }
@@ -96,13 +99,17 @@ export class PipelineRunner {
 
     // A PR that changed only .env files: the secret detector decides, no AI check runs
     const secretsOnly = contextPackage.metadata.secretsOnly === true;
-    const executionResult = await orchestrator.review(sanitizedPackage, { deterministicOnly: secretsOnly });
+    const executionResult = await orchestrator.review(sanitizedPackage, {
+      deterministicOnly: secretsOnly,
+      scope: contextPackage.metadata.scope,
+    });
 
+    // .env changes with no secret in them: no AI ran, so it is saved as a scan with no code.
     if (secretsOnly && executionResult.report.totalFindings === 0) {
       return {
         type: 'empty',
-        data: emptyReport(owner, repo, selectionResult.prNumber!, selectionResult.commitSha!),
-        message: 'No supported source files were available for security analysis.',
+        data: executionResult.report,
+        message: 'Only .env files changed, and no secret was found in them.',
       };
     }
 
@@ -110,21 +117,17 @@ export class PipelineRunner {
   }
 }
 
-/** The report for a scan with no code to check. */
-function emptyReport(owner: string, repo: string, prNumber: number, commitSha: string) {
-  return {
-    scanId: `scan_${Date.now()}_empty`,
-    repository: { owner, name: repo, prNumber, commitSha },
-    verdict: 'NOT_VERIFIED',
-    checkpoints: [],
-    findings: { critical: [], warning: [], info: [] },
-    coverage: {
-      totalCheckpoints: 0,
-      executedCheckpoints: 0,
-      skippedCheckpoints: 0,
-      notVerifiedCheckpoints: 0
-    },
-    totalFindings: 0,
-    generatedAt: new Date().toISOString()
-  };
+/**
+ * The report for a scan whose files hold nothing the checks can read. No check
+ * ran: "nothing to check" when there was no code, NOT_VERIFIED when there was
+ * code in a language the checks can't read yet.
+ */
+function emptyReport(owner: string, repo: string, prNumber: number, commitSha: string, scope?: ScanScope) {
+  return new ReportGenerator().generate(
+    [],
+    [],
+    getEnabledCheckpoints().length,
+    { owner, name: repo, prNumber, commitSha },
+    scope ?? { nothingToCheck: 'no_code' },
+  );
 }

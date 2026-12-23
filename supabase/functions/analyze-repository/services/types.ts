@@ -1,3 +1,4 @@
+import type { ScanScope } from "../orchestrator/report/types.ts";
 // ─── Shared Type Definitions ─────────────────────────────────────
 // Central home for types consumed across multiple pipeline components.
 // This breaks the tight coupling where security components previously
@@ -35,6 +36,8 @@ export interface ContextPackage {
      * for the secret detector; no AI check runs.
      */
     secretsOnly?: boolean;
+    /** Files the scan had to leave out, for the report (never sent to the AI) */
+    scope?: ScanScope;
   };
 }
 
@@ -64,6 +67,8 @@ export interface PipelineError {
   stage: string;
   message: string;
   fatal: boolean;
+  /** For a scan with nothing the checks can read: whether it held no code or code we can't read */
+  scope?: ScanScope;
 }
 
 // ─── Utilities ───────────────────────────────────────────────────

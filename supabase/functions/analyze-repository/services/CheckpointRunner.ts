@@ -120,6 +120,10 @@ export interface CheckpointResult {
   findings: CheckpointFinding[];
   status: "completed" | "error";
   error?: string;
+  /** For NOT_VERIFIED: the code the verdict depends on that was not shown, as the model named it */
+  missingContext?: string[];
+  /** Set by the guardrail when it set aside every finding of a FAIL, leaving the check undecided */
+  unconfirmed?: boolean;
   execution: ExecutionMetadata;
 }
 
@@ -315,6 +319,7 @@ Each code line above is shown as "<line number>| <code>". The number is not part
   "applicability": "APPLICABLE" | "NOT_APPLICABLE",
   "confidence": <number between 0.0 and 1.0>,
   "summary": "<one paragraph: what you checked, what you found, and anything you could not verify>",
+  "missingContext": ["<only with NOT_VERIFIED and APPLICABLE: each piece of code the verdict depends on that is not shown, named as the code names it, e.g. \"requireAdmin() imported from ./middleware/auth\">"],
   "findings": [
     {
       "criterionId": "<exact criterion ID from the specification, e.g. ${spec.criteria[0]?.id ?? "AUTH-C1"}>",
@@ -508,6 +513,12 @@ Each code line above is shown as "<line number>| <code>". The number is not part
       });
     }
 
+    // What the "can't tell" rests on: code that was not shown. Optional, and only kept for
+    // NOT_VERIFIED on code the check applies to; a malformed list is ignored, never an error.
+    const missingContext = parsed.verdict === "NOT_VERIFIED" && applicability !== "NOT_APPLICABLE" && Array.isArray(parsed.missingContext)
+      ? parsed.missingContext.filter((m: unknown): m is string => typeof m === "string" && m.trim().length > 0).map((m: string) => m.trim()).slice(0, 4)
+      : [];
+
     const rawResult: CheckpointResult = {
       checkpointId: spec.id,
       checkpointName: spec.name,
@@ -516,6 +527,7 @@ Each code line above is shown as "<line number>| <code>". The number is not part
       confidence: parsed.confidence,
       summary: parsed.summary,
       findings: validatedFindings,
+      ...(missingContext.length ? { missingContext } : {}),
       status: "completed",
       execution: {
         executionTimeMs: Math.round(performance.now() - startTime),

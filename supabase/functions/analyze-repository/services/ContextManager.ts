@@ -2,7 +2,8 @@ import { ProviderService } from "./ProviderService.ts";
 import { DependencyResolver } from "./DependencyResolver.ts";
 import { ContextPackage, ContextFile, DependencyFile, PipelineError } from "./types.ts";
 import { isIgnoredProjectPath, selectProjectFiles } from "./ProjectFiles.ts";
-import { isConfigFile, isEnvFile, withinConfigSizeLimit } from "./ReviewFiles.ts";
+import type { ScanScope } from "../orchestrator/report/types.ts";
+import { isConfigFile, isEnvFile, isSupportedCode, UnreadCodeCounter, withinConfigSizeLimit } from "./ReviewFiles.ts";
 
 // Re-export for backward compatibility
 export type { ContextPackage } from "./types.ts";
@@ -10,27 +11,8 @@ export type { ContextPackage } from "./types.ts";
 // ─── File-Type Configuration ─────────────────────────────────────
 // Consolidated into Sets for clean O(1) lookups.
 
-const EXCLUDED_EXTS = new Set([
-  '.png', '.jpg', '.jpeg', '.gif', '.svg', '.ico', '.webp',   // Images
-  '.pdf', '.doc', '.docx',                                     // Documents
-  '.md',                                                        // Markdown/docs
-  '.json', '.yaml', '.yml', '.toml',                           // Config (not code)
-  '.lock', '.sum',                                              // Lockfiles
-  '.woff', '.woff2', '.ttf', '.eot',                           // Fonts
-  '.mp3', '.mp4', '.wav', '.avi',                              // Media
-  '.zip', '.tar', '.gz',                                        // Archives
-]);
 
-const SUPPORTED_EXTS = new Set([
-  '.ts', '.tsx', '.js', '.jsx',      // JavaScript/TypeScript
-  '.py',                              // Python
-  '.go',                              // Go
-  '.java',                            // Java
-  '.c', '.cpp', '.h', '.hpp',        // C/C++
-  '.cs',                              // C#
-  '.rb',                              // Ruby
-  '.php',                             // PHP
-]);
+// Code file types: SUPPORTED_CODE_EXTS in ReviewFiles.ts, shared with pasted and uploaded code.
 
 // ─── Context Manager ─────────────────────────────────────────────
 
@@ -52,7 +34,7 @@ export class ContextManager {
       const prFiles = await this.provider.getChangedFiles(owner, repo, prNumber);
       
       if (!prFiles || prFiles.length === 0) {
-        return { stage: 'context_manager', message: 'No changed files available for analysis.', fatal: false };
+        return { stage: 'context_manager', message: 'No changed files available for analysis.', fatal: false, scope: { nothingToCheck: 'no_code' } };
       }
 
       let currentChars = 0;
@@ -63,6 +45,7 @@ export class ContextManager {
 
       const visitedFiles = new Set<string>();
       const dependencyQueue: string[] = [];
+      const unread = new UnreadCodeCounter();
 
       // Process changed files first (Priority)
       for (const file of prFiles) {
@@ -74,9 +57,10 @@ export class ContextManager {
           continue;
         }
 
-        // Edge Case: Binary/Unsupported files -> Ignore.
-        // .env files go to the secret detector only (fullRepositoryFiles), never to the AI.
+        // Edge Case: Binary/Unsupported files -> Ignore, but code we can't read yet is counted
+        // so the report can say so. .env files go to the secret detector only, never to the AI.
         if (!this.isReviewableFile(file.filename)) {
+          unread.note(file.filename);
           continue;
         }
 
@@ -156,10 +140,26 @@ export class ContextManager {
         }
       }
 
+      // Code files the PR changed that the AI checks did not get: past the size limit.
+      const reviewablePr = prFiles.filter((f) => f.status !== 'removed' && this.isReviewableFile(f.filename));
+      const overLimit = truncated
+        ? reviewablePr.filter((f) => !forAi.has(f.filename) && this.isSupportedFile(f.filename)).length
+        : 0;
+      const scope: ScanScope = {
+        ...(unread.summary() ? { unreadFiles: unread.summary() } : {}),
+        ...(overLimit ? { notCheckedFiles: { count: overLimit, checked: changedFiles.length } } : {}),
+      };
+
       // No code for the AI. If the PR touched .env (or other) files, check those for secrets.
       if (changedFiles.length === 0) {
         if (envFiles.length === 0) {
-          return { stage: 'context_manager', message: 'No supported source files were available for security analysis.', fatal: false };
+          // Nothing the checks can read: say whether that is "no code" or "code we can't read".
+          return {
+            stage: 'context_manager',
+            message: 'No supported source files were available for security analysis.',
+            fatal: false,
+            scope: scope.unreadFiles ? scope : { nothingToCheck: 'no_code' },
+          };
         }
         return {
           repository: `${owner}/${repo}`,
@@ -169,7 +169,7 @@ export class ContextManager {
           fullRepositoryFiles: envFiles,
           dependencies: [],
           missingDependencies: [],
-          metadata: { totalFiles: 0, totalChars: 0, truncated: false, secretsOnly: true },
+          metadata: { totalFiles: 0, totalChars: 0, truncated: false, secretsOnly: true, scope: { ...scope, ...(scope.unreadFiles ? {} : { nothingToCheck: 'env_no_secrets' as const }) } },
         };
       }
 
@@ -184,7 +184,8 @@ export class ContextManager {
         metadata: {
           totalFiles: changedFiles.length + dependencies.length,
           totalChars: currentChars,
-          truncated
+          truncated,
+          scope,
         }
       };
 
@@ -201,17 +202,41 @@ export class ContextManager {
    */
   public async buildProjectContext(owner: string, repo: string, commitSha: string): Promise<ContextPackage | PipelineError> {
     try {
+      // The listing passes every path through this filter: note code we can't read, and
+      // count the code files there are, so files the scan leaves out are reported.
+      const unread = new UnreadCodeCounter();
+      const listedCode = new Set<string>();
       const repoFiles = await this.provider.getRepositoryFiles(
         owner,
         repo,
         commitSha,
-        (path) => this.isSecretScanFile(path) && !isIgnoredProjectPath(path),
+        (path) => {
+          if (isIgnoredProjectPath(path)) return false;
+          if (this.isSecretScanFile(path)) {
+            if (this.isSupportedFile(path)) listedCode.add(path);
+            return true;
+          }
+          unread.note(path);
+          return false;
+        },
       );
       // .env files are for the secret detector only; the AI checks get code and config.
       const reviewable = repoFiles.filter((file) => !isEnvFile(file.path) && withinConfigSizeLimit(file.path, file.content));
       const { selected, truncated } = selectProjectFiles(reviewable, { maxFiles: 100, maxChars: this.CONTEXT_MAX_SIZE });
+      // Code files listed but not reviewed: past the provider's read cap or the scan's size limit.
+      const selectedCode = selected.filter((file) => this.isSupportedFile(file.path)).length;
+      const notChecked = Math.max(0, listedCode.size - selectedCode);
+      const scope: ScanScope = {
+        ...(unread.summary() ? { unreadFiles: unread.summary() } : {}),
+        ...(notChecked ? { notCheckedFiles: { count: notChecked, checked: selectedCode } } : {}),
+      };
       if (selected.length === 0) {
-        return { stage: 'context_manager', message: 'No supported source files were available for security analysis.', fatal: false };
+        return {
+          stage: 'context_manager',
+          message: 'No supported source files were available for security analysis.',
+          fatal: false,
+          scope: scope.unreadFiles ? scope : { nothingToCheck: 'no_code' },
+        };
       }
       const changedFiles: ContextFile[] = selected.map((file) => ({ path: file.path, content: file.content, deleted: false }));
       const totalChars = selected.reduce((sum, file) => sum + file.content.length, 0);
@@ -223,7 +248,7 @@ export class ContextManager {
         fullRepositoryFiles: repoFiles.map((file) => ({ path: file.path, content: file.content, deleted: false })),
         dependencies: [],
         missingDependencies: [],
-        metadata: { totalFiles: changedFiles.length, totalChars, truncated },
+        metadata: { totalFiles: changedFiles.length, totalChars, truncated, scope },
       };
     } catch (err: any) {
       console.error('ContextManager project error:', err.message);
@@ -243,12 +268,7 @@ export class ContextManager {
   }
 
   public isSupportedFile(filename: string): boolean {
-    const lastDot = filename.lastIndexOf('.');
-    if (lastDot === -1) return false;
-
-    const ext = filename.substring(lastDot).toLowerCase();
-    if (EXCLUDED_EXTS.has(ext)) return false;
-    return SUPPORTED_EXTS.has(ext);
+    return isSupportedCode(filename);
   }
 
   private async fetchDependencyWithFallback(owner: string, repo: string, basePath: string, commitSha: string): Promise<{ path: string; content: string } | null> {

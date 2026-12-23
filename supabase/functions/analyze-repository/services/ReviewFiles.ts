@@ -54,3 +54,62 @@ export function isSupabaseSql(path: string): boolean {
 export function withinConfigSizeLimit(path: string, content: string): boolean {
   return !isConfigFile(path) || content.length <= MAX_CONFIG_FILE_CHARS;
 }
+
+/**
+ * Code files the AI checks read. Shared by repository scans and pasted or uploaded code.
+ * .mjs/.cjs/.mts/.cts are JavaScript/TypeScript modules; .vue, .svelte, .astro and .html
+ * hold scripts and templates (XSS, secrets, API calls) in the same languages.
+ */
+export const SUPPORTED_CODE_EXTS = new Set([
+  ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts",
+  ".vue", ".svelte", ".astro", ".html", ".htm",
+  ".py", ".go", ".java", ".c", ".cpp", ".h", ".hpp", ".cs", ".rb", ".php",
+]);
+
+/** Extension of a path, lowercased with its dot, or "" when it has none. */
+export function extensionOf(path: string): string {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot).toLowerCase() : "";
+}
+
+/** A code file the AI checks read. */
+export function isSupportedCode(path: string): boolean {
+  return SUPPORTED_CODE_EXTS.has(extensionOf(path));
+}
+
+/**
+ * Code in a language the checks cannot review yet. It is never passed over in silence:
+ * the report says how many such files were left out, and a scan that skipped code is
+ * not called safe.
+ */
+const UNREAD_CODE_EXTS = new Set([
+  ".kt", ".kts", ".swift", ".rs", ".dart", ".scala", ".lua", ".pl", ".pm", ".r",
+  ".ex", ".exs", ".erl", ".clj", ".cljs", ".groovy", ".m", ".mm", ".vb", ".fs", ".fsx",
+  ".hs", ".ml", ".jl", ".nim", ".zig", ".sol", ".elm", ".cr",
+  ".sh", ".bash", ".zsh", ".ps1", ".sql", ".tf", ".hcl",
+]);
+
+/** Code the checks cannot read yet (config and .env files excepted: those are handled). */
+export function isUnreadCode(path: string): boolean {
+  return UNREAD_CODE_EXTS.has(extensionOf(path)) && !isConfigFile(path) && !isEnvFile(path);
+}
+
+/** Collects the code files a scan had to leave out because it can't read their language. */
+export class UnreadCodeCounter {
+  private paths: string[] = [];
+
+  /** Records the path when it is unread code; returns whether it was. */
+  note(path: string): boolean {
+    if (!isUnreadCode(path)) return false;
+    if (!this.paths.includes(path)) this.paths.push(path);
+    return true;
+  }
+
+  /** For the report: how many, which file types, and up to three example paths. */
+  summary(): { count: number; types: string[]; examples: string[] } | undefined {
+    if (this.paths.length === 0) return undefined;
+    const types = [...new Set(this.paths.map(extensionOf))].sort();
+    return { count: this.paths.length, types, examples: this.paths.slice(0, 3) };
+  }
+}

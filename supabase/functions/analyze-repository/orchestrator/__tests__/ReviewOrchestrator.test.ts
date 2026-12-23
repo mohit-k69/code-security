@@ -79,14 +79,16 @@ class MockProviderWithFindings implements ILLMProvider {
         summary: "Found duplicate issues.",
         findings: [
           {
+            // A finding the guardrail keeps (an unsupported auth-bypass claim would be set
+            // aside before it reached the aggregator, and this test is about deduplication)
             criterionId: "MOCK-C1",
-            vulnerabilityClass: "AUTH_BYPASS",
-            primaryLocation: { file: "test.js", line: 10 },
+            vulnerabilityClass: "XSS",
+            primaryLocation: { file: "src/app.ts", line: 1 },
             title: "Mock finding",
             severity: "critical",
             description: "Mock duplicate finding.",
             suggestion: "Fix it.",
-            evidence: []
+            evidence: [{ file: "src/app.ts", line: 1, snippet: "// mock content", explanation: "Mock." }]
           }
         ]
       }),
@@ -241,6 +243,25 @@ console.log("\n── Test 5: Duplicate findings across checkpoints ──");
   // Both checkpoints return the same finding (same file, line, vulnClass)
   // The aggregator should merge them
   assert(report.totalFindings === 1, "Duplicate findings deduplicated into 1");
+}
+
+// ── Test 5b: Pasted text with no code: nothing to check, no AI call ──
+console.log("\n── Test 5b: Pasted comments only ──");
+{
+  const provider = new MockProviderWithFindings();
+  const orchestrator = new ReviewOrchestrator({ provider });
+  const pkg = { ...makeSanitizedPackage(["snippet.js"]), repository: "local_user/paste_snippet", commitSha: "local" };
+  pkg.changedFiles[0].content = "// TODO: add the login route\n/* later */\n";
+  const report = (await orchestrator.review(pkg)).report;
+  assert(report.coverage.executedCheckpoints === 0, "No check runs on comments");
+  assert(report.verdict === "PASS" && report.limits?.nothingToCheck === "no_code", "Comments only: nothing to check");
+
+  // Real code that matches no routing rule is never passed unreviewed: every check runs
+  const code = { ...makeSanitizedPackage(["snippet.js"]), repository: "local_user/paste_snippet", commitSha: "local" };
+  code.changedFiles[0].content = "const total = items.reduce((a, b) => a + b, 0);";
+  const reviewed = (await new ReviewOrchestrator({ provider: new MockProvider() }).review(code)).report;
+  assert(reviewed.coverage.executedCheckpoints === reviewed.coverage.totalCheckpoints, "Pasted code with no rule match runs every check");
+  assert(reviewed.limits?.nothingToCheck === undefined, "Real code is never nothing to check");
 }
 
 // ── Test 6: Empty repository (no files) ─────────────────────────

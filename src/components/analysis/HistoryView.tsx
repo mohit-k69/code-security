@@ -249,14 +249,15 @@ export function HistoryView({
             const formattedDate = formatReviewDate(itemDate);
             // "2h ago" on the row; the exact date shows on hover.
             const timeAgo = formatTimeAgo(itemDate) ?? formattedDate;
-            const isPaste = item.reviewType === 'paste' || item.result?.reviewType === 'paste' || item.result?.repository?.name === 'paste_snippet';
-            const count = (
-              (item.result?.totalFindings ?? 0) > 0 ||
-              (Array.isArray(item.result?.findings) && item.result.findings.length > 0)
-            ) ? 1 : 0;
-            const displayVerdict = isPaste
-              ? (item.verdict === 'FAIL' || count > 0 ? 'FAIL' : 'PASS')
-              : (item.verdict === 'NOT_VERIFIED' ? 'NOT VERIFIED' : item.verdict || 'PASS');
+            // The verdict saved with the scan (one rule for every kind of scan). A scan with
+            // no code in it is neither safe nor unsafe.
+            const nothingToCheck = item.verdict === 'PASS' && Boolean(item.result?.limits?.nothingToCheck);
+            const verdictCode = nothingToCheck ? 'NOTHING' : (item.verdict || item.result?.verdict || 'PASS');
+            const displayVerdict = nothingToCheck ? 'NOTHING TO CHECK' : verdictCode === 'NOT_VERIFIED' ? 'NOT VERIFIED' : verdictCode;
+            const verdictColor = verdictCode === 'FAIL' ? 'bg-red-100 text-red-700'
+              : verdictCode === 'NOT_VERIFIED' ? 'bg-orange-100 text-orange-700'
+              : verdictCode === 'NOTHING' ? 'bg-gray-100 text-gray-600'
+              : 'bg-emerald-100 text-emerald-700';
 
             const isProjectScan = item.result?.scope === 'project' || item.result?.pullRequest?.scope === 'project';
             const prDisplay = isProjectScan ? 'Whole project' : item.pr ? `PR #${item.pr}` : 'PR —';
@@ -311,11 +312,7 @@ export function HistoryView({
 
                     {/* Secondary: Verdict Badge */}
                     <div className="flex items-center pt-0.5">
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold tracking-wide ${
-                        displayVerdict === 'FAIL' ? 'bg-red-100 text-red-700' :
-                        displayVerdict === 'NOT_VERIFIED' ? 'bg-orange-100 text-orange-700' :
-                        'bg-emerald-100 text-emerald-700'
-                      }`}>
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold tracking-wide ${verdictColor}`}>
                         {displayVerdict}
                       </span>
                     </div>
@@ -354,11 +351,7 @@ export function HistoryView({
                   </div>
                   
                   <div className="w-[120px] flex justify-center shrink-0">
-                    <span className={`px-2.5 py-1 rounded-md text-[12px] font-bold ${
-                      displayVerdict === 'FAIL' ? 'bg-red-100 text-red-700' :
-                      displayVerdict === 'NOT_VERIFIED' ? 'bg-orange-100 text-orange-700' :
-                      'bg-emerald-100 text-emerald-700'
-                    }`}>
+                    <span className={`px-2.5 py-1 rounded-md text-[12px] font-bold text-center ${verdictColor}`}>
                       {displayVerdict}
                     </span>
                   </div>

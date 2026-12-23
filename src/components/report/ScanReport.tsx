@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Minus,
   X,
 } from 'lucide-react';
 import {
@@ -101,8 +102,11 @@ function VerdictHeader({
     ? { circle: 'bg-[#FCEBEA]', icon: <X className="w-[22px] h-[22px] text-[#B42318]" strokeWidth={2.4} />, tag: 'bg-[#FCEBEA] text-[#A1261F]' }
     : model.status === 'pass'
       ? { circle: 'bg-[#E4F4EA]', icon: <Check className="w-[22px] h-[22px] text-[#16794A]" strokeWidth={2.4} />, tag: 'bg-[#E4F4EA] text-[#16794A]' }
-      : { circle: 'bg-[#FBF0DC]', icon: <AlertTriangle className="w-[22px] h-[22px] text-[#B26B00]" />, tag: 'bg-[#FBF0DC] text-[#86520A]' };
-  const verdictLabel = model.verdict === 'NOT_VERIFIED' ? 'NOT VERIFIED' : model.verdict;
+      : model.status === 'nothing'
+        ? { circle: 'bg-[#EEF0F3]', icon: <Minus className="w-[22px] h-[22px] text-[#646A73]" strokeWidth={2.4} />, tag: '' }
+        : { circle: 'bg-[#FBF0DC]', icon: <AlertTriangle className="w-[22px] h-[22px] text-[#B26B00]" />, tag: 'bg-[#FBF0DC] text-[#86520A]' };
+  // "Nothing to check" is neither safe nor unsafe: no PASS tag next to it.
+  const verdictLabel = model.status === 'nothing' ? null : model.verdict === 'NOT_VERIFIED' ? 'NOT VERIFIED' : model.verdict;
   // When nothing was found, the headline already says the scan didn't finish.
   const failedNote = model.status === 'unverified' && model.issues.length === 0 ? '' : describeFailedChecks(model.failedChecks);
 
@@ -113,7 +117,7 @@ function VerdictHeader({
         <div className="flex-1 min-w-0 flex flex-col gap-1.5">
           <div className="flex items-center gap-2.5 flex-wrap">
             <h2 className="m-0 text-[24px] sm:text-[26px] leading-tight font-bold tracking-[-0.01em] text-[#1C1F24]">{model.badge}</h2>
-            <span className={`${MONO} text-[11.5px] font-semibold tracking-[0.04em] rounded-full px-2.5 py-1 ${tone.tag}`}>{verdictLabel}</span>
+            {verdictLabel && <span className={`${MONO} text-[11.5px] font-semibold tracking-[0.04em] rounded-full px-2.5 py-1 ${tone.tag}`}>{verdictLabel}</span>}
           </div>
           <p className="m-0 text-[16px] leading-normal text-[#3D434C]">{model.headline}</p>
         </div>
@@ -137,6 +141,15 @@ function VerdictHeader({
         <div role="status" data-testid="failed-checks-note" className="flex items-start gap-2.5 rounded-xl bg-[#FFF6E5] border border-[#F0D9A8] px-4 py-3 text-[14px] text-[#5C3D07]">
           <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-[#B26B00]" aria-hidden="true" />
           <span>{failedNote}</span>
+        </div>
+      )}
+      {model.limits && (
+        <div role="status" data-testid="report-limits" className="rounded-xl bg-[#F6F5F2] px-4 py-3 text-[14px] leading-normal text-[#3D434C] flex flex-col gap-1.5">
+          <p className="m-0 font-semibold text-[#1C1F24]">What we couldn't check</p>
+          <ul className="m-0 pl-5 list-disc flex flex-col gap-1">
+            {model.limits.items.map((item) => <li key={item}>{item}</li>)}
+          </ul>
+          {model.limits.next && <p className="m-0"><strong>Next:</strong> {model.limits.next}</p>}
         </div>
       )}
       {model.caveat && (
@@ -431,7 +444,7 @@ export interface ScanReportProps {
 export function ScanReport({ model, onDownload, downloaded }: ScanReportProps) {
   const [copied, copy] = useCopied();
   const footer = [
-    model.status === 'pass' ? '' : 'No scan can promise code is 100% safe.',
+    model.status === 'pass' || model.status === 'nothing' ? '' : 'No scan can promise code is 100% safe.',
     model.otherNotes.length > 0 && onDownload ? "Code tidiness notes, which aren't security problems, are in the downloaded report." : '',
   ].filter(Boolean).join(' ');
 

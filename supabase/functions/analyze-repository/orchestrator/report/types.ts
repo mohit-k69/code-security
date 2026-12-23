@@ -21,6 +21,34 @@ export interface CheckpointSummary {
   findingCount: number;
   status: "completed" | "error";
   error?: string;
+  /** For a "can't tell" answer: the code it depends on that the scan was not given */
+  missingContext?: string[];
+  /** The model reported problems, but the guardrail set every one aside, so none is confirmed */
+  unconfirmed?: boolean;
+}
+
+/**
+ * What a scan could not cover, and why a verdict is NOT_VERIFIED. Read by the
+ * results screen; it never names a check. Absent when the scan covered everything.
+ */
+export interface ReportLimits {
+  /** Code the verdict depends on that the scan was not given, as the model named it */
+  unseen?: string[];
+  /** A possible problem was flagged, but it could not be confirmed from this code */
+  unconfirmed?: boolean;
+  /** Code files in languages the scan cannot review yet */
+  unreadFiles?: { count: number; types: string[]; examples: string[] };
+  /** Code files left out because the scan hit its size limit */
+  notCheckedFiles?: { count: number; checked: number };
+  /** Nothing in the scan was code for the checks: why */
+  nothingToCheck?: "no_code" | "env_no_secrets";
+}
+
+/** What the scan was given beyond its code: files it skipped. Built by the context step. */
+export interface ScanScope {
+  unreadFiles?: { count: number; types: string[]; examples: string[] };
+  notCheckedFiles?: { count: number; checked: number };
+  nothingToCheck?: "no_code" | "env_no_secrets";
 }
 
 export interface ReportFinding {
@@ -96,4 +124,7 @@ export interface SecurityReport {
 
   /** "What this means for you", written by the model from the findings; absent when none or it failed */
   impactSummary?: ImpactSummary;
+
+  /** What the scan could not cover; absent when it covered everything */
+  limits?: ReportLimits;
 }

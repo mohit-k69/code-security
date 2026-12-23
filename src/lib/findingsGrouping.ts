@@ -449,12 +449,16 @@ export function getFailedChecks(report: any): FailedCheck[] {
 }
 
 /**
- * Verdict for a pasted-code review: FAIL when anything was found; otherwise PASS only if every
- * check finished. With a check missing, "nothing found" is not a pass.
+ * The verdict to show for a report. The scanner decides it with one rule for every kind of
+ * scan, so its verdict is used as it is. Only a report without one (very old history) gets
+ * the same rule here: FAIL when anything was found, NOT_VERIFIED when part of the scan
+ * didn't finish, otherwise PASS.
  */
-export function getPasteVerdict(securityCount: number, failedChecks: FailedCheck[]): 'PASS' | 'FAIL' | 'NOT_VERIFIED' {
+export function getReportVerdict(report: any, securityCount: number): 'PASS' | 'FAIL' | 'NOT_VERIFIED' {
+  const own = report?.verdict;
+  if (own === 'PASS' || own === 'FAIL' || own === 'NOT_VERIFIED') return own;
   if (securityCount > 0) return 'FAIL';
-  return failedChecks.length > 0 ? 'NOT_VERIFIED' : 'PASS';
+  return getFailedChecks(report).length > 0 ? 'NOT_VERIFIED' : 'PASS';
 }
 
 /**

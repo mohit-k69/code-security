@@ -1,16 +1,17 @@
 // ─── Rule-Based Router ──────────────────────────────────────────
-// Deterministic checkpoint selection, with an optional AI classifier for
-// pasted snippets that match no rule.
+// Deterministic checkpoint selection: no AI call decides which checks run.
 //
 // Repository scans: each file is matched on the words in its path and on its
 // code (comments removed). A checkpoint runs when at least one file matches
 // one of its rules, and the decision records which files those were, so a
 // large scan can send each checkpoint only the files that matter to it.
 //
-// Fail-open policy: if no file matches any rule, ALL checkpoints execute.
+// Fail-open policy: if no file matches any rule, ALL checkpoints execute. That
+// holds for pasted code too: code that matches no rule is still reviewed by
+// every check, so nothing is called safe without a review. Pasted text with no
+// code at all (only comments or blank lines) runs no check.
 
 import type { RoutingRule, RoutingDecision, RoutingFile } from "./types.ts";
-import type { ILLMProvider } from "../providers/ILLMProvider.ts";
 import { DEFAULT_ROUTING_RULES } from "./defaultRoutingRules.ts";
 
 /** Lowercase words of a path: split at / . _ - spaces and camelCase. */
@@ -66,18 +67,15 @@ interface RuleMatch {
 export class CheckpointRouter {
   private rules: RoutingRule[];
   private allCheckpointIds: string[];
-  private provider?: ILLMProvider;
 
   /**
    * @param allCheckpointIds All enabled checkpoint IDs from the registry.
    * @param rules            Optional custom routing rules. Defaults to the
    *                         standard routing configuration.
-   * @param provider         Optional ILLMProvider for Tier-2 semantic routing
    */
-  constructor(allCheckpointIds: string[], rules?: RoutingRule[], provider?: ILLMProvider) {
+  constructor(allCheckpointIds: string[], rules?: RoutingRule[]) {
     this.allCheckpointIds = allCheckpointIds;
     this.rules = rules ?? DEFAULT_ROUTING_RULES;
-    this.provider = provider;
   }
 
   /**
@@ -95,8 +93,7 @@ export class CheckpointRouter {
    * Determine which checkpoints should execute, and for which files.
    *
    * @param files       Files under review, with their code when available.
-   * @param isPasteCode A pasted snippet: only its code is matched, and the
-   *                    AI classifier runs if no rule matches.
+   * @param isPasteCode A pasted snippet: only its code is matched.
    */
   public async routeFiles(files: RoutingFile[], isPasteCode: boolean = false): Promise<RoutingDecision> {
     if (files.length === 0) {
@@ -149,20 +146,19 @@ export class CheckpointRouter {
           `No routing rules matched for files: ${names.slice(0, 5).join(", ")}${names.length > 5 ? " ..." : ""}. Executing all checkpoints (fail-open).`
         );
       }
-      // Paste Code: ask the Tier-2 semantic classifier when no rule matched
-      const snippet = files.map((file) => file.content ?? "").join("\n");
-      const tier2Ids = (await this.invokeTier2Classifier(snippet)).filter((id) => this.allCheckpointIds.includes(id));
-      if (tier2Ids.length === 0) {
+      // Pasted code: only comments or blank lines means there is nothing to review.
+      if (prepared.every((file) => !file.code.trim())) {
         return {
           selectedCheckpointIds: [],
           skippedCheckpointIds: [...this.allCheckpointIds],
           isFallback: true,
-          explanation: ["No security-sensitive keywords detected in code snippet. Skipping domain-specific checkpoints."],
+          explanation: ["The pasted text holds no code, only comments or blank lines. Selected 0 checkpoints."],
           filesByCheckpoint: {},
+          noCode: true,
         };
       }
-      for (const id of tier2Ids) filesByCheckpoint[id] = files.map((file) => file.path);
-      explanation.push(`Tier-1 returned 0 checkpoints. Tier-2 Semantic Classifier identified: ${tier2Ids.join(", ")}`);
+      // Code that matches no rule is still reviewed by every check (fail-open).
+      return this.buildFallbackDecision("No routing rules matched the pasted code. Executing all checkpoints (fail-open).");
     }
 
     // Registry order, so the output is deterministic
@@ -209,48 +205,5 @@ export class CheckpointRouter {
       explanation: [reason],
       filesByCheckpoint: {},
     };
-  }
-
-  private async invokeTier2Classifier(snippet: string): Promise<string[]> {
-    if (!this.provider) return [];
-
-    const systemPrompt = `You are a code security routing classifier.
-Your objective is to read a code snippet and determine if it contains logic that warrants deep security evaluation.
-Select the appropriate security checkpoint IDs based on the snippet's semantic behavior.
-
-Critical Rules:
-1. Prioritize high recall for security-relevant domains (e.g., custom authentication, file serving, data access).
-2. Explicitly identify business-logic authorization (e.g., paymentGateway.charge, user roles, permission checks) as SEC-AUTHZ-001.
-3. Avoid unnecessary checkpoint selection. Treat related domains as optional unless there is concrete evidence they are relevant in the snippet.
-4. You MUST return a JSON object exactly matching this schema: { "checkpoints": ["ID1", "ID2"] }.
-5. For genuinely benign code, you MUST return { "checkpoints": [] } to save costs. Benign code includes: standard UI components, CSS/styling, basic math, public keys (e.g., Stripe public keys), mock data, or generic boilerplate.
-6. Do not select SEC-SECRET-001 for explicitly public constants, IDs, or mock examples.
-7. ONLY select checkpoints from this exact list:
-"SEC-AUTH-001", "SEC-AUTHZ-001", "SEC-INPUT-001", "SEC-SECRET-001", "SEC-SESSION-001", "SEC-CRYPTO-001", "SEC-CONFIG-001", "SEC-XSS-001", "SEC-FILE-001", "SEC-SUPPLY-001"`;
-
-    try {
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error("Tier-2 LLM timeout")), 3000);
-      });
-
-      const response = await Promise.race([
-        this.provider.generateContent(systemPrompt, `Snippet:\\n\\n${snippet}`, "openai/gpt-4o-mini"),
-        timeoutPromise
-      ]);
-
-      let parsed;
-      try {
-        parsed = JSON.parse(response.text);
-      } catch {
-        return [];
-      }
-
-      if (Array.isArray(parsed)) {
-        return parsed;
-      }
-      return Array.isArray(parsed?.checkpoints) ? parsed.checkpoints : [];
-    } catch {
-      return [];
-    }
   }
 }

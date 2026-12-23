@@ -71,4 +71,7 @@ export interface RoutingDecision {
    * Empty on a fallback, where every checkpoint reviews every file.
    */
   filesByCheckpoint: Record<string, string[]>;
+
+  /** The pasted text holds no code (only comments or blank lines): nothing to check */
+  noCode?: boolean;
 }

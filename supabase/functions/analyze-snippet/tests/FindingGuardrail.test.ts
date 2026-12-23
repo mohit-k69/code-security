@@ -60,6 +60,7 @@ Deno.test("Guardrail: Suppress algorithms: ['HS256'] false critical finding", ()
   // It should be suppressed completely
   assertEquals(guarded.findings.length, 0);
   assertEquals(guarded.verdict, "NOT_VERIFIED");
+  assertEquals(guarded.unconfirmed, true);
 });
 
 Deno.test("Guardrail: Suppress process.env.JWT_SECRET without unsafe fallback (entropy warning)", () => {
@@ -77,6 +78,7 @@ Deno.test("Guardrail: Suppress process.env.JWT_SECRET without unsafe fallback (e
   
   assertEquals(guarded.findings.length, 0);
   assertEquals(guarded.verdict, "NOT_VERIFIED");
+  assertEquals(guarded.unconfirmed, true);
 });
 
 Deno.test("Guardrail: Preserve process.env.JWT_SECRET || 'default-secret' (unsafe fallback)", () => {
@@ -110,6 +112,7 @@ Deno.test("Guardrail: Suppress INPUT-C6 optional schema absence", () => {
   
   assertEquals(guarded.findings.length, 0);
   assertEquals(guarded.verdict, "NOT_VERIFIED");
+  assertEquals(guarded.unconfirmed, true);
 });
 
 Deno.test("Guardrail: Preserve genuine unsafe input/schema behavior", () => {
@@ -175,6 +178,7 @@ Deno.test("Guardrail: Suppress absence of context (WARNING)", () => {
   
   assertEquals(guarded.findings.length, 0);
   assertEquals(guarded.verdict, "NOT_VERIFIED");
+  assertEquals(guarded.unconfirmed, true);
 });
 
 Deno.test("Guardrail: Suppress absence of context (CRITICAL)", () => {
@@ -192,6 +196,7 @@ Deno.test("Guardrail: Suppress absence of context (CRITICAL)", () => {
   
   assertEquals(guarded.findings.length, 0);
   assertEquals(guarded.verdict, "NOT_VERIFIED");
+  assertEquals(guarded.unconfirmed, true);
 });
 
 Deno.test("Guardrail: Preserve concrete CRITICAL vulnerability with evidence in supplied code", () => {
@@ -378,6 +383,7 @@ Deno.test("Guardrail: Suppress false IDOR on partial DB operation with no visibl
   
   assertEquals(guarded.findings.length, 0);
   assertEquals(guarded.verdict, "NOT_VERIFIED");
+  assertEquals(guarded.unconfirmed, true);
 });
 
 Deno.test("Guardrail: Suppress false IDOR with abbreviated evidence but DB operation in full context", () => {
@@ -403,6 +409,7 @@ Deno.test("Guardrail: Suppress false IDOR with abbreviated evidence but DB opera
   
   assertEquals(guarded.findings.length, 0);
   assertEquals(guarded.verdict, "NOT_VERIFIED");
+  assertEquals(guarded.unconfirmed, true);
 });
 
 Deno.test("Guardrail: Preserve bypassAuth query parameter AUTH_BYPASS", () => {
@@ -530,6 +537,7 @@ Deno.test("Guardrail: Suppress JWT_SECURITY on req.headers.authorization reading
   
   assertEquals(guarded.findings.length, 0);
   assertEquals(guarded.verdict, "NOT_VERIFIED");
+  assertEquals(guarded.unconfirmed, true);
 });
 
 Deno.test("Guardrail: Suppress JWT_SECURITY on /admin route declaration by itself", () => {
@@ -553,6 +561,7 @@ Deno.test("Guardrail: Suppress JWT_SECURITY on /admin route declaration by itsel
   
   assertEquals(guarded.findings.length, 0);
   assertEquals(guarded.verdict, "NOT_VERIFIED");
+  assertEquals(guarded.unconfirmed, true);
 });
 
 Deno.test("Guardrail: Refine JWT_SECURITY location from header extraction to jwt.decode trust sink", () => {

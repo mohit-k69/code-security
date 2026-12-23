@@ -26,15 +26,16 @@ export class FindingGuardrail {
     }
 
     // Re-evaluate verdict if findings were dropped
-    let newVerdict = result.verdict;
+    // Every finding of a FAIL was set aside. The model saw a possible problem the guardrail
+    // could not confirm, so the check is undecided (never a pass: the false-alarm patterns
+    // also match some real flaws), and the report says a possible problem was not confirmed.
+    // A rerun would only repeat the same reading of the same code, so none is made.
     if (result.verdict === "FAIL" && filteredFindings.length === 0) {
-      // All findings were dropped by the guardrail.
-      newVerdict = "NOT_VERIFIED";
+      return { ...result, verdict: "NOT_VERIFIED", findings: [], unconfirmed: true };
     }
 
     return {
       ...result,
-      verdict: newVerdict,
       findings: filteredFindings,
     };
   }

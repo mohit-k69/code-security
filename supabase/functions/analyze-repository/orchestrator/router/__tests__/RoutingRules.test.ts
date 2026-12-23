@@ -61,12 +61,14 @@ Deno.test("routing - each check gets only the files that made it run", async () 
   assert(!decision.filesByCheckpoint["SEC-AUTHZ-001"].includes("src/components/Bio.tsx"));
 });
 
-Deno.test("routing - request handlers get access and input checks, pasted routes do not", async () => {
+Deno.test("routing - request handlers get access and input checks; a pasted route no rule matches gets every check", async () => {
   const route = "app.get('/orders', (req, res) => res.json(list));";
   const repo = await checksFor("server/index.js", route);
   assert(repo.includes("SEC-AUTHZ-001") && repo.includes("SEC-INPUT-001"));
+  // Pasted code is never called safe unreviewed: with no rule match, every check runs.
   const paste = await new CheckpointRouter(ALL_IDS).routeFiles([{ path: "snippet-1", content: route }], true);
-  assertEquals(paste.selectedCheckpointIds, []);
+  assert(paste.isFallback);
+  assertEquals(paste.selectedCheckpointIds.length, ALL_IDS.length);
 });
 
 Deno.test("routing - no file matches anything: every check runs (fail-open)", async () => {
@@ -105,7 +107,7 @@ Deno.test("routing - hand-offs: the check a prompt hands a topic to always runs"
     ["src/token.ts", "return jwt.sign({ id: user.id }, 'my-super-secret-signing-key');", "SEC-SECRET-001", "literal JWT secret"],
   ];
   for (const [path, content, owner, name] of cases) {
-    // Pasted routes are routed on what they do (see "request handlers ... pasted routes do not")
+    // Pasted routes are routed on what they do (see "request handlers get access and input checks")
     for (const paste of owner === "SEC-AUTH-001" ? [false] : [false, true]) {
       const selected = await route(path, content, paste);
       assert(selected.includes(owner), `${name} (${paste ? "paste" : "repo"}) should run ${owner}, got ${selected.join(", ")}`);

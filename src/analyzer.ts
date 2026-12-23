@@ -331,12 +331,10 @@ export function analyzeCode(code: string): AnalysisResult {
     total: securityFindings.length,
   };
 
-  // Verdict is STRICTLY driven by security findings:
-  // - Critical/High security vulnerabilities cause FAIL
-  // - Medium security warnings cause NOT_VERIFIED
-  // - Zero security vulnerabilities always yield PASS, regardless of quality/style issues
-  const verdict: 'PASS' | 'FAIL' | 'NOT_VERIFIED' =
-    criticalSecurity > 0 ? 'FAIL' : (warningSecurity > 0 ? 'NOT_VERIFIED' : 'PASS');
+  // Verdict is driven by security findings only: any security problem is a FAIL, whatever
+  // its severity; quality and style notes never change it. The app shows this quick
+  // check's "nothing found" as "couldn't fully check", never as safe (useAnalysis).
+  const verdict: 'PASS' | 'FAIL' | 'NOT_VERIFIED' = securityFindings.length > 0 ? 'FAIL' : 'PASS';
 
   // Vibe Score: starts at 100, deducted per finding severity (primarily security)
   let vibeScore = 100;

@@ -5,7 +5,6 @@ import { type ReviewedItem, fetchUserReviews, saveUserReview, getCachedUserRevie
 import { type ScanQuota, fetchScanQuota, readFunctionError, isDailyLimitError, dailyLimitMessage } from '../lib/scanQuota';
 import { type User } from './useAuth';
 import { trackEvent } from '../lib/posthog';
-import { getFailedChecks, getPasteVerdict } from '../lib/findingsGrouping';
 import { PreflightResult } from '../lib/upload/types';
 import { pastedSnippetFileName } from '../lib/pastedCodeLanguage';
 
@@ -139,19 +138,6 @@ export function useAnalysis(user?: User | null) {
     });
   }, []);
 
-  const getFindingCount = (res: any): number => {
-    if (!res) return 0;
-    if (Array.isArray(res.findings)) return res.findings.length;
-    if (res.findings && typeof res.findings === 'object') {
-      return (
-        (res.findings.critical?.length || 0) +
-        (res.findings.warning?.length || 0) +
-        (res.findings.info?.length || 0)
-      );
-    }
-    return typeof res.totalFindings === 'number' ? res.totalFindings : 0;
-  };
-
   /**
    * Runs a Paste Code or Upload scan on the server. The server enforces the daily
    * limit and saves the scan to history. If the server cannot be reached, the local
@@ -178,10 +164,14 @@ export function useAnalysis(user?: User | null) {
     let reviewId: string | null = null;
     let savedByServer = false;
 
-    const applyPasteVerdict = (res: any) => {
-      if (!res || reviewType !== 'paste') return res;
-      // FAIL if anything was found; PASS only if every check finished.
-      return { ...res, reviewType: 'paste', verdict: getPasteVerdict(getFindingCount(res), getFailedChecks(res)) };
+    // The scanner decides the verdict, with one rule for every kind of scan.
+    const fromServer = (res: any) => (res ? { ...res, reviewType: res.reviewType || reviewType } : res);
+    // The browser's quick pattern check is not a full scan: it can find problems, but it
+    // can't call code safe. Nothing found reads "couldn't fully check".
+    const fromQuickCheck = (res: any) => {
+      if (!res) return res;
+      const found = Array.isArray(res.findings) ? res.findings.filter((f: any) => f?.category === 'security').length : 0;
+      return { ...res, reviewType, quickCheckOnly: true, verdict: found > 0 ? 'FAIL' : 'NOT_VERIFIED' };
     };
 
     try {
@@ -204,14 +194,14 @@ export function useAnalysis(user?: User | null) {
       }
       if (data?.error) throw new Error(data.error);
 
-      finalResult = applyPasteVerdict(data.report);
+      finalResult = fromServer(data.report);
       reviewId = typeof data.reviewId === 'string' ? data.reviewId : null;
       savedByServer = true;
       setAnalysisResult(finalResult);
     } catch (err: any) {
       console.error('Remote analysis failed, falling back to local analyzer:', err);
       try {
-        finalResult = applyPasteVerdict(analyzeCode(localFallbackCode));
+        finalResult = fromQuickCheck(analyzeCode(localFallbackCode));
         setAnalysisResult(finalResult as any);
       } catch (fallbackErr: any) {
         trackEvent('analysis_failed', { review_type: reviewType });

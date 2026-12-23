@@ -4,40 +4,6 @@
 
 import { CheckpointRouter } from "../CheckpointRouter.ts";
 import type { RoutingRule } from "../types.ts";
-import type { ILLMProvider, ProviderResponse } from "../../providers/ILLMProvider.ts";
-
-// ─── Mock ILLMProvider for Tier-2 Classifier ────────────────────
-const mockProvider: ILLMProvider = {
-  name: "mock_provider",
-  async generateContent(systemPrompt: string, userPrompt: string): Promise<ProviderResponse> {
-    if (userPrompt.includes("tier2_file")) {
-      return { text: JSON.stringify({ checkpoints: ["SEC-FILE-001"] }) };
-    }
-    if (userPrompt.includes("tier2_bare_array_full")) {
-      return { text: JSON.stringify(["SEC-AUTHZ-001"]) };
-    }
-    if (userPrompt.includes("tier2_bare_array_empty")) {
-      return { text: JSON.stringify([]) };
-    }
-    if (userPrompt.includes("tier2_empty")) {
-      return { text: JSON.stringify({ checkpoints: [] }) };
-    }
-    if (userPrompt.includes("tier2_invalid")) {
-      return { text: JSON.stringify({ checkpoints: ["SEC-INVALID-999", "SEC-FILE-001"] }) };
-    }
-    if (userPrompt.includes("tier2_malformed")) {
-      return { text: "this is not json" };
-    }
-    if (userPrompt.includes("tier2_timeout")) {
-      await new Promise(resolve => setTimeout(resolve, 3500)); // Will trigger the 3s timeout
-      return { text: JSON.stringify({ checkpoints: ["SEC-FILE-001"] }) };
-    }
-    if (userPrompt.includes("tier2_fail")) {
-      throw new Error("Provider failure");
-    }
-    return { text: JSON.stringify({ checkpoints: [] }) };
-  }
-};
 
 // ─── Test Helpers ───────────────────────────────────────────────
 
@@ -52,6 +18,11 @@ function assert(condition: boolean, message: string) {
     console.log(`  ✅ PASS: ${message}`);
     passed++;
   }
+}
+
+/** Whether a routing rule (not the fail-open fallback) picked this checkpoint. */
+function pickedByRule(decision: { explanation: string[] }, id: string): boolean {
+  return decision.explanation.some(e => e.startsWith("Rule ") && e.includes(id));
 }
 
 // All 10 checkpoint IDs from the registry
@@ -255,7 +226,7 @@ console.log("\n── Test 17: Paste Code with XSS sink ──");
   assert(d3.selectedCheckpointIds.includes("SEC-XSS-001"), "XSS selected for res.send(`<h1>...`)");
   
   const d4 = await router.route(["res.send(\"hello\")"], true);
-  assert(!d4.selectedCheckpointIds.includes("SEC-XSS-001"), "XSS NOT selected for generic res.send(\"hello\")");
+  assert(!pickedByRule(d4, "SEC-XSS-001"), "XSS rule does not fire for generic res.send(\"hello\")");
 }
 
 // ── Test 18: Paste Code with helmet() / CORS / TLS ──
@@ -266,13 +237,13 @@ console.log("\n── Test 18: Paste Code with config ──");
   assert(decision.selectedCheckpointIds.includes("SEC-CONFIG-001"), "Config selected");
 }
 
-// ── Test 19: Plain /health snippet selects no specialized checkpoints ──
-console.log("\n── Test 19: Plain /health snippet (empty fallback) ──");
+// ── Test 19: Plain /health snippet matches no rule, so every check reviews it ──
+console.log("\n── Test 19: Plain /health snippet (fail-open) ──");
 {
   const router = new CheckpointRouter(ALL_IDS);
   const decision = await router.route(["app.get('/health', (req, res) => res.json({status: 'ok'})); app.listen(3000);"], true);
   assert(decision.isFallback, "Is fallback");
-  assert(decision.selectedCheckpointIds.length === 0, "No checkpoints selected");
+  assert(decision.selectedCheckpointIds.length === ALL_IDS.length, "All checkpoints selected: no code is called safe unreviewed");
 }
 
 // ── Test 20: Implicit AuthZ: userService.deleteUser ──
@@ -289,7 +260,8 @@ console.log("\n── Test 21: Generic route without keywords ──");
   const router = new CheckpointRouter(ALL_IDS);
   const decision = await router.route(["app.get('/dashboard', (req, res) => res.json({}));"], true);
   assert(decision.isFallback, "Is fallback");
-  assert(decision.selectedCheckpointIds.length === 0, "No specialized checkpoints selected for generic route");
+  assert(!decision.explanation.some(e => e.startsWith("Rule ")), "No rule matched the generic route");
+  assert(decision.selectedCheckpointIds.length === ALL_IDS.length, "Generic route is reviewed by every check (fail-open)");
 }
 
 // ── Test 22: Comments with security keywords do not trigger routing ──
@@ -298,7 +270,8 @@ console.log("\n── Test 22: Comments do not trigger routing ──");
   const router = new CheckpointRouter(ALL_IDS);
   const decision = await router.route(["// Need to add authorization and jwt and deleteuser here\napp.get('/health', (req, res) => res.send('ok'));"], true);
   assert(decision.isFallback, "Is fallback");
-  assert(decision.selectedCheckpointIds.length === 0, "No specialized checkpoints selected for comments");
+  assert(!decision.explanation.some(e => e.startsWith("Rule ")), "Keywords in comments match no rule");
+  assert(decision.selectedCheckpointIds.length === ALL_IDS.length, "The remaining code is reviewed by every check (fail-open)");
 }
 
 // ── Test 23: Paste Code with command execution ──
@@ -314,51 +287,20 @@ console.log("\n── Test 23: Paste Code with command execution ──");
 }
 
 
-// ── Test 24: Tier-2 Integration (Policy D) ───────────────────────
-console.log("\\n── Test 24: Tier-2 Integration (Policy D) ──");
+// ── Test 24: Pasted code with no rule match, and pasted text with no code ──
+console.log("\n── Test 24: Paste fail-open and comment-only paste ──");
 {
-  const router = new CheckpointRouter(ALL_IDS, undefined, mockProvider);
-  
-  // no Tier-1 match → Tier-2 selects SEC-FILE-001
-  const d1 = await router.route(["tier2_file"], true);
-  assert(d1.selectedCheckpointIds.includes("SEC-FILE-001"), "Tier-2 selects SEC-FILE-001");
-  assert(d1.explanation.some(e => e.includes("Tier-2 Semantic Classifier identified")), "Explanation mentions Tier-2");
+  const router = new CheckpointRouter(ALL_IDS);
+  const d1 = await router.route(["const total = items.reduce((sum, item) => sum + item.price, 0);"], true);
+  assert(d1.isFallback && d1.selectedCheckpointIds.length === ALL_IDS.length, "Code matching no rule runs every check");
+  assert(d1.explanation.some(e => e.includes("fail-open")), "Explanation says fail-open");
 
-  // no Tier-1 match → Tier-2 returns [] → no checkpoints
-  const d2 = await router.route(["tier2_empty"], true);
-  assert(d2.selectedCheckpointIds.length === 0, "Tier-2 returns empty set");
-  assert(d2.isFallback === true, "Fallback true on empty result");
+  const d2 = await router.route(["// TODO: add login here\n/* jwt, password, admin */\n\n"], true);
+  assert(d2.selectedCheckpointIds.length === 0, "Only comments: no check runs");
+  assert(d2.explanation.some(e => e.includes("no code")), "Explanation says there is no code");
 
-  // bare array full
-  const d_bare_full = await router.route(["tier2_bare_array_full"], true);
-  assert(d_bare_full.selectedCheckpointIds.includes("SEC-AUTHZ-001"), "Bare array full works");
-
-  // bare array empty
-  const d_bare_empty = await router.route(["tier2_bare_array_empty"], true);
-  assert(d_bare_empty.selectedCheckpointIds.length === 0, "Bare array empty works");
-
-  // invalid Tier-2 checkpoint IDs are rejected
-  const d3 = await router.route(["tier2_invalid"], true);
-  assert(d3.selectedCheckpointIds.includes("SEC-FILE-001"), "Valid ID accepted");
-  assert(!d3.selectedCheckpointIds.includes("SEC-INVALID-999"), "Invalid ID rejected");
-  assert(d3.selectedCheckpointIds.length === 1, "Only valid ID kept");
-
-  // malformed output → []
-  const d4 = await router.route(["tier2_malformed"], true);
-  assert(d4.selectedCheckpointIds.length === 0, "Malformed JSON returns empty set");
-
-  // provider failure → []
-  const d5 = await router.route(["tier2_fail"], true);
-  assert(d5.selectedCheckpointIds.length === 0, "Provider failure returns empty set");
-
-  // timeout → []
-  const d6 = await router.route(["tier2_timeout"], true);
-  assert(d6.selectedCheckpointIds.length === 0, "Timeout returns empty set safely");
-
-  // Tier-1 match → Tier-2 is not called (we use 'exec' which matches Tier 1)
-  const d7 = await router.route(["exec('tier2_file')"], true); // has tier2_file string but also exec
-  assert(d7.selectedCheckpointIds.includes("SEC-INPUT-001"), "Tier-1 matched");
-  assert(!d7.selectedCheckpointIds.includes("SEC-FILE-001"), "Tier-2 not called");
+  const d3 = await router.route(["exec('ls')"], true);
+  assert(!d3.isFallback && d3.selectedCheckpointIds.includes("SEC-INPUT-001"), "A rule match still picks only its checks");
 }
 // ── Test 25: tc_004 pure JWT helper routes to SEC-SESSION-001 but NOT SEC-AUTH-001 ──
 console.log("\n── Test 25: tc_004 pure JWT helper ──");
@@ -446,7 +388,7 @@ console.log("\n── Test 30: AuthZ NOT selected for generic payment/card terms
 
   for (const snippet of negativeCases) {
     const decision = await router.route([snippet], true);
-    assert(!decision.selectedCheckpointIds.includes("SEC-AUTHZ-001"), `AuthZ NOT selected for generic snippet: ${snippet}`);
+    assert(!pickedByRule(decision, "SEC-AUTHZ-001"), `AuthZ rule does not fire for generic snippet: ${snippet}`);
   }
 }
 

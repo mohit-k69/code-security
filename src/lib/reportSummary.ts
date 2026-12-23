@@ -194,7 +194,14 @@ export const PLAIN_ISSUES: Record<ImpactKey, PlainIssue> = {
 
 export type Tier = 'now' | 'soon' | 'look';
 export type ScanKind = 'pr' | 'project' | 'upload' | 'paste';
-export type ReportStatus = 'fail' | 'pass' | 'unverified';
+/** 'nothing': the scan held no code to check (docs only, comments only, .env without secrets). */
+export type ReportStatus = 'fail' | 'pass' | 'unverified' | 'nothing';
+
+/** What the scan could not cover, in plain words: a few short bullets and one next step. */
+export interface LimitsView {
+  items: string[];
+  next: string | null;
+}
 
 export const TIER_LABEL: Record<Tier, string> = { now: 'Fix now', soon: 'Fix soon', look: 'Worth a look' };
 
@@ -282,6 +289,8 @@ export interface ReportModel {
   failedChecks: FailedCheck[];
   /** A line on what this scan could not see (pasted code). */
   caveat: string | null;
+  /** What the scan could not cover and what to do about it; null when it covered everything. */
+  limits: LimitsView | null;
   fileLink?: ReportContext['fileLink'];
 }
 
@@ -667,11 +676,84 @@ export function buildSingleFixPrompt(issue: ReportIssue, kind: ScanKind): string
 
 // ─── Verdict ─────────────────────────────────────────────────────────────────
 
+/** The scan's own account of what it could not cover (report.limits), checked for shape. */
+interface ScanLimits {
+  unseen: string[];
+  unconfirmed: boolean;
+  unreadFiles: { count: number; types: string[]; examples: string[] } | null;
+  notCheckedFiles: { count: number; checked: number } | null;
+  nothingToCheck: 'no_code' | 'env_no_secrets' | null;
+  /** Only the browser's quick check ran: the full scan couldn't be reached. */
+  quickCheckOnly: boolean;
+}
+
+function readLimits(report: any): ScanLimits {
+  const l = report?.limits && typeof report.limits === 'object' ? report.limits : {};
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : []);
+  const count = (v: unknown) => (typeof v === 'number' && v > 0 ? Math.floor(v) : 0);
+  const unread = l.unreadFiles && count(l.unreadFiles.count)
+    ? { count: count(l.unreadFiles.count), types: strings(l.unreadFiles.types), examples: strings(l.unreadFiles.examples) }
+    : null;
+  const notChecked = l.notCheckedFiles && count(l.notCheckedFiles.count)
+    ? { count: count(l.notCheckedFiles.count), checked: count(l.notCheckedFiles.checked) }
+    : null;
+  return {
+    unseen: strings(l.unseen).slice(0, 3),
+    unconfirmed: l.unconfirmed === true,
+    unreadFiles: unread,
+    notCheckedFiles: notChecked,
+    nothingToCheck: l.nothingToCheck === 'no_code' || l.nothingToCheck === 'env_no_secrets' ? l.nothingToCheck : null,
+    quickCheckOnly: report?.quickCheckOnly === true,
+  };
+}
+
+const files = (n: number) => (n === 1 ? '1 file' : `${n} files`);
+
+/** One short bullet per thing the scan couldn't cover, then one next step. Never names a check. */
+function buildLimitsView(limits: ScanLimits, kind: ScanKind): LimitsView | null {
+  const items: string[] = [];
+  let next: string | null = null;
+  const nextIfNone = (text: string) => { if (!next) next = text; };
+
+  if (limits.quickCheckOnly) {
+    items.push("Only a quick check ran in your browser: the full scan couldn't be reached.");
+    nextIfNone('Scan again for the full check.');
+  }
+  if (limits.unconfirmed) {
+    items.push("A possible problem was flagged, but we couldn't confirm it from this code.");
+  }
+  if (limits.unseen.length) {
+    items.push(`This depends on code that wasn't included: ${limits.unseen.join('; ')}.`);
+    nextIfNone(kind === 'paste' ? 'Paste that code together with this code, then scan again.'
+      : kind === 'upload' ? 'Add those files to your upload, then scan again.'
+      : kind === 'pr' ? "That code is outside this PR. Scan the whole project to include it."
+      : 'Check that part yourself: it isn\'t in the code this scan read.');
+  }
+  if (limits.unconfirmed) nextIfNone('Scan again. If this stays, ask someone to look over the code.');
+  if (limits.unreadFiles) {
+    const { count, types, examples } = limits.unreadFiles;
+    const which = types.length ? ` (${types.join(', ')})` : '';
+    const like = examples.length ? `, like ${examples[0]}` : '';
+    items.push(`${files(count)} in a language we can't read yet${which}${like}.`);
+    nextIfNone(`Have ${count === 1 ? 'that file' : 'those files'} checked separately: we can't call them safe.`);
+  }
+  if (limits.notCheckedFiles) {
+    const { count, checked } = limits.notCheckedFiles;
+    items.push(kind === 'pr'
+      ? `${files(count)} in this PR weren't checked: the PR is bigger than one scan can read.`
+      : `${files(count)} weren't checked: one scan reads ${checked ? `${checked} files, ` : ''}riskiest first.`);
+    nextIfNone(kind === 'pr' ? 'Split it into smaller PRs so every file gets checked.'
+      : 'Scan your pull requests too: each one checks the files it changes.');
+  }
+  return items.length ? { items, next } : null;
+}
+
 function verdictText(
   status: ReportStatus,
   kind: ScanKind,
   issues: ReportIssue[],
-  failedChecks: FailedCheck[]
+  failedChecks: FailedCheck[],
+  limits: ScanLimits,
 ): { badge: string; headline: string } {
   const act = kind === 'pr' ? 'merge' : kind === 'paste' ? 'use this code' : 'ship';
   if (status === 'fail') {
@@ -687,18 +769,44 @@ function verdictText(
         : `${now} ${now === 1 ? 'needs' : 'need'} fixing before you ${act}.`;
     return { badge, headline: `${found} ${next}` };
   }
+  if (status === 'nothing') {
+    if (limits.nothingToCheck === 'env_no_secrets') {
+      return { badge: 'Nothing to check', headline: 'Only settings files (.env) changed, and we found no secret keys in them.' };
+    }
+    const headline = kind === 'pr' ? 'This PR changes no code (only docs, images or other files), so there was nothing to check.'
+      : kind === 'project' ? 'We found no code in this project to check.'
+      : kind === 'paste' ? 'The pasted text has no code in it, only comments or blank lines.'
+      : 'These files have no code in them to check.';
+    return { badge: 'Nothing to check', headline };
+  }
   if (status === 'pass') {
     return {
       badge: kind === 'pr' ? 'Safe to merge' : kind === 'paste' ? 'Looks safe' : 'Safe to ship',
       headline: 'No security problems found.',
     };
   }
+  // Not verified: say why, most pressing reason first. The bullets under the verdict give the rest.
   const badge = "Couldn't fully check";
   if (issues.length) {
     return { badge, headline: `We found ${issues.length === 1 ? '1 possible problem' : `${issues.length} possible problems`} but couldn't confirm ${issues.length === 1 ? 'it' : 'them'}. Scan again to finish.` };
   }
   if (failedChecks.length) {
     return { badge, headline: "Part of the scan couldn't finish. Scan again to complete it." };
+  }
+  if (limits.quickCheckOnly) {
+    return { badge, headline: "Only a quick check ran, so we can't call this safe yet. Scan again for the full check." };
+  }
+  if (limits.unseen.length) {
+    return { badge, headline: 'Whether this is safe depends on code that wasn\'t included.' };
+  }
+  if (limits.unconfirmed) {
+    return { badge, headline: "We spotted a possible problem but couldn't confirm it from this code." };
+  }
+  if (limits.unreadFiles) {
+    return { badge, headline: "Some of your code is in a language we can't read yet, so we can't call it safe." };
+  }
+  if (limits.notCheckedFiles) {
+    return { badge, headline: kind === 'pr' ? 'This PR is too big to check in one scan.' : 'This project is bigger than one scan can read, so part of it wasn\'t checked.' };
   }
   return { badge, headline: "We couldn't confirm this code is safe from what we could see." };
 }
@@ -717,8 +825,11 @@ export function buildReportModel(
   const issues = buildIssues(findings);
   const otherNotes = (findings || []).filter(f => !isSecurity(f));
   const failedChecks = getFailedChecks(report);
-  const status: ReportStatus = verdict === 'FAIL' ? 'fail' : verdict === 'PASS' ? 'pass' : 'unverified';
-  const { badge, headline } = verdictText(status, ctx.kind, issues, failedChecks);
+  const scanLimits = readLimits(report);
+  const status: ReportStatus = verdict === 'FAIL' ? 'fail'
+    : verdict === 'PASS' ? (scanLimits.nothingToCheck && issues.length === 0 ? 'nothing' : 'pass')
+    : 'unverified';
+  const { badge, headline } = verdictText(status, ctx.kind, issues, failedChecks, scanLimits);
   const fix = buildFixPlan(issues, ctx.kind);
 
   return {
@@ -736,9 +847,11 @@ export function buildReportModel(
       ? "Replace your leaked secret key. Fixing the code doesn't stop someone who already copied it."
       : null,
     failedChecks,
-    caveat: ctx.kind === 'paste'
+    // The bullets under the verdict already say what was missing: no second, general line then.
+    caveat: ctx.kind === 'paste' && status !== 'nothing' && !scanLimits.unseen.length
       ? "We only saw this code. Problems that depend on the rest of your app (like login checks) can't be confirmed here."
       : null,
+    limits: status === 'nothing' ? null : buildLimitsView(scanLimits, ctx.kind),
     fileLink: ctx.fileLink,
   };
 }
@@ -778,11 +891,17 @@ export function buildReportMarkdown(model: ReportModel, targetName: string, gene
   lines.push('# Cody security report', '');
   const scope = model.scopeLabel && model.scopeLabel !== targetName ? ` · ${model.scopeLabel}` : '';
   lines.push(`**Scanned:** \`${targetName}\`${scope}${dateStr ? ` · ${dateStr}` : ''}  `);
-  lines.push(`**Verdict:** ${verdictLabel} · ${model.badge}  `);
+  lines.push(model.status === 'nothing' ? `**Verdict:** ${model.badge}  ` : `**Verdict:** ${verdictLabel} · ${model.badge}  `);
   lines.push(`**${model.headline}**`, '');
   if (model.urgent) lines.push(`> **Do this first, yourself:** ${model.urgent}`, '');
   const incomplete = describeFailedChecks(model.failedChecks);
   if (incomplete) lines.push(`> ⚠️ ${incomplete}`, '');
+  if (model.limits) {
+    lines.push("**What we couldn't check**", '');
+    model.limits.items.forEach(item => lines.push(`- ${item}`));
+    if (model.limits.next) lines.push('', `**Next:** ${model.limits.next}`);
+    lines.push('');
+  }
   if (model.caveat) lines.push(`> ${model.caveat}`, '');
 
   if (model.issues.length) {
@@ -834,6 +953,6 @@ export function buildReportMarkdown(model: ReportModel, targetName: string, gene
     lines.push('');
   }
 
-  lines.push(model.status === 'pass' ? PASS_DISCLAIMER : 'No scan can promise code is 100% safe.', '');
+  if (model.status !== 'nothing') lines.push(model.status === 'pass' ? PASS_DISCLAIMER : 'No scan can promise code is 100% safe.', '');
   return lines.join('\n');
 }

@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { ReviewedItem } from '../../lib/reviewsService';
 import { ScanReport } from '../report/ScanReport';
-import { getFailedChecks, getPasteVerdict } from '../../lib/findingsGrouping';
+import { getReportVerdict } from '../../lib/findingsGrouping';
 import { buildReportModel, getScanKind, makeGithubFileLink } from '../../lib/reportSummary';
 
 interface HistoricalReportViewProps {
@@ -107,19 +107,8 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
     report?.reviewType === 'paste' ||
     report?.repository?.name === 'paste_snippet';
 
-  // Compute effective verdict
-  let effectiveVerdict: 'PASS' | 'FAIL' | 'NOT_VERIFIED' | string = review.verdict || report?.verdict || 'PASS';
-  // Checks that errored: their part of the review is missing, so "nothing found" is not a pass.
-  const failedChecks = getFailedChecks(report);
-  if (isPasteReview) {
-    effectiveVerdict = getPasteVerdict(totalFindings, failedChecks);
-  } else if (review.verdict) {
-    effectiveVerdict = review.verdict;
-  } else if (report?.verdict) {
-    effectiveVerdict = report.verdict;
-  } else {
-    effectiveVerdict = totalFindings === 0 ? 'PASS' : 'FAIL';
-  }
+  // The verdict saved with the scan, decided by the scanner's one rule for every kind of scan.
+  const effectiveVerdict = getReportVerdict(review.verdict ? { ...report, verdict: report?.verdict ?? review.verdict } : report, totalFindings);
 
   // Effective PR number and commit SHA
   const prNumber = review.pr ?? report?.pr ?? report?.prNumber ?? report?.repository?.prNumber ?? null;
@@ -256,7 +245,7 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
   const normalizedVerdict: 'PASS' | 'FAIL' | 'NOT_VERIFIED' =
     effectiveVerdict === 'PASS' || effectiveVerdict === 'FAIL' ? effectiveVerdict : 'NOT_VERIFIED';
   const reportModel = buildReportModel(report, allFindings, normalizedVerdict, {
-    kind: isPasteReview ? 'paste' : getScanKind(report, reviewType),
+    kind: getScanKind(report, reviewType),
     // The summary bar above already names the PR or file.
     scopeLabel: null,
     fileLink: reviewType === 'github' ? makeGithubFileLink(repoOwner, repoName, commitSha) : undefined,

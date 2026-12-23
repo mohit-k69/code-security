@@ -298,4 +298,87 @@ test('the download names pasted code once', () => {
   assert(md.includes('**Scanned:** `Pasted code` · ') && !md.includes('Pasted code · Pasted code'), md.split('\n')[2]);
 });
 
+test('"can\'t tell" says why, with one next step, and never names a check', () => {
+  const nv = (limits: any, kind: any = 'paste', extra: any = {}) =>
+    buildReportModel({ limits, ...extra }, [], 'NOT_VERIFIED', { kind });
+
+  const unseen = nv({ unseen: ['requireAdmin() imported from ./middleware/auth'] });
+  assert.strictEqual(unseen.headline, "Whether this is safe depends on code that wasn't included.");
+  assert.deepStrictEqual(unseen.limits!.items, ["This depends on code that wasn't included: requireAdmin() imported from ./middleware/auth."]);
+  assert.strictEqual(unseen.limits!.next, 'Paste that code together with this code, then scan again.');
+  assert.strictEqual(unseen.caveat, null, 'the bullets already say what was missing');
+  assert.strictEqual(nv({ unseen: ['x()'] }, 'upload').limits!.next, 'Add those files to your upload, then scan again.');
+  assert(/whole project/.test(nv({ unseen: ['x()'] }, 'pr').limits!.next!));
+
+  const unconfirmed = nv({ unconfirmed: true });
+  assert.strictEqual(unconfirmed.headline, "We spotted a possible problem but couldn't confirm it from this code.");
+  assert.deepStrictEqual(unconfirmed.limits!.items, ["A possible problem was flagged, but we couldn't confirm it from this code."]);
+  assert.strictEqual(unconfirmed.limits!.next, 'Scan again. If this stays, ask someone to look over the code.');
+  // With unseen code too, its next step (include that code) comes first
+  assert(/Paste that code/.test(nv({ unconfirmed: true, unseen: ['x()'] }).limits!.next!));
+
+  const unread = nv({ unreadFiles: { count: 2, types: ['.kt', '.swift'], examples: ['app/Main.kt', 'ios/App.swift'] } }, 'project');
+  assert.strictEqual(unread.headline, "Some of your code is in a language we can't read yet, so we can't call it safe.");
+  assert.deepStrictEqual(unread.limits!.items, ["2 files in a language we can't read yet (.kt, .swift), like app/Main.kt."]);
+
+  const capped = nv({ notCheckedFiles: { count: 40, checked: 100 } }, 'project');
+  assert(/bigger than one scan can read/.test(capped.headline), capped.headline);
+  assert.deepStrictEqual(capped.limits!.items, ["40 files weren't checked: one scan reads 100 files, riskiest first."]);
+  assert(/PR is bigger/.test(nv({ notCheckedFiles: { count: 3, checked: 9 } }, 'pr').limits!.items[0]));
+
+  // Several reasons: one bullet each, the first reason's next step
+  const both = nv({ unseen: ['x()'], unreadFiles: { count: 1, types: ['.rs'], examples: ['main.rs'] } });
+  assert.strictEqual(both.limits!.items.length, 2);
+  assert(/Paste that code/.test(both.limits!.next!));
+
+  // A failed part of the scan keeps its own headline and note
+  const partial = nv({ unseen: ['x()'] }, 'project', { checkpoints: [{ checkpointName: 'Sessions', status: 'error' }] });
+  assert.strictEqual(partial.headline, "Part of the scan couldn't finish. Scan again to complete it.");
+
+  // Old reports without limits keep the general line
+  assert.strictEqual(nv(undefined).headline, "We couldn't confirm this code is safe from what we could see.");
+  assert.strictEqual(nv(undefined).limits, null);
+
+  // A finding with skipped code: FAIL, and the bullets still say what wasn't read
+  const fail = buildReportModel({ limits: { unreadFiles: { count: 1, types: ['.kt'], examples: ['a.kt'] } } }, [idor], 'FAIL', { kind: 'project' });
+  assert.strictEqual(fail.status, 'fail');
+  assert.strictEqual(fail.limits!.items.length, 1);
+
+  const leaks = /Secrets|Authentication|Sessions|SEC-|\b[0-9]+ (of [0-9]+ )?checks?\b|What we checked/;
+  for (const model of [unseen, unconfirmed, unread, capped, both, partial]) {
+    const shown = JSON.stringify({ ...model, failedChecks: undefined, issues: undefined }) + buildReportMarkdown(model, 'acme/shop');
+    assert(!leaks.test(shown), `check names or counts leaked: ${shown.match(leaks)?.[0]}`);
+  }
+  const md = buildReportMarkdown(unread, 'acme/shop');
+  assert(md.includes("**What we couldn't check**") && md.includes("- 2 files in a language we can't read yet"), md);
+  assert(md.includes('**Next:** Have those files checked separately'), md);
+});
+
+test('"nothing to check" is its own outcome, neither safe nor unsafe', () => {
+  const nothing = (kind: any, why: any = 'no_code') => buildReportModel({ limits: { nothingToCheck: why } }, [], 'PASS', { kind });
+  const pr = nothing('pr');
+  assert.strictEqual(pr.status, 'nothing');
+  assert.strictEqual(pr.badge, 'Nothing to check');
+  assert.strictEqual(pr.headline, 'This PR changes no code (only docs, images or other files), so there was nothing to check.');
+  assert.strictEqual(pr.limits, null);
+  assert.strictEqual(nothing('pr', 'env_no_secrets').headline, 'Only settings files (.env) changed, and we found no secret keys in them.');
+  assert.strictEqual(nothing('paste').headline, 'The pasted text has no code in it, only comments or blank lines.');
+  assert.strictEqual(nothing('paste').caveat, null);
+  const md = buildReportMarkdown(pr, 'acme/shop');
+  assert(md.includes('**Verdict:** Nothing to check') && !md.includes('PASS'), md);
+  assert(!md.includes('100% safe'), 'no safety disclaimer for a scan with nothing in it');
+  // A finding always wins: never "nothing to check" with a problem in it
+  assert.strictEqual(buildReportModel({ limits: { nothingToCheck: 'env_no_secrets' } }, [secret], 'FAIL', { kind: 'pr' }).status, 'fail');
+});
+
+test("the browser's quick check never calls code safe", () => {
+  const quick = buildReportModel({ quickCheckOnly: true }, [], 'NOT_VERIFIED', { kind: 'paste' });
+  assert.strictEqual(quick.badge, "Couldn't fully check");
+  assert.strictEqual(quick.headline, "Only a quick check ran, so we can't call this safe yet. Scan again for the full check.");
+  assert(/full scan couldn't be reached/.test(quick.limits!.items[0]));
+  const found = buildReportModel({ quickCheckOnly: true }, [xss], 'FAIL', { kind: 'paste' });
+  assert.strictEqual(found.status, 'fail');
+  assert(found.limits && /quick check/.test(found.limits.items[0]), 'a problem found by the quick check still says only a quick check ran');
+});
+
 console.log(`\n  ${passed} report summary tests passed\n`);

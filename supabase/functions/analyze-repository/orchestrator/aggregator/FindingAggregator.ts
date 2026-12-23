@@ -122,10 +122,13 @@ export class FindingAggregator {
         // reporting two findings did so on purpose, so those stay separate.
         const fromDifferentCheckers = cluster.every(c => c.parentResult.checkpointId !== item.parentResult.checkpointId);
         const sameProblemFromTwoCheckers = sharesSpecificCwe && lineDiff <= 2 && fromDifferentCheckers;
-        // Two checkers flagging the same line and quoting the same code are describing one problem,
-        // even when they file it under different CWE ids (jwt.decode with no signature check came
-        // back once as CWE-269 from the permissions check and once as CWE-347 from the JWT check).
-        const sameLineFromTwoCheckers = isSameLine && hasIdenticalSnippet && fromDifferentCheckers;
+        // Two checkers quoting the same code on the same line, where one files it under a catch-all
+        // class, are describing one problem even under different CWE ids (jwt.decode with no
+        // signature check came back as BUSINESS_LOGIC_FLAW CWE-269 and as JWT_SECURITY CWE-347).
+        // Two precise classes on one line are two problems (a hard-coded key inside jwt.sign is
+        // SECRET_EXPOSURE and JWT_SECURITY), so those stay apart.
+        const oneIsCatchAll = CATCH_ALL_CLASSES.has(f1.vulnerabilityClass) || CATCH_ALL_CLASSES.has(f2.vulnerabilityClass);
+        const sameLineFromTwoCheckers = isSameLine && hasIdenticalSnippet && fromDifferentCheckers && oneIsCatchAll;
 
         // 1. SECRET_EXPOSURE specific deduplication
         if (f1.vulnerabilityClass === "SECRET_EXPOSURE" && f2.vulnerabilityClass === "SECRET_EXPOSURE") {

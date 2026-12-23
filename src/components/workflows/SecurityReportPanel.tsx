@@ -21,8 +21,7 @@ import {
   getImpactSectionTitle,
   getCategoryBadge,
   getFindingDisplayTitle,
-  getFailedChecks,
-  getPasteVerdict,
+  getReportVerdict,
 } from '../../lib/findingsGrouping';
 
 export {
@@ -176,33 +175,11 @@ export function SecurityReportPanel({
   const securityFindings = allFindings.filter(f => f.category === 'security');
   const securityCount = securityFindings.length;
 
-  const isPasteReview =
-    workflow === 'paste' ||
-    report?.reviewType === 'paste' ||
-    report?.repository?.name === 'paste_snippet';
+  // The scanner's verdict, decided by one rule for every kind of scan.
+  const effectiveVerdict = getReportVerdict(report, securityCount);
 
-  // Security-Driven Verdict:
-  // Verdict is based strictly on security findings:
-  // - Critical/High security vulnerabilities cause FAIL
-  // - 0 security findings always yield PASS (even if quality/style findings exist)
-  let effectiveVerdict: 'PASS' | 'FAIL' | 'NOT_VERIFIED' = 'PASS';
-  if (report.verdict) {
-    effectiveVerdict = report.verdict;
-  } else if (securityCount > 0) {
-    effectiveVerdict = securityFindings.some(f => f._severityLabel === 'HIGH') ? 'FAIL' : 'NOT_VERIFIED';
-  } else {
-    effectiveVerdict = 'PASS';
-  }
-
-  // Checks that errored: their part of the review is missing, so "nothing found" is not a pass.
-  const failedChecks = getFailedChecks(report);
-
-  // Paste review: FAIL if anything was found, PASS only if every check finished
-  if (isPasteReview) {
-    effectiveVerdict = getPasteVerdict(securityCount, failedChecks);
-  }
-
-  const scanKind = isPasteReview ? 'paste' : getScanKind(report, workflow);
+  // Pasted code, uploads, PRs and whole projects each get their own wording.
+  const scanKind = getScanKind(report, workflow);
   const model = buildReportModel(report, allFindings, effectiveVerdict, {
     kind: scanKind,
     scopeLabel: getScopeLabel(report, scanKind),

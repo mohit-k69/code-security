@@ -344,12 +344,68 @@ console.log("\n── Test 18: Paste Code — UNKNOWN + NOT_VERIFIED -> NOT_VERI
   assert(report.verdict === "NOT_VERIFIED", "Paste Code: UNKNOWN applicability with NOT_VERIFIED -> NOT_VERIFIED");
 }
 
-// ── Test 19: Paste Code — 0 Checkpoints -> PASS ──
-console.log("\n── Test 19: Paste Code — 0 Checkpoints -> PASS ──");
+// ── Test 19: Paste Code — 0 Checkpoints: never safe unreviewed ──
+console.log("\n── Test 19: Paste Code — 0 checkpoints ──");
 {
   const PASTE_CTX = { ...MOCK_REPO_CTX, commitSha: "local", name: "paste_snippet" };
   const report = generator.generate([], [], 10, PASTE_CTX);
-  assert(report.verdict === "PASS", "Paste Code: 0 checkpoints + 0 findings -> PASS");
+  assert(report.verdict === "NOT_VERIFIED", "Paste Code: nothing reviewed is not a pass");
+  const empty = generator.generate([], [], 10, PASTE_CTX, { nothingToCheck: "no_code" });
+  assert(empty.verdict === "PASS" && empty.limits?.nothingToCheck === "no_code", "Paste Code: no code at all -> nothing to check");
+}
+
+// ── Test 20: One rule for every kind of scan ──
+console.log("\n── Test 20: One rule for every kind of scan ──");
+{
+  const PASTE_CTX = { ...MOCK_REPO_CTX, commitSha: "local", name: "paste_snippet" };
+  for (const ctx of [MOCK_REPO_CTX, PASTE_CTX]) {
+    const kind = ctx === PASTE_CTX ? "paste" : "repo";
+    // A check that doesn't apply to this code never holds the verdict back
+    const na = [makeResult("CP1", "Auth", "PASS", 0.9, 0), makeResult("CP2", "Files", "NOT_VERIFIED", 0.5, 0, "completed", undefined, "NOT_APPLICABLE")];
+    assert(generator.generate(na, [], 10, ctx).verdict === "PASS", `${kind}: NOT_APPLICABLE + NOT_VERIFIED does not block PASS`);
+    // A check that applies and can't decide does
+    const undecided = [makeResult("CP1", "Auth", "PASS", 0.9, 0), makeResult("CP2", "Files", "NOT_VERIFIED", 0.5, 0, "completed", undefined, "APPLICABLE")];
+    assert(generator.generate(undecided, [], 10, ctx).verdict === "NOT_VERIFIED", `${kind}: APPLICABLE + NOT_VERIFIED -> NOT_VERIFIED`);
+    // A check that errored does
+    const errored = [makeResult("CP1", "Auth", "PASS", 0.9, 0), makeResult("CP2", "Files", "NOT_VERIFIED", 0, 0, "error", "Timeout")];
+    assert(generator.generate(errored, [], 10, ctx).verdict === "NOT_VERIFIED", `${kind}: an errored check -> NOT_VERIFIED`);
+    // Skipped code turns a pass into NOT_VERIFIED, and says so
+    const clean = [makeResult("CP1", "Auth", "PASS", 0.9, 0)];
+    const unread = generator.generate(clean, [], 10, ctx, { unreadFiles: { count: 2, types: [".kt"], examples: ["app/Main.kt"] } });
+    assert(unread.verdict === "NOT_VERIFIED" && unread.limits?.unreadFiles?.count === 2, `${kind}: unread code -> NOT_VERIFIED`);
+    const capped = generator.generate(clean, [], 10, ctx, { notCheckedFiles: { count: 40, checked: 100 } });
+    assert(capped.verdict === "NOT_VERIFIED" && capped.limits?.notCheckedFiles?.count === 40, `${kind}: files past the limit -> NOT_VERIFIED`);
+    assert(generator.generate(clean, [], 10, ctx).limits === undefined, `${kind}: a full scan has no limits`);
+  }
+  // A check that answered FAIL keeps the scan FAIL even without details
+  assert(generator.generate([makeResult("CP1", "Auth", "FAIL", 0.9, 0)], [], 10, MOCK_REPO_CTX).verdict === "FAIL", "FAIL without findings stays FAIL");
+  // "Nothing to check" never hides skipped code or an AI check that ran
+  assert(generator.generate([], [], 10, MOCK_REPO_CTX, { nothingToCheck: "no_code", unreadFiles: { count: 1, types: [".rs"], examples: ["main.rs"] } }).verdict === "NOT_VERIFIED", "unread code is not nothing to check");
+  const ran = generator.generate([makeResult("CP1", "Auth", "PASS", 0.9, 0)], [], 10, MOCK_REPO_CTX, { nothingToCheck: "env_no_secrets" });
+  assert(ran.limits?.nothingToCheck === undefined, "a scan where a check ran is not nothing to check");
+}
+
+// ── Test 21: The unseen code behind a "can't tell" ──
+console.log("\n── Test 21: Unseen code behind a can't tell ──");
+{
+  const undecided = makeResult("CP2", "Authorization", "NOT_VERIFIED", 0.5, 0, "completed", undefined, "APPLICABLE");
+  undecided.missingContext = [
+    "requireAdmin() imported from ./middleware/auth",
+    "the Authorization check's criterion AUTHZ-C2",
+    "SEC-AUTHZ-001 context",
+    "requireAdmin() imported from ./middleware/auth.",
+  ];
+  const report = generator.generate([undecided], [], 10, MOCK_REPO_CTX);
+  assert(report.verdict === "NOT_VERIFIED", "undecided -> NOT_VERIFIED");
+  assert(JSON.stringify(report.limits?.unseen) === JSON.stringify(["requireAdmin() imported from ./middleware/auth"]),
+    `unseen code is kept once and text naming the review is dropped: ${JSON.stringify(report.limits?.unseen)}`);
+  // A check that doesn't apply contributes no unseen code
+  const na = makeResult("CP3", "Files", "NOT_VERIFIED", 0.5, 0, "completed", undefined, "NOT_APPLICABLE");
+  na.missingContext = ["uploadHandler() in ./upload"];
+  assert(generator.generate([na], [], 10, MOCK_REPO_CTX).limits === undefined, "NOT_APPLICABLE adds nothing");
+  // A possible problem set aside for resting on unseen code is reported as such
+  const unconfirmed = { ...makeResult("CP4", "Access", "NOT_VERIFIED", 0.5, 0, "completed", undefined, "APPLICABLE"), unconfirmed: true };
+  assert(generator.generate([unconfirmed], [], 10, MOCK_REPO_CTX).limits?.unconfirmed === true, "unconfirmed is carried to the report");
 }
 
 // ─── Summary ────────────────────────────────────────────────────

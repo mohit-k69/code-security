@@ -1,7 +1,7 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { handleRequest } from "../index.ts";
 
-Deno.test("analyze-snippet - Empty input returns NOT_VERIFIED", async () => {
+Deno.test("analyze-snippet - Empty input: nothing to check", async () => {
   Deno.env.set('NODE_ENV', 'test');
   
   const req = new Request("http://localhost/analyze-snippet", {
@@ -17,11 +17,12 @@ Deno.test("analyze-snippet - Empty input returns NOT_VERIFIED", async () => {
   assertEquals(res.status, 200);
   
   const body = await res.json();
-  assertEquals(body.report.verdict, "NOT_VERIFIED");
+  assertEquals(body.report.verdict, "PASS");
+  assertEquals(body.report.limits.nothingToCheck, "no_code");
   assertEquals(body.report.repository.name, "paste_snippet");
 });
 
-Deno.test("analyze-snippet - Unsupported file type returns NOT_VERIFIED", async () => {
+Deno.test("analyze-snippet - A file with no code in it: nothing to check", async () => {
   Deno.env.set('NODE_ENV', 'test');
   
   const req = new Request("http://localhost/analyze-snippet", {
@@ -39,7 +40,23 @@ Deno.test("analyze-snippet - Unsupported file type returns NOT_VERIFIED", async 
   assertEquals(res.status, 200);
   
   const body = await res.json();
+  assertEquals(body.report.verdict, "PASS");
+  assertEquals(body.report.limits.nothingToCheck, "no_code");
+});
+
+Deno.test("analyze-snippet - Code in a language the checks can't read: NOT_VERIFIED, and says so", async () => {
+  Deno.env.set('NODE_ENV', 'test');
+  const req = new Request("http://localhost/analyze-snippet", {
+    method: "POST",
+    headers: { "Authorization": "Bearer test-token", "Content-Type": "application/json" },
+    body: JSON.stringify({ reviewType: "upload", files: [{ name: "app/Main.kt", content: "fun main() {}" }] })
+  });
+  const res = await handleRequest(req);
+  assertEquals(res.status, 200);
+  const body = await res.json();
   assertEquals(body.report.verdict, "NOT_VERIFIED");
+  assertEquals(body.report.limits.unreadFiles.count, 1);
+  assertEquals(body.report.limits.unreadFiles.types, [".kt"]);
 });
 
 Deno.test("analyze-snippet - Missing OPENROUTER_API_KEY returns HTTP 500 error", async () => {
@@ -64,7 +81,7 @@ Deno.test("analyze-snippet - Missing OPENROUTER_API_KEY returns HTTP 500 error",
   assertEquals(body.error, "Missing OPENROUTER_API_KEY");
 });
 
-Deno.test("analyze-snippet - Valid source code without security triggers returns PASS via real router", async () => {
+Deno.test("analyze-snippet - Comments only: nothing to check, no AI call", async () => {
   Deno.env.set('NODE_ENV', 'test');
   Deno.env.set('OPENROUTER_API_KEY', 'test-key');
   Deno.env.set('LLM_MODEL', 'test-model');
@@ -76,7 +93,7 @@ Deno.test("analyze-snippet - Valid source code without security triggers returns
       "Content-Type": "application/json"
     },
     body: JSON.stringify({
-      files: [{ name: "app.ts", content: "console.log('hello');" }]
+      files: [{ name: "app.ts", content: "// TODO: say hello" }]
     })
   });
 
@@ -100,7 +117,9 @@ Deno.test("analyze-snippet - Secret-containing input returns FAIL via determinis
       "Content-Type": "application/json"
     },
     body: JSON.stringify({
-      files: [{ name: "auth.ts", content: "const AWS_KEY = 'AKIAIOSFODNN7EXAMPLE';" }]
+      // A real-looking key (AWS's documented ...EXAMPLE key is made up, so it is not reported).
+      // Built from parts so the repository holds no key-shaped literal.
+      files: [{ name: "auth.ts", content: `const AWS_KEY = '${["AKIA", "R7QZN2XW", "K5PLM8TD"].join("")}';` }]
     })
   });
 
@@ -122,7 +141,7 @@ Deno.test("analyze-snippet - Missing STANDARD_MODEL falls back to LLM_MODEL", as
   const req1 = new Request("http://localhost/analyze-snippet", {
     method: "POST",
     headers: { "Authorization": "Bearer test-token", "Content-Type": "application/json" },
-    body: JSON.stringify({ files: [{ name: "test.js", content: "const a = 1;" }] })
+    body: JSON.stringify({ files: [{ name: "test.js", content: "// const a = 1;" }] })
   });
   
   const res1 = await handleRequest(req1);
@@ -134,7 +153,7 @@ Deno.test("analyze-snippet - Missing STANDARD_MODEL falls back to LLM_MODEL", as
   const req2 = new Request("http://localhost/analyze-snippet", {
     method: "POST",
     headers: { "Authorization": "Bearer test-token", "Content-Type": "application/json" },
-    body: JSON.stringify({ files: [{ name: "test.js", content: "const a = 1;" }] })
+    body: JSON.stringify({ files: [{ name: "test.js", content: "// const a = 1;" }] })
   });
   
   const res2 = await handleRequest(req2);

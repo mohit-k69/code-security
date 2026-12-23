@@ -20,7 +20,7 @@ import type { ILLMProvider, TokenUsage } from "./providers/ILLMProvider.ts";
 import { writeImpactSummary } from "../services/ImpactSummary.ts";
 import type { CheckpointResult } from "../services/CheckpointRunner.ts";
 import type { RegisteredCheckpoint } from "./registry/types.ts";
-import type { SecurityReport, RepositoryContext } from "./report/types.ts";
+import type { SecurityReport, RepositoryContext, ScanScope } from "./report/types.ts";
 import type { RoutingRule, RoutingDecision } from "./router/types.ts";
 
 import { CheckpointRunner } from "../services/CheckpointRunner.ts";
@@ -64,6 +64,8 @@ export interface ReviewOptions {
    * reported. Used when a PR changed .env files and no code.
    */
   deterministicOnly?: boolean;
+  /** What the scan left out (unreadable or over-limit code, nothing to check), for the report */
+  scope?: ScanScope;
 }
 
 export interface ReviewExecutionResult {
@@ -105,7 +107,7 @@ export class ReviewOrchestrator {
     const routingFiles = sanitizedPackage.changedFiles
       .map((f) => ({ path: f.path, content: f.deleted ? "" : f.content || "" }));
 
-    const router = new CheckpointRouter(allCheckpointIds, this.routingRules, this.provider);
+    const router = new CheckpointRouter(allCheckpointIds, this.routingRules);
     const routingDecision = await router.routeFiles(routingFiles, isPasteCode);
 
     // 3. Resolve selected checkpoint implementations
@@ -211,7 +213,8 @@ export class ReviewOrchestrator {
       results,
       aggregatedFindings,
       allCheckpoints.length,
-      repositoryContext
+      repositoryContext,
+      routingDecision.noCode ? { ...options.scope, nothingToCheck: "no_code" } : (options.scope ?? {}),
     );
 
     // 7b. "What this means for you": one short call that only reads the findings.

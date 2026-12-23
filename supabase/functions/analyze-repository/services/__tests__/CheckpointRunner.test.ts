@@ -927,3 +927,20 @@ Deno.test("CheckpointRunner - Regression Test: Multi-endpoint file preserves jwt
 
 
 
+
+Deno.test("CheckpointRunner - a \"can't tell\" names the unseen code; other answers carry none", async () => {
+  const answer = (verdict: string, applicability: string, missingContext: unknown) => JSON.stringify({
+    verdict, applicability, confidence: 0.7, summary: "s", findings: [], missingContext,
+  });
+  const run = async (text: string) => await new CheckpointRunner(new MockProvider(text)).run(mockContext, "framework", mockSpec);
+
+  const undecided = await run(answer("NOT_VERIFIED", "APPLICABLE", [" requireAdmin() imported from ./middleware/auth ", "", 42, "a", "b", "c", "d"]));
+  assertEquals(undecided.verdict, "NOT_VERIFIED");
+  assertEquals(undecided.missingContext, ["requireAdmin() imported from ./middleware/auth", "a", "b", "c"], "trimmed, strings only, at most 4");
+
+  assertEquals((await run(answer("PASS", "APPLICABLE", ["x()"]))).missingContext, undefined, "PASS carries none");
+  assertEquals((await run(answer("NOT_VERIFIED", "NOT_APPLICABLE", ["x()"]))).missingContext, undefined, "NOT_APPLICABLE carries none");
+  const malformed = await run(answer("NOT_VERIFIED", "APPLICABLE", "requireAdmin()"));
+  assertEquals(malformed.status, "completed", "a malformed list is ignored, never an error");
+  assertEquals(malformed.missingContext, undefined);
+});

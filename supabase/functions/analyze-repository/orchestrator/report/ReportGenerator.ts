@@ -15,7 +15,29 @@ import type {
   ReportFinding,
   FindingsBySeverity,
   CoverageSummary,
+  ReportLimits,
+  ScanScope,
 } from "./types.ts";
+
+/** Text that names the review itself (checks, ids, the model): never shown to the user. */
+const REVEALS_REVIEW = /\b(?:checkpoints?|checkers?|criteri(?:on|a)|scanners?|SEC-[A-Z]+-\d+|[A-Z]{2,}-C\d+|CWE-?\d+|OWASP|prompt|LLM|(?:this|the|a|another) (?:security )?(?:check|review))\b/i;
+/** A review's own name, such as "Session & JWT Review". */
+const REVIEW_NAME = /\b[A-Z][a-zA-Z]+(?: (?:&|and) [A-Z][a-zA-Z]+)? Review\b/;
+
+/** The model's notes on unseen code, cleaned for the screen: short, plain, never naming a check. */
+export function cleanMissingContext(items: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of items) {
+    const text = raw.replace(/\s+/g, " ").trim().replace(/[.;,]$/, "");
+    if (text.length < 4 || text.length > 160 || REVEALS_REVIEW.test(text) || REVIEW_NAME.test(text)) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(text);
+  }
+  return out.slice(0, 4);
+}
 
 export class ReportGenerator {
 
@@ -33,11 +55,13 @@ export class ReportGenerator {
     findings: AggregatedFinding[],
     totalRegisteredCheckpoints: number,
     repositoryContext: RepositoryContext,
+    scope: ScanScope = {},
   ): SecurityReport {
     const checkpoints = this.buildCheckpointSummaries(results);
     const groupedFindings = this.groupFindingsBySeverity(findings);
     const coverage = this.buildCoverageSummary(results, totalRegisteredCheckpoints);
-    const verdict = this.computeOverallVerdict(results, findings, repositoryContext);
+    const limits = this.buildLimits(results, findings, scope);
+    const verdict = this.computeOverallVerdict(results, findings, limits);
     const scanId = this.generateScanId(repositoryContext);
 
     return {
@@ -49,62 +73,55 @@ export class ReportGenerator {
       coverage,
       totalFindings: findings.length,
       generatedAt: new Date().toISOString(),
+      ...(limits ? { limits } : {}),
     };
   }
 
   // ─── Private Helpers ────────────────────────────────────────────
 
   /**
-   * Compute the overall repository verdict from individual checkpoint results.
-   *
-   * Rules (deterministic, no scoring):
-   *  1. If ANY checkpoint has verdict "FAIL", the overall verdict is FAIL.
-   *  2. If NO checkpoint failed but ANY is "NOT_VERIFIED", the overall is NOT_VERIFIED.
-   *  3. Otherwise, PASS.
+   * The overall verdict. One rule for every kind of scan (pull request, whole
+   * project, pasted code, uploaded files):
+   *  1. Any finding, or a check that answered FAIL: FAIL.
+   *  2. Nothing for the checks to read (no code, or .env changes without
+   *     secrets), as the scan reported it: PASS, marked "nothing to check".
+   *  3. NOT_VERIFIED when part of the review is missing: no check ran, a check
+   *     errored, a check that applies to this code could not decide, or code
+   *     files were skipped (a language we can't read, or past the size limit).
+   *  4. Otherwise PASS. A check that does not apply to this code (nothing in it
+   *     concerns that check) never holds the verdict back.
    */
   private computeOverallVerdict(
     results: CheckpointResult[],
     findings: AggregatedFinding[],
-    repositoryContext: RepositoryContext
+    limits: ReportLimits | undefined,
   ): RepositoryVerdict {
-    const isPasteCode = repositoryContext.commitSha === "local";
+    if (findings.length > 0 || results.some((r) => r.verdict === "FAIL")) return "FAIL";
+    if (limits?.nothingToCheck) return "PASS";
+    if (results.length === 0) return "NOT_VERIFIED";
 
-    if (findings.length > 0) {
-      return "FAIL";
+    const incomplete = results.some((r) => r.status === "error");
+    const undecided = results.some((r) => r.verdict === "NOT_VERIFIED" && r.applicability !== "NOT_APPLICABLE");
+    const skippedCode = Boolean(limits?.unreadFiles?.count || limits?.notCheckedFiles?.count);
+    return incomplete || undecided || skippedCode ? "NOT_VERIFIED" : "PASS";
+  }
+
+  /** What the scan could not cover. Undefined when it covered everything. */
+  private buildLimits(results: CheckpointResult[], findings: AggregatedFinding[], scope: ScanScope): ReportLimits | undefined {
+    const limits: ReportLimits = {};
+    const undecided = results.filter((r) => r.status === "completed" && r.verdict === "NOT_VERIFIED" && r.applicability !== "NOT_APPLICABLE");
+    const unseen = cleanMissingContext(undecided.flatMap((r) => r.missingContext ?? []));
+    if (unseen.length) limits.unseen = unseen;
+    if (undecided.some((r) => r.unconfirmed)) limits.unconfirmed = true;
+    if (scope.unreadFiles?.count) limits.unreadFiles = scope.unreadFiles;
+    if (scope.notCheckedFiles?.count) limits.notCheckedFiles = scope.notCheckedFiles;
+    // "Nothing to check", as the scan reported it, holds only if no AI check ran, nothing
+    // was found and no code was skipped.
+    const ranNoCheck = results.every((r) => r.execution?.model === "deterministic-heuristic");
+    if (scope.nothingToCheck && ranNoCheck && findings.length === 0 && !limits.unreadFiles) {
+      limits.nothingToCheck = scope.nothingToCheck;
     }
-
-    if (results.length === 0) {
-      return isPasteCode ? "PASS" : "NOT_VERIFIED";
-    }
-    
-    if (isPasteCode) {
-      let hasFail = false;
-      let hasApplicableNotVerified = false;
-
-      for (const r of results) {
-        if (r.verdict === "FAIL") {
-          hasFail = true;
-        }
-        if (r.verdict === "NOT_VERIFIED") {
-          if (r.applicability === "APPLICABLE" || r.applicability === "UNKNOWN") {
-            hasApplicableNotVerified = true;
-          }
-        }
-      }
-
-      if (hasFail) return "FAIL";
-      if (hasApplicableNotVerified) return "NOT_VERIFIED";
-      return "PASS";
-    }
-
-    // GitHub behavior
-    let hasNotVerified = false;
-    for (const r of results) {
-      if (r.verdict === "FAIL") return "FAIL";
-      if (r.verdict === "NOT_VERIFIED") hasNotVerified = true;
-    }
-
-    return hasNotVerified ? "NOT_VERIFIED" : "PASS";
+    return Object.keys(limits).length ? limits : undefined;
   }
 
   /**
@@ -120,6 +137,8 @@ export class ReportGenerator {
       findingCount: r.findings.length,
       status: r.status,
       ...(r.error ? { error: r.error } : {}),
+      ...(r.missingContext?.length ? { missingContext: r.missingContext } : {}),
+      ...(r.unconfirmed ? { unconfirmed: true } : {}),
       executionTimeMs: r.execution.executionTimeMs,
     }));
   }

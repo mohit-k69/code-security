@@ -7,6 +7,10 @@ import { OpenRouterProvider } from "../analyze-repository/orchestrator/providers
 import { ReviewOrchestrator, type ReviewExecutionResult } from "../analyze-repository/orchestrator/ReviewOrchestrator.ts";
 import { reserveScan, finalizeScan, releaseScan, startHeartbeat, countFindings } from "../analyze-repository/services/ScanQuota.ts";
 import { ContextPackage, ContextFile } from "../analyze-repository/services/types.ts";
+import { isConfigFile, isEnvFile, isSupportedCode, UnreadCodeCounter, withinConfigSizeLimit } from "../analyze-repository/services/ReviewFiles.ts";
+import { ReportGenerator } from "../analyze-repository/orchestrator/report/ReportGenerator.ts";
+import type { ScanScope } from "../analyze-repository/orchestrator/report/types.ts";
+import { getEnabledCheckpoints } from "../analyze-repository/orchestrator/registry/CheckpointRegistry.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -20,38 +24,29 @@ function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   });
 }
 
-const EXCLUDED_EXTS = new Set([
-  '.png', '.jpg', '.jpeg', '.gif', '.svg', '.ico', '.webp',
-  '.pdf', '.doc', '.docx',
-  '.md',
-  '.json', '.yaml', '.yml', '.toml',
-  '.lock', '.sum',
-  '.woff', '.woff2', '.ttf', '.eot',
-  '.mp3', '.mp4', '.wav', '.avi',
-  '.zip', '.tar', '.gz',
-]);
-
-const SUPPORTED_EXTS = new Set([
-  '.ts', '.tsx', '.js', '.jsx',
-  '.py',
-  '.go',
-  '.java',
-  '.c', '.cpp', '.h', '.hpp',
-  '.cs',
-  '.rb',
-  '.php',
-]);
-
-function isSupportedFile(filename: string): boolean {
-  const lastDot = filename.lastIndexOf('.');
-  if (lastDot === -1) {
-    // If no extension, return false to trigger NOT_VERIFIED
-    return false;
+/**
+ * Pasted and uploaded files follow the repository scans' rules: code and config files
+ * go to the checks, .env-style files only to the secret detector, and code in a
+ * language the checks can't read yet is counted so the report can say so.
+ */
+function sortFiles(files: { name: string; content: string }[]) {
+  const forChecks: ContextFile[] = [];
+  const envFiles: ContextFile[] = [];
+  const unread = new UnreadCodeCounter();
+  for (const file of files) {
+    const name = file.name || 'snippet.js';
+    const content = typeof file.content === 'string' ? file.content : '';
+    if (isEnvFile(name)) {
+      envFiles.push({ path: name, content, deleted: false });
+    } else if (isSupportedCode(name) || (isConfigFile(name) && withinConfigSizeLimit(name, content))) {
+      forChecks.push({ path: name, content, deleted: false });
+    } else {
+      unread.note(name);
+    }
   }
-
-  const ext = filename.substring(lastDot).toLowerCase();
-  if (EXCLUDED_EXTS.has(ext)) return false;
-  return SUPPORTED_EXTS.has(ext);
+  const unreadFiles = unread.summary();
+  const scope: ScanScope = unreadFiles ? { unreadFiles } : {};
+  return { forChecks, envFiles, scope };
 }
 
 export async function handleRequest(req: Request): Promise<Response> {
@@ -97,48 +92,29 @@ export async function handleRequest(req: Request): Promise<Response> {
       ? body.name.trim().slice(0, 120)
       : (reviewType === 'upload' ? 'Uploaded Files' : 'Pasted Code');
 
-    const changedFiles: ContextFile[] = [];
-    let totalChars = 0;
-
-    for (const file of files) {
-      // Fallback name if missing
-      const name = file.name || 'snippet.js';
-      
-      if (isSupportedFile(name)) {
-        changedFiles.push({ path: name, content: file.content, deleted: false });
-        totalChars += file.content.length;
-      }
-    }
-
+    const { forChecks: changedFiles, envFiles, scope } = sortFiles(files);
+    const totalChars = changedFiles.reduce((sum, f) => sum + (f.content?.length ?? 0), 0);
     const repo = 'paste_snippet';
 
-    if (changedFiles.length === 0) {
+    // Nothing the checks or the secret detector can read: no AI runs. It is "nothing to
+    // check" when there was no code, and "can't fully check" when the code was in a
+    // language the checks can't read yet. Saved to history without counting toward the limit.
+    if (changedFiles.length === 0 && envFiles.length === 0) {
       const emptyReport = {
-        scanId: `scan_${Date.now()}_empty`,
-        repository: {
-          owner,
-          name: repo,
-          prNumber: 0,
-          commitSha: 'local'
-        },
-        verdict: 'NOT_VERIFIED',
-        checkpoints: [],
-        findings: { critical: [], warning: [], info: [] },
-        coverage: {
-          totalCheckpoints: 0,
-          executedCheckpoints: 0,
-          skippedCheckpoints: 0,
-          notVerifiedCheckpoints: 0
-        },
-        totalFindings: 0,
-        generatedAt: new Date().toISOString()
+        ...new ReportGenerator().generate(
+          [],
+          [],
+          getEnabledCheckpoints().length,
+          { owner, name: repo, prNumber: 0, commitSha: 'local' },
+          scope.unreadFiles ? scope : { nothingToCheck: 'no_code' },
+        ),
+        reviewType,
       };
-      // No AI runs for an empty scan, so it is saved to history without counting toward the daily limit.
       let reviewId: string | null = null;
       if (admin && userId) {
         const { data: saved, error: saveError } = await admin
           .from('reviews')
-          .insert({ user_id: userId, name: displayName, review_type: reviewType, verdict: 'NOT_VERIFIED', total_findings: 0, report: emptyReport })
+          .insert({ user_id: userId, name: displayName, review_type: reviewType, verdict: emptyReport.verdict, total_findings: 0, report: emptyReport })
           .select('id')
           .single();
         if (saveError) console.error('Failed to save empty review:', saveError);
@@ -152,13 +128,15 @@ export async function handleRequest(req: Request): Promise<Response> {
       prNumber: 0,
       commitSha: 'local',
       changedFiles,
-      fullRepositoryFiles: [],
+      // .env-style files: the secret detector reads them, the checks never do
+      fullRepositoryFiles: envFiles,
       dependencies: [],
       missingDependencies: [],
       metadata: {
         totalFiles: changedFiles.length,
         totalChars,
-        truncated: false
+        truncated: false,
+        scope,
       }
     };
 
@@ -210,7 +188,12 @@ export async function handleRequest(req: Request): Promise<Response> {
       ? startHeartbeat(admin, reservationId, userId)
       : () => {};
     try {
-      executionResult = await orchestrator.review(sanitizedPackage);
+      // Only .env-style files: the secret detector alone, no AI check.
+      const secretsOnly = changedFiles.length === 0;
+      executionResult = await orchestrator.review(sanitizedPackage, {
+        deterministicOnly: secretsOnly,
+        scope: secretsOnly && !scope.unreadFiles ? { ...scope, nothingToCheck: 'env_no_secrets' } : scope,
+      });
     } catch (reviewError) {
       // A failed scan does not count toward the daily limit.
       if (admin && userId && reservationId) await releaseScan(admin, reservationId, userId);
@@ -219,14 +202,8 @@ export async function handleRequest(req: Request): Promise<Response> {
       stopHeartbeat();
     }
 
-    let report: any = executionResult.report;
-    if (reviewType === 'paste') {
-      // FAIL if anything was found; PASS only if every check finished (a check that errored
-      // leaves part of the code unreviewed, so "nothing found" is not a pass).
-      const checkFailed = (report?.checkpoints ?? []).some((c: any) => c?.status === 'error');
-      const verdict = countFindings(report) > 0 ? 'FAIL' : checkFailed ? 'NOT_VERIFIED' : 'PASS';
-      report = { ...report, reviewType: 'paste', verdict };
-    }
+    // The verdict comes from the shared rule in ReportGenerator, the same for every kind of scan.
+    const report: any = { ...executionResult.report, reviewType };
 
     let reviewId: string | null = null;
     if (admin && scanInput && reservationId) {
