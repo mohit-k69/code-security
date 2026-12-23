@@ -122,5 +122,8 @@ export const FilePathSecuritySpec: ReviewSpecification = {
     "- Unsafe path concatenation that allows path traversal (FILE-C1) is FAIL, critical.\n" +
     "- When a concrete defence (for example `path.basename()`) safely handles a user-controlled path, return PASS. Do not downgrade to NOT_VERIFIED because authorization logic is missing when the path handling itself is visibly safe.\n" +
     "- Archive extraction without path boundary checks (Zip Slip, FILE-C5) is FAIL.\n" +
-    "- Saving uploads under user-provided filenames without sanitizing or randomizing them risks overwrites (FILE-C4) and is FAIL.",
+    "- Saving uploads under user-provided filenames without sanitizing or randomizing them risks overwrites (FILE-C4) and is FAIL.\n" +
+    "\n" +
+    "### Not in scope (owned by another check)\n" +
+    "- Whether the user is allowed to download or open a given file (login, ownership, per-file permission): SEC-AUTHZ-001. Judge only how the path is built and checked.",
 };

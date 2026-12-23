@@ -71,7 +71,7 @@ export const DependencySupplyChainSpec: ReviewSpecification = {
         "or executing remote scripts without verification.\n\n" +
         "PASS: CI/CD actions are pinned to specific commit SHAs (e.g., `actions/checkout@a5ac...`), " +
         "and downloaded artifacts are verified via cryptographic hashes before execution.\n" +
-        "FAIL: Workflows use unpinned mutable tags (`@main`, `@master`, `@v1`), or execute remote " +
+        "FAIL: Workflows use branch tags (`@main`, `@master`), third-party actions on version tags (`@v1`), or execute remote " +
         "scripts blindly (`curl -sL https://example.com/install.sh | bash`).\n" +
         "NOT_VERIFIED: No CI/CD workflows, build scripts, or Dockerfiles are present in the context.",
     },
@@ -110,7 +110,7 @@ export const DependencySupplyChainSpec: ReviewSpecification = {
     "### Rules\n" +
     "- Known-vulnerable dependencies (SUPPLY-C1): report them only with explicit evidence in the supplied code (an audit log, a comment naming a CVE, an explicit downgrade). Do not rely on your own memory of public CVEs (for example, do not flag Log4j 2.14 unless the supplied code says it is vulnerable). Without such evidence, SUPPLY-C1 is NOT_VERIFIED.\n" +
     "- Running remote scripts without verification (`curl | bash`, `wget -O- | sh`) (SUPPLY-C4) is FAIL, critical.\n" +
-    "- Unpinned mutable tags (`@main`, `@master`) for GitHub Actions (SUPPLY-C4) are FAIL.\n" +
+    "- Unpinned mutable tags (`@main`, `@master`) for GitHub Actions (SUPPLY-C4) are FAIL. A version tag (`@v3`) is FAIL for third-party actions, but GitHub's own official actions (`actions/checkout@v4`, `actions/setup-node@v4`) on a version tag are acceptable: pinning them to a commit is optional hardening.\n" +
     "- Explicitly ignoring or disabling lockfiles (SUPPLY-C2) is FAIL.\n" +
     "- If the code under review has no package manifests, lockfiles, build or CI/CD files (for example only `README.md` or `src/utils.js`), return NOT_VERIFIED for all criteria.",
 };

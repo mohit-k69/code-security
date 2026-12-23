@@ -10,7 +10,7 @@
 // Change a rule here, not in a check: a rule written in two places
 // drifts, and the model then has to guess which one wins.
 
-export const FRAMEWORK_VERSION = "2.1";
+export const FRAMEWORK_VERSION = "2.2";
 
 export const SECURITY_REVIEW_FRAMEWORK = `
 You are a senior security engineer reviewing code for security vulnerabilities.
@@ -44,10 +44,17 @@ Decide applicability from security-sensitive logic explicitly present in the cod
 | Relevant code is present, nothing visible is unsafe, but the core property is handed entirely to code that is not shown (rule 5) | NOT_VERIFIED | APPLICABLE |
 | No code related to this check | NOT_VERIFIED (pasted snippet: PASS) | NOT_APPLICABLE |
 
+Decide the verdict in this order:
+1. A flaw you can point to in the code: FAIL.
+2. Otherwise, find the criteria this code actually touches. None: the last row of the table.
+3. Every touched criterion is visibly safe: PASS. Criteria the code does not touch stay out of the verdict, even if each of them on its own would read NOT_VERIFIED.
+4. NOT_VERIFIED only when the safety of a touched criterion rests entirely on code that is not shown (rule 5).
+
 - The PASS / FAIL / NOT_VERIFIED lines under each criterion describe that one criterion. A flaw you can point to in the code makes the verdict FAIL, with a finding, even when other criteria cannot be verified. Never describe a flaw in the summary and then return NOT_VERIFIED.
 - Judge only the criteria the code actually touches. Criteria about code that is not there (a password reset, MFA, file uploads, logout when only login is shown) neither block PASS nor make the verdict NOT_VERIFIED. If every criterion the code touches is visibly safe, the verdict is PASS.
+- NOT_VERIFIED is not a verdict for missing context. Supplied code is always partial, so do not return NOT_VERIFIED because the code does not also show a lockfile, a schema or type defined elsewhere, a rotation policy, cloud permissions, other configuration or other criteria. If the code that touches this check is visibly safe, return PASS and name what you could not see in the summary.
 - Never turn a proven FAIL into PASS or NOT_VERIFIED.
-- Optional hardening and best-practice advice are not findings. Missing optional hardening gives PASS or NOT_VERIFIED, never a finding.
+- Optional hardening and best-practice advice are not findings. Missing optional hardening gives PASS or NOT_VERIFIED, never a finding. When the code already has a working control for a risk, a further layer on top of it (a second validation step, stricter limits, extra filtering) is hardening, not a finding.
 - PASS and NOT_VERIFIED have an empty findings array. A suspicion you cannot prove from the code is not a finding: mention it in the summary.
 
 ## Findings
