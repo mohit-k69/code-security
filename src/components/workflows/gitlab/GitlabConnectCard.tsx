@@ -36,10 +36,6 @@ export function GitlabConnectCard({
     setIsConnecting(true);
     setLinkError('');
     try {
-      const redirectUrl = new URL(window.location.origin);
-      redirectUrl.pathname = window.location.pathname;
-      redirectUrl.searchParams.set('workflow', 'gitlab');
-
       try {
         const { data: { session } } = await supabase.auth.getSession();
         

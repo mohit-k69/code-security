@@ -34,7 +34,7 @@ function sortFiles(files: { name: string; content: string }[]) {
   const envFiles: ContextFile[] = [];
   const unread = new UnreadCodeCounter();
   for (const file of files) {
-    const name = file.name || 'snippet.js';
+    const name = typeof file.name === 'string' && file.name ? file.name : 'snippet.js';
     const content = typeof file.content === 'string' ? file.content : '';
     if (isEnvFile(name)) {
       envFiles.push({ path: name, content, deleted: false });
@@ -86,9 +86,12 @@ export async function handleRequest(req: Request): Promise<Response> {
     }
 
     const body = await req.json();
-    const files: { name: string; content: string }[] = body.files || [];
-    const reviewType: 'paste' | 'upload' = body.reviewType === 'upload' ? 'upload' : 'paste';
-    const displayName = typeof body.name === 'string' && body.name.trim()
+    // A malformed entry (null, a string) is skipped instead of failing the whole scan.
+    const files: { name: string; content: string }[] = Array.isArray(body?.files)
+      ? body.files.filter((f: unknown) => f !== null && typeof f === 'object')
+      : [];
+    const reviewType: 'paste' | 'upload' = body?.reviewType === 'upload' ? 'upload' : 'paste';
+    const displayName = typeof body?.name === 'string' && body.name.trim()
       ? body.name.trim().slice(0, 120)
       : (reviewType === 'upload' ? 'Uploaded Files' : 'Pasted Code');
 

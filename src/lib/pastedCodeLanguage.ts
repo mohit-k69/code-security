@@ -68,7 +68,7 @@ const RULES: LanguageRule[] = [
     signals: [
       [/^\s*package \w+\s*$/m, 4],
       [/^\s*func (\(\w+ \*?\w+\) )?\w+\(/m, 3],
-      [/\w+ := /, 2],
+      [/\w := /, 2], // same as /\w+ := / for a yes/no test, without slow backtracking
       [/\bfmt\.\w+\(/, 2],
       [/\berr != nil\b/, 2],
     ],

@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { CheckCircle2, Lock, Mail, Loader2, ArrowLeft } from 'lucide-react';
-import { slideVariants } from './OnboardingComponents';
 
 // --- Types ---
 export interface OnboardingEmailStepProps {
@@ -484,47 +483,6 @@ export function OnboardingForgotPassword({
         className="text-[14px] lg:text-[13px] font-medium text-gray-500 hover:text-gray-800 transition-colors py-2 cursor-pointer"
       >
         ← Back to Sign In
-      </button>
-    </motion.div>
-  );
-}
-
-// --- Signup Success ---
-export interface OnboardingSignupSuccessProps {
-  setSignupSuccess: (val: boolean) => void;
-  setMode: (mode: 'signin' | 'signup') => void;
-  setEmail: (val: string) => void;
-  setPassword: (val: string) => void;
-}
-
-export function OnboardingSignupSuccess({
-  setSignupSuccess, setMode, setEmail, setPassword
-}: OnboardingSignupSuccessProps) {
-  return (
-    <motion.div
-      key="signup-success"
-      initial={{ opacity: 0, scale: 0.95 }}
-      animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: 0.4, ease: [0.4, 0, 0.2, 1] }}
-      className="w-full flex flex-col items-center text-center px-4"
-    >
-      <div className="w-16 h-16 rounded-full bg-emerald-50 flex items-center justify-center mb-6">
-        <CheckCircle2 className="w-8 h-8 text-emerald-500" />
-      </div>
-      <h2 className="text-[24px] font-semibold text-gray-900 mb-3">Account created successfully!</h2>
-      <p className="text-[15px] text-gray-500 leading-relaxed mb-8 max-w-[340px]">
-        Please check your email to verify your account before signing in.
-      </p>
-      <button
-        onClick={() => {
-          setSignupSuccess(false);
-          setMode('signin');
-          setEmail('');
-          setPassword('');
-        }}
-        className="px-8 py-3 rounded-full bg-[#3f2a24] text-white text-[14px] font-semibold hover:bg-[#2c1d19] transition-colors shadow-lg shadow-[#3f2a24]/20"
-      >
-        Go to Sign In
       </button>
     </motion.div>
   );

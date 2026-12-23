@@ -36,9 +36,6 @@ export function BitbucketConnectCard({
     setIsConnecting(true);
     setLinkError('');
     try {
-      const redirectUrl = new URL(window.location.origin);
-      redirectUrl.pathname = window.location.pathname;
-      redirectUrl.searchParams.set('workflow', 'bitbucket');
 
       try {
         window.sessionStorage?.setItem('cody_oauth_flow_provider', 'bitbucket');

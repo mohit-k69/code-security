@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, CheckCircle2, Trash2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { readFunctionError } from '../../lib/scanQuota';
 import { User } from '../../hooks/useAuth';
 
 // Components
@@ -19,6 +20,7 @@ interface ProfileModalProps {
 const getNextAvailableDate = (lastUpdateDate: string | undefined, creationDate: string | undefined, daysLimit: number) => {
   if (!lastUpdateDate) return null;
   const date = new Date(lastUpdateDate);
+  if (isNaN(date.getTime())) return null;
   date.setDate(date.getDate() + daysLimit);
   return date;
 };
@@ -184,11 +186,13 @@ export function ProfileModal({ user, setUser, isOpen, setIsOpen }: ProfileModalP
       
       if (data.user) {
         const meta = data.user.user_metadata;
+        // Keep what the profile form doesn't change (sign-in method, connected providers).
         setUser({
+          ...user,
           id: data.user.id,
           name: meta?.full_name || meta?.first_name || data.user.email?.split('@')[0] || 'User',
           email: data.user.email || '',
-          avatar: meta?.avatar_url,
+          avatar: meta?.avatar_url || meta?.picture || user.avatar,
           created_at: data.user.created_at,
           last_name_updated_at: meta?.last_name_updated_at,
           last_password_updated_at: meta?.last_password_updated_at,
@@ -221,7 +225,11 @@ export function ProfileModal({ user, setUser, isOpen, setIsOpen }: ProfileModalP
       }
 
       const { error } = await supabase.functions.invoke('delete-account');
-      if (error) throw new Error(error.message || 'Failed to securely delete account.');
+      if (error) {
+        // The server's own message, when it sent one.
+        const details = await readFunctionError(error);
+        throw new Error(details.message || 'Failed to securely delete account.');
+      }
 
       const { error: signOutError } = await supabase.auth.signOut();
       if (signOutError) throw signOutError;

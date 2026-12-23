@@ -36,7 +36,9 @@ const SECRET_RULES: Array<{
   {
     name: 'Generic API Key / Secret Token',
     ruleId: 'GENERIC_API_KEY',
-    regex: /(?:[a-zA-Z0-9_\-]*(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|token|credential|oauth|client_secret|bearer)[a-zA-Z0-9_\-]*)\s*[:=]\s*['"][a-zA-Z0-9_\-.~]{12,}['"]/gi,
+    // Starts only at the beginning of a name (same matches): avoids retrying from every
+    // character of a long minified line.
+    regex: /(?<![a-zA-Z0-9_\-])(?:[a-zA-Z0-9_\-]*(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|token|credential|oauth|client_secret|bearer)[a-zA-Z0-9_\-]*)\s*[:=]\s*['"][a-zA-Z0-9_\-.~]{12,}['"]/gi,
     description: 'Potential API key, access token, or OAuth secret detected.',
   },
   {

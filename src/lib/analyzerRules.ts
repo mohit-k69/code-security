@@ -261,7 +261,8 @@ export const rules: Rule[] = [
   },
   {
     id: 'STY-003',
-    pattern: /\s+$/,
+    // Same lines as /\s+$/, without its slow backtracking on long runs of spaces.
+    pattern: /\s$/,
     severity: 'info',
     category: 'style',
     message: 'Trailing whitespace detected',

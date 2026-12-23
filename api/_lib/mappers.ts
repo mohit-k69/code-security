@@ -175,10 +175,13 @@ export const mapAzurePull = (pr: Json) => {
 
 /** Coerces a provider list payload (bare array or `{ values }` / `{ value }` envelope) to an array. */
 export function listFrom(payload: unknown, key?: "values" | "value"): Json[] {
-  if (Array.isArray(payload)) return payload as Json[];
+  // Only objects are kept: a stray null or string in a provider list would crash its mapper.
+  const objectsOnly = (list: unknown[]): Json[] =>
+    list.filter((item): item is Json => item !== null && typeof item === "object" && !Array.isArray(item));
+  if (Array.isArray(payload)) return objectsOnly(payload);
   if (key && payload && typeof payload === "object") {
     const inner = (payload as Json)[key];
-    if (Array.isArray(inner)) return inner as Json[];
+    if (Array.isArray(inner)) return objectsOnly(inner);
   }
   return [];
 }

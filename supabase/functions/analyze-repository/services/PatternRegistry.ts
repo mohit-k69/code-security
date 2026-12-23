@@ -30,8 +30,10 @@ export class PatternRegistry {
       id: "aws-secret-access-key",
       name: "AWS Secret Access Key",
       category: "Cloud Credentials",
-      // Requires exactly 40 base64 chars, and at least one non-hex char to avoid matching git hashes
-      regex: /(?<![A-Za-z0-9/+=])(?=.*[g-zG-Z/+])[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])/g,
+      // Requires exactly 40 base64 chars, and at least one non-hex char to avoid matching git hashes.
+      // The lookahead checks the 40 chars first and reads the rest of the line only when they are all
+      // hex: the same matches as (?=.*[g-zG-Z/+]), which took ~40 s on one long minified line.
+      regex: /(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+=]{0,39}[g-zG-Z/+]|[A-Za-z0-9/+=]{40}.*[g-zG-Z/+])[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])/g,
       description: "Detects standard AWS Secret Access Keys.",
       examples: ["wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"],
       enabled: true,
