@@ -72,9 +72,14 @@ export function groupPullRequests(list: PullRequestList | null): Record<PrTab, P
 
 export function parsePullRequestList(raw: any): PullRequestList | null {
   if (!raw || raw.status !== 'pr_list' || !Array.isArray(raw.pullRequests)) return null;
-  const pullRequests = raw.pullRequests.filter(
-    (item: any) => item && typeof item.number === 'number' && typeof item.headSha === 'string',
-  ) as PullRequestListItem[];
+  const pullRequests = raw.pullRequests
+    .filter((item: any) => item && typeof item.number === 'number' && typeof item.headSha === 'string')
+    .map((item: any): PullRequestListItem => ({
+      ...item,
+      // Only text is shown as a title, and only https links are ever opened (as for the project card).
+      title: typeof item.title === 'string' ? item.title : '',
+      url: typeof item.url === 'string' && /^https:\/\//i.test(item.url) ? item.url : null,
+    }));
   const recommended = typeof raw.recommended === 'number' ? raw.recommended : null;
   const p = raw.project;
   const project: ProjectStatus | null =

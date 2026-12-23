@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { User, ArrowLeft, Key, X, ArrowLeftRight, LogOut } from 'lucide-react';
 import { User as UserType } from '../../hooks/useAuth';
 import { CodyLogo3D } from '../common/CodyLogo3D';
@@ -28,6 +28,19 @@ export function Header({
   showBackButton = false,
   onBack
 }: HeaderProps) {
+  // The account menu closes on a click anywhere outside it, like the provider menus.
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isProfileOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(event.target as Node)) {
+        setIsProfileOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isProfileOpen, setIsProfileOpen]);
+
   return (
     <header className="h-[60px] flex items-center justify-between gap-3 px-4 sm:px-6 md:px-7 border-b border-gray-200 bg-white shrink-0 z-10">
       {/* Left: Back (phone, inside a workflow) and the logo */}
@@ -49,7 +62,7 @@ export function Header({
       </div>
 
       {/* Top-Right Account / Avatar Button */}
-      <div className="relative">
+      <div className="relative" ref={accountMenuRef}>
         {showRecoveryPrompt && !isProfileOpen && (
           <>
             <div

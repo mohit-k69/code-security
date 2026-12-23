@@ -93,7 +93,9 @@ function isSymlink(entry: JSZip.JSZipObject): boolean {
  * Inspects and extracts a ZIP archive in-memory under strict quarantine controls.
  */
 export async function inspectAndExtractZip(
-  zipBuffer: Uint8Array | ArrayBuffer
+  zipBuffer: Uint8Array | ArrayBuffer,
+  /** The file's real size when only its first bytes were read (oversized uploads). */
+  declaredSize?: number
 ): Promise<ZipPreflightResult> {
   const warnings: string[] = [];
   const rejectedFiles: Array<{ path: string; reason: string }> = [];
@@ -101,7 +103,7 @@ export async function inspectAndExtractZip(
   const languagesDiscovered = new Set<string>();
 
   // 1. Enforce compressed input size
-  const compressedSize = zipBuffer.byteLength;
+  const compressedSize = Math.max(zipBuffer.byteLength, declaredSize ?? 0);
   if (compressedSize > UPLOAD_LIMITS.MAX_ZIP_SIZE_BYTES) {
     return {
       isSafe: false,

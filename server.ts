@@ -81,7 +81,7 @@ async function startServer() {
         return res.status(400).json({ error: "Email is required" });
       }
       const normalizedEmail = email.trim().toLowerCase();
-      console.log(`[check-email] starting Supabase lookup for "${normalizedEmail}"`);
+      console.log("[check-email] starting Supabase lookup");
       const exists = await checkAuthEmailExists(normalizedEmail, 4500);
       console.log(`[check-email] lookup completed in ${Date.now() - reqStart}ms: exists=${exists}`);
       return res.json({ exists, email: normalizedEmail });

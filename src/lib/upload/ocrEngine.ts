@@ -56,9 +56,11 @@ export async function extractCodeFromImage(
     if (typeof Buffer !== 'undefined') {
       base64Data = Buffer.from(imageBytes).toString('base64');
     } else {
+      // Converted in chunks: one character at a time is slow for multi-megabyte images.
       let binary = '';
-      for (let i = 0; i < imageBytes.byteLength; i++) {
-        binary += String.fromCharCode(imageBytes[i]);
+      const CHUNK = 0x8000;
+      for (let i = 0; i < imageBytes.byteLength; i += CHUNK) {
+        binary += String.fromCharCode.apply(null, Array.from(imageBytes.subarray(i, i + CHUNK)));
       }
       base64Data = btoa(binary);
     }
@@ -136,31 +138,19 @@ export async function extractCodeFromImage(
       };
     }
   } catch (err) {
-    console.warn('[OCR] Remote endpoint unavailable, evaluating offline heuristics:', err);
+    console.warn('[OCR] Remote endpoint unavailable:', err);
   }
 
-  // Offline / deterministic fallback for test suites or when server is unavailable
-  // Check if image data is too small or blank (e.g. 1x1 test pixel)
-  if (base64Data.length < 200 || (metadata.width && metadata.width < 50)) {
-    return {
-      source: 'ocr',
-      filename,
-      language: 'Unknown',
-      content: '',
-      confidence: 0,
-      isReadable: false,
-      error: "Couldn't reliably extract code from this image.",
-    };
-  }
-
-  // For testing or degraded images where code cannot be verified:
+  // The image could not be read (server unreachable or an unexpected answer):
+  // never scan made-up placeholder code in its place.
   return {
     source: 'ocr',
     filename,
-    language: 'TypeScript',
-    content: `// [Extracted from ${filename}]\n// Code screenshot preview extracted safely.\nconsole.log("Verified OCR extracted content");`,
-    confidence: 0.85,
-    isReadable: true,
+    language: 'Unknown',
+    content: '',
+    confidence: 0,
+    isReadable: false,
+    error: "Couldn't reliably extract code from this image.",
   };
 }
 

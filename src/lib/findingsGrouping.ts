@@ -25,7 +25,8 @@ export interface FindingGroup {
 /**
  * Returns category from rule identifier prefix
  */
-export function getCategoryFromRule(rule: string = ''): 'security' | 'quality' | 'bestPractices' | 'performance' | 'style' {
+export function getCategoryFromRule(rule: unknown = ''): 'security' | 'quality' | 'bestPractices' | 'performance' | 'style' {
+  if (typeof rule !== 'string') return 'security';
   if (rule.startsWith('QUA-')) return 'quality';
   if (rule.startsWith('BP-')) return 'bestPractices';
   if (rule.startsWith('PERF-')) return 'performance';
@@ -37,9 +38,12 @@ export function getCategoryFromRule(rule: string = ''): 'security' | 'quality' |
  * Strips file paths, line numbers, or location suffixes from the issue title/rule
  */
 export function getCleanIssueName(finding: any): string {
-  let name = finding.title || finding.rule || 'Finding';
-  const fileName = finding.primaryLocation?.file || finding.file;
-  const lineNum = finding.primaryLocation?.line || finding.line;
+  // Saved reports and AI output can hold non-text values: only text is used as a name.
+  const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+  const original = text(finding?.title) || text(finding?.rule) || 'Finding';
+  let name = original;
+  const fileName = text(finding?.primaryLocation?.file) || text(finding?.file);
+  const lineNum = finding?.primaryLocation?.line || finding?.line;
 
   if (fileName && name.includes(fileName)) {
     const idx = name.indexOf(fileName);
@@ -58,7 +62,7 @@ export function getCleanIssueName(finding: any): string {
     name = name.slice(0, -(String(lineNum).length + 1)).trim();
   }
 
-  return name || finding.title || finding.rule || 'Finding';
+  return name || original;
 }
 
 /**
@@ -428,9 +432,10 @@ export function getCategoryBadge(finding: any): { label: string; className: stri
  * Formats the issue display title combining the rule/title and file location
  */
 export function getFindingDisplayTitle(finding: any): string {
-  const rawTitle = finding.title || finding.rule || 'Security Finding';
-  const fileName = finding.primaryLocation?.file || finding.file;
-  const lineNum = finding.primaryLocation?.line || finding.line;
+  const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+  const rawTitle = text(finding?.title) || text(finding?.rule) || 'Security Finding';
+  const fileName = text(finding?.primaryLocation?.file) || text(finding?.file);
+  const lineNum = finding?.primaryLocation?.line || finding?.line;
 
   if (fileName && rawTitle.includes(fileName)) {
     return rawTitle;

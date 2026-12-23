@@ -185,7 +185,7 @@ export function BitbucketConnectCard({
               <button
                 type="button"
                 onClick={() => {
-                  window.open('https://bitbucket.org/', '_blank');
+                  window.open('https://bitbucket.org/', '_blank', 'noopener,noreferrer');
                   setModalStep(0);
                 }}
                 className="w-full py-2.5 px-4 bg-gray-900 text-white rounded-full text-[14px] font-medium hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-gray-900 cursor-pointer text-center"

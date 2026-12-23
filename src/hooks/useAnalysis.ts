@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { analyzeCode, type AnalysisResult, type Category, type Finding } from '../analyzer';
+import { analyzeCode, type AnalysisResult, type Finding } from '../analyzer';
 import { supabase } from '../lib/supabase';
 import { type ReviewedItem, fetchUserReviews, saveUserReview, getCachedUserReviews } from '../lib/reviewsService';
 import { type ScanQuota, fetchScanQuota, readFunctionError, isDailyLimitError, dailyLimitMessage } from '../lib/scanQuota';
@@ -14,8 +14,6 @@ export function useAnalysis(user?: User | null) {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
-  const [activeCategory, setActiveCategory] = useState<Category | 'all'>('all');
-  const [expandedFinding, setExpandedFinding] = useState<number | null>(null);
 
   const [pastedCode, setPastedCode] = useState('');
   const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
@@ -313,10 +311,6 @@ export function useAnalysis(user?: User | null) {
     await runSnippetScan('upload', displayName, files, files.map(f => f.content).join('\n\n'));
   }, [runSnippetScan, setFileContents]);
 
-  const filteredFindings = Array.isArray(analysisResult?.findings) 
-    ? analysisResult.findings.filter((f: any) => activeCategory === 'all' || f.category === activeCategory)
-    : [];
-
   return {
     isAnalyzing,
     setIsAnalyzing,
@@ -324,10 +318,6 @@ export function useAnalysis(user?: User | null) {
     setAnalysisResult,
     analysisError,
     setAnalysisError,
-    activeCategory,
-    setActiveCategory,
-    expandedFinding,
-    setExpandedFinding,
     pastedCode,
     setPastedCode,
     uploadedFiles,
@@ -339,7 +329,6 @@ export function useAnalysis(user?: User | null) {
     handleFileUpload,
     handleCheckVibe,
     handleStartUploadReview,
-    filteredFindings,
     isLimitReached,
     scanQuota,
     refreshScanQuota

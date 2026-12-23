@@ -36,7 +36,6 @@ export function GitlabConnectCard({
     setIsConnecting(true);
     setLinkError('');
     try {
-      console.log('[GITLAB_OAUTH] CONNECT_BUTTON_CLICKED');
       const redirectUrl = new URL(window.location.origin);
       redirectUrl.pathname = window.location.pathname;
       redirectUrl.searchParams.set('workflow', 'gitlab');
@@ -71,7 +70,6 @@ export function GitlabConnectCard({
 
         const data = await res.json();
         if (data.url) {
-          console.log('[GITLAB_OAUTH] OAUTH_REDIRECT_URL', data.url);
           window.location.assign(data.url);
         } else {
           setLinkError('Invalid response from server.');
@@ -195,7 +193,7 @@ export function GitlabConnectCard({
               <button
                 type="button"
                 onClick={() => {
-                  window.open('https://gitlab.com/', '_blank');
+                  window.open('https://gitlab.com/', '_blank', 'noopener,noreferrer');
                   setModalStep(0);
                 }}
                 className="w-full py-2.5 px-4 bg-gray-900 text-white rounded-full text-[14px] font-medium hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-gray-900 cursor-pointer text-center"

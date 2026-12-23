@@ -152,7 +152,8 @@ export function ProfileModal({ user, setUser, isOpen, setIsOpen }: ProfileModalP
         }
 
         if (changesMade.length > 0) {
-          await supabase.functions.invoke('send-profile-update-email', {
+          // Best-effort notice: the saved profile never waits on it.
+          void supabase.functions.invoke('send-profile-update-email', {
             body: { 
               email: user.email, 
               name: profileName.trim() || user.name,

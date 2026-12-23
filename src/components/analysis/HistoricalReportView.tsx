@@ -83,17 +83,21 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
     return { rank: 3, label: 'LOW' };
   };
 
+  // Only real finding objects: saved reports can hold nulls or stray values.
+  const findingList = (value: unknown): any[] =>
+    Array.isArray(value) ? value.filter((f) => f !== null && typeof f === 'object') : [];
+
   // Collect all findings from array or categorized object
   let allFindings: ProcessedFinding[] = [];
   if (Array.isArray(report?.findings)) {
-    allFindings = report.findings.map((f: any) => {
+    allFindings = findingList(report.findings).map((f: any) => {
       const { rank, label } = getSeverityInfo(f);
       return { ...f, _severityRank: rank, _severityLabel: label };
     });
   } else if (report?.findings) {
-    const criticalList = (report.findings?.critical || []).map((f: any) => ({ ...f, _severityRank: 0, _severityLabel: 'CRITICAL' as const }));
-    const warningList = (report.findings?.warning || []).map((f: any) => ({ ...f, _severityRank: 2, _severityLabel: 'MEDIUM' as const }));
-    const infoList = (report.findings?.info || []).map((f: any) => ({ ...f, _severityRank: 3, _severityLabel: 'LOW' as const }));
+    const criticalList = findingList(report.findings?.critical).map((f: any) => ({ ...f, _severityRank: 0, _severityLabel: 'CRITICAL' as const }));
+    const warningList = findingList(report.findings?.warning).map((f: any) => ({ ...f, _severityRank: 2, _severityLabel: 'MEDIUM' as const }));
+    const infoList = findingList(report.findings?.info).map((f: any) => ({ ...f, _severityRank: 3, _severityLabel: 'LOW' as const }));
     allFindings = [...criticalList, ...warningList, ...infoList];
   }
 
@@ -159,8 +163,10 @@ export function HistoricalReportView({ review, onBack }: HistoricalReportViewPro
     : (review.name || (isPasteReview ? 'Pasted Code' : 'Uploaded File'));
 
   // Stored PR information for the second category
-  const storedPrTitle = (review.prTitle || report?.prTitle || report?.title || report?.pullRequest?.title || review.result?.prTitle || review.result?.title)?.trim();
-  const prBranch = (review.prBranch || report?.pullRequest?.branch || '').trim() || null;
+  // Saved data may hold non-text values here: only text is shown.
+  const textOrEmpty = (value: unknown): string => (typeof value === 'string' ? value : '');
+  const storedPrTitle = (textOrEmpty(review.prTitle) || textOrEmpty(report?.prTitle) || textOrEmpty(report?.title) || textOrEmpty(report?.pullRequest?.title) || textOrEmpty(review.result?.prTitle) || textOrEmpty(review.result?.title)).trim() || undefined;
+  const prBranch = (textOrEmpty(review.prBranch) || textOrEmpty(report?.pullRequest?.branch)).trim() || null;
   const prUrl = safePrUrl(review.prUrl ?? report?.pullRequest?.url);
   const prNumberLabel = (
     <>

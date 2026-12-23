@@ -30,9 +30,40 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   },
 });
 
+// Functions the server proxy (api/functions/[name].ts, OPERATIONS) can also answer.
+// Every other function (analyze-repository, analyze-snippet, delete-account…) exists
+// only as an Edge Function: retrying it on the proxy would only turn its real error
+// into "Function not found".
+const PROXY_FUNCTIONS = new Set([
+  'upload-ocr',
+  'github-init',
+  'store-provider-token',
+  'fetch-github-repositories',
+  'fetch-github-pull-requests',
+  'fetch-gitlab-projects',
+  'fetch-gitlab-merge-requests',
+  'fetch-bitbucket-repos',
+  'fetch-bitbucket-prs',
+  'fetch-azure-repos',
+  'fetch-azure-prs',
+  'check-github-connection',
+  'check-gitlab-connection',
+  'check-bitbucket-connection',
+  'disconnect-github',
+  'disconnect-gitlab',
+  'disconnect-bitbucket',
+]);
+
 // Resilient Edge Function invoker with server-side proxy fallback
 const originalInvoke = supabase.functions.invoke.bind(supabase.functions);
 supabase.functions.invoke = async function (functionName: string, options?: any) {
+  if (!PROXY_FUNCTIONS.has(functionName)) {
+    try {
+      return await originalInvoke(functionName, options);
+    } catch (err: any) {
+      return { data: null, error: err };
+    }
+  }
   try {
     const result = await originalInvoke(functionName, options);
     // If the remote function returned an error:

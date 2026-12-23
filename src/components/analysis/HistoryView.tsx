@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Search, ChevronDown, FileText, ChevronRight, AlertTriangle, ArrowLeft, X, ExternalLink } from 'lucide-react';
 import { safePrUrl, type ReviewedItem } from '../../lib/reviewsService';
 import { formatTimeAgo } from '../../lib/timeAgo';
 import { HistoricalReportView } from './HistoricalReportView';
+import { ErrorBoundary, ReviewCrashFallback } from '../common/ErrorBoundary';
 
 interface HistoryViewProps {
   reviewedItems: ReviewedItem[];
@@ -18,10 +19,15 @@ interface HistoryViewProps {
   onReviewOpenChange?: (open: boolean) => void;
 }
 
+// Built once: creating a date formatter for every row is slow on long lists.
+const MONTH_FORMAT = new Intl.DateTimeFormat('en-US', { month: 'short' });
+const TIME_FORMAT = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+
 function formatReviewDate(date: Date): string {
-  const month = date.toLocaleString('en-US', { month: 'short' });
+  const valid = !isNaN(date.getTime());
+  const month = valid ? MONTH_FORMAT.format(date) : date.toLocaleString('en-US', { month: 'short' });
   const day = date.getDate();
-  const time = date.toLocaleString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+  const time = valid ? TIME_FORMAT.format(date) : date.toLocaleString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
   return `${month} ${day} at ${time}`;
 }
 
@@ -58,6 +64,19 @@ export function HistoryView({
   });
 
   const [searchQuery, setSearchQuery] = useState('');
+
+  // The sort menu closes on a click anywhere outside it.
+  const filterMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isFilterOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (filterMenuRef.current && !filterMenuRef.current.contains(event.target as Node)) {
+        setIsFilterOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isFilterOpen, setIsFilterOpen]);
 
   useEffect(() => {
     onReviewOpenChange?.(selectedReviewId !== null);
@@ -110,11 +129,16 @@ export function HistoryView({
 
     if (activeReview) {
       return (
-        <HistoricalReportView
-          key={activeReview.id || activeReview.name}
-          review={activeReview}
-          onBack={() => handleSelectReview(null)}
-        />
+        <ErrorBoundary
+          resetKey={activeReview.id || activeReview.name}
+          fallback={<ReviewCrashFallback onBack={() => handleSelectReview(null)} />}
+        >
+          <HistoricalReportView
+            key={activeReview.id || activeReview.name}
+            review={activeReview}
+            onBack={() => handleSelectReview(null)}
+          />
+        </ErrorBoundary>
       );
     }
 
@@ -140,19 +164,20 @@ export function HistoryView({
   }
 
   // Filter and sort items
+  const now = Date.now();
+  const query = searchQuery.toLowerCase().trim();
   const filteredItems = reviewedItems
     .filter(item => {
-      const itemDate = item.date instanceof Date ? item.date : new Date(item.date || Date.now());
-      return Date.now() - itemDate.getTime() <= 30 * 24 * 60 * 60 * 1000;
+      const itemDate = item.date instanceof Date ? item.date : new Date(item.date || now);
+      return now - itemDate.getTime() <= 30 * 24 * 60 * 60 * 1000;
     })
     .filter(item => {
-      if (!searchQuery.trim()) return true;
-      const query = searchQuery.toLowerCase().trim();
+      if (!query) return true;
       return [item.name, item.prTitle, item.prBranch, item.pr ? `#${item.pr}` : null]
         .some(value => typeof value === 'string' && value.toLowerCase().includes(query));
     })
     .sort((a, b) => {
-      if (filterOption === 'Alphabetically') return a.name.localeCompare(b.name);
+      if (filterOption === 'Alphabetically') return String(a.name ?? '').localeCompare(String(b.name ?? ''));
       const aTime = a.date instanceof Date ? a.date.getTime() : new Date(a.date || 0).getTime();
       const bTime = b.date instanceof Date ? b.date.getTime() : new Date(b.date || 0).getTime();
       return bTime - aTime;
@@ -211,7 +236,7 @@ export function HistoryView({
           </div>
 
           {/* Filter Dropdown */}
-          <div className="relative shrink-0">
+          <div className="relative shrink-0" ref={filterMenuRef}>
             <button 
               id="filter-dropdown-btn"
               onClick={() => setIsFilterOpen(!isFilterOpen)}
@@ -272,7 +297,10 @@ export function HistoryView({
             const prDisplay = isProjectScan ? 'Whole project' : item.pr ? `PR #${item.pr}` : 'PR —';
             const desktopPrDisplay = isProjectScan ? 'Whole project' : item.pr ? `PR #${item.pr}` : '—';
             // "Add login page · feature/login": which PR this scan was for.
-            const prDetail = [item.prTitle?.trim(), item.prBranch?.trim()].filter(Boolean).join(' · ');
+            const prDetail = [item.prTitle, item.prBranch]
+              .map((value) => (typeof value === 'string' ? value.trim() : ''))
+              .filter(Boolean)
+              .join(' · ');
             const prUrl = isProjectScan ? null : safePrUrl(item.prUrl ?? item.result?.pullRequest?.url);
             const prLink = (label: string, className: string) =>
               prUrl ? (

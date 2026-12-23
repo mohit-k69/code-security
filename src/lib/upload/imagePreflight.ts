@@ -111,7 +111,9 @@ function parseWebpDimensions(bytes: Uint8Array): { width: number; height: number
  */
 export async function inspectAndPreflightImage(
   imageBytes: Uint8Array,
-  fileName: string
+  fileName: string,
+  /** The file's real size when only its first bytes were read (oversized uploads). */
+  declaredSize?: number
 ): Promise<ImagePreflightResult> {
   // 1. Filename safety
   const safeName = validateSafeFileName(fileName);
@@ -120,7 +122,7 @@ export async function inspectAndPreflightImage(
   }
 
   // 2. Size boundary check
-  const size = imageBytes.byteLength;
+  const size = Math.max(imageBytes.byteLength, declaredSize ?? 0);
   if (size > UPLOAD_LIMITS.MAX_IMAGE_SIZE_BYTES) {
     return {
       isSafe: false,

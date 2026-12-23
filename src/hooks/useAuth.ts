@@ -250,9 +250,22 @@ function resolveAuthProvider(
   return undefined;
 }
 
+/** True when both users hold the same values, so React can keep the old object and skip a re-render. */
+function isSameUser(a: User | null, b: User | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of keys) {
+    if ((a as any)[key] !== (b as any)[key]) return false;
+  }
+  return true;
+}
+
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
+  const isInitializingRef = useRef(true);
+  isInitializingRef.current = isInitializing;
   const [providerTokenSetupError, setProviderTokenSetupError] = useState<string | null>(null);
   const lastStoredTokenRef = useRef<string | null>(null);
   const isStoringTokenRef = useRef(false);
@@ -392,14 +405,6 @@ export function useAuth() {
       }
     };
 
-    if (window.location.search.includes('code=') || window.location.hash.includes('access_token=') || oauthError) {
-      console.log('[GITHUB_OAUTH] CALLBACK_DETECTED', {
-        search: window.location.search,
-        hash: window.location.hash,
-        oauthError
-      });
-    }
-
     if (oauthError) {
       isOAuthCallbackPendingRef.current = false;
       cleanOAuthCallbackUrl();
@@ -440,8 +445,6 @@ export function useAuth() {
         return;
       }
       
-      console.log(`[OAUTH_DEBUG] provider=${provider} event=store_token_start has_session=${Boolean(session)} has_provider_token=true has_provider_refresh_token=${Boolean(session.provider_refresh_token)}`);
-
       isStoringTokenRef.current = true;
       lastStoredTokenRef.current = session.provider_token;
 
@@ -473,12 +476,9 @@ export function useAuth() {
           if (data?.error) throw new Error(data.error);
         }
 
-        console.log(`[OAUTH_DEBUG] provider=${provider} store_provider_token=success oauth_connection_exists=true`);
-
         // After successful provider token persistence, refresh linked identities using getUserIdentities()
         try {
           const authIdentities = await loadLinkedProviderIdentities();
-          console.log(`[OAUTH_DEBUG] provider=${provider} identities=${JSON.stringify(authIdentities.map((i: any) => i.provider))}`);
           setUser(prev => updateUserWithIdentities(prev, authIdentities, provider));
         } catch {}
 
@@ -544,7 +544,7 @@ export function useAuth() {
           // do NOT prematurely mark initialization complete as unauthenticated!
           // Supabase's onAuthStateChange will fire momentarily once the code exchange completes.
           if ((hasPendingOAuthCallback() && source === 'syncSession') || (hasPendingOAuthCallback() && source === 'onAuthStateChange')) {
-            console.log(`[AUTH] In-flight OAuth callback detected in URL (${source}), waiting for onAuthStateChange exchange...`);
+            // In-flight OAuth callback in the URL: keep waiting for onAuthStateChange exchange.
             return;
           }
 
@@ -559,13 +559,6 @@ export function useAuth() {
           cleanOAuthCallbackUrl();
         }
         isOAuthCallbackPendingRef.current = false;
-
-        console.log('[AUTH] SESSION_RECEIVED', {
-          source,
-          userId: session.user.id,
-          email: session.user.email,
-          hasProviderToken: Boolean(session.provider_token)
-        });
 
         const meta = session.user.user_metadata;
         const identities = session.user.identities || [];
@@ -645,7 +638,9 @@ export function useAuth() {
             azureUsername: prev?.azureUsername,
           };
           const explicitProv = session.provider_token ? flowProvider : null;
-          return updateUserWithIdentities(baseUser, identities, explicitProv);
+          const next = updateUserWithIdentities(baseUser, identities, explicitProv);
+          // A token refresh brings the same user again: keep the old object (no re-render).
+          return isSameUser(prev, next) ? prev : next;
         });
 
         // When returning from an OAuth callback with a provider_token, persist it before unblocking UI
@@ -673,7 +668,6 @@ export function useAuth() {
         // so their connection state won't appear in getUserIdentities.
         // We must automatically verify them if we just returned from their OAuth flow.
         if (wasPendingOAuthCallback && flowProvider && (flowProvider === 'bitbucket' || flowProvider === 'azure')) {
-          console.log(`[OAUTH_DEBUG] Automatically verifying Vercel provider: ${flowProvider}`);
           retryProviderTokenSetup(flowProvider);
         }
       } catch (err) {
@@ -730,15 +724,12 @@ export function useAuth() {
     let oauthTimeoutId: any = null;
     if (hasPendingOAuthCallback()) {
       oauthTimeoutId = setTimeout(() => {
-        setIsInitializing((curr) => {
-          if (curr) {
-            console.warn('[AUTH] OAuth exchange timeout reached, unblocking UI.');
-            isOAuthCallbackPendingRef.current = false;
-            syncSession();
-            return false;
-          }
-          return curr;
-        });
+        // Side effects stay out of the state updater (React may run an updater twice).
+        if (!isInitializingRef.current) return;
+        console.warn('[AUTH] OAuth exchange timeout reached, unblocking UI.');
+        isOAuthCallbackPendingRef.current = false;
+        setIsInitializing(false);
+        syncSession();
       }, 8000);
     }
 
@@ -780,7 +771,8 @@ export function useAuth() {
 
         if (window.opener) {
           try {
-            window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', workflow }, '*');
+            // The sign-in popup returns to this app's own origin, like its opener.
+            window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', workflow }, window.location.origin);
           } catch {}
         }
         window.close();
@@ -791,6 +783,8 @@ export function useAuth() {
     });
 
     const handleMessage = (e: MessageEvent) => {
+      // Only this app's own sign-in popup may ask for a session refresh.
+      if (e.origin !== window.location.origin) return;
       if (e.data?.type === 'OAUTH_AUTH_SUCCESS') {
         syncSession();
       }

@@ -156,7 +156,6 @@ export function GithubWorkflow({
     setIsConnectingGithub(true);
     setLinkError('');
     try {
-      console.log('[GITHUB_OAUTH] BUTTON_CLICKED (Custom Integration Flow)');
       const { data: { session } } = await supabase.auth.getSession();
       
       if (!session) {
@@ -185,7 +184,6 @@ export function GithubWorkflow({
 
       const data = await res.json();
       if (data.url) {
-        console.log('[GITHUB_OAUTH] INTEGRATION_REDIRECT_URL', data.url);
         window.location.assign(data.url);
       } else {
         setLinkError('Invalid response from server.');
@@ -226,8 +224,6 @@ export function GithubWorkflow({
           ? { owner: repo.owner.login, repo: repo.name, scope: 'project' }
           : { owner: repo.owner.login, repo: repo.name, prNumber }
       });
-      console.log("invoke result", data);
-      console.log("JSON", JSON.stringify(data, null, 2));
       
       if (error) {
         const details = await readFunctionError(error);

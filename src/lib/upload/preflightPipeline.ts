@@ -169,7 +169,7 @@ export async function runPreflightPipeline(
   // 3. Process based on upload type
   if (uploadType === 'zip') {
     notify('archive_structure', 'in_progress', 'Inspecting ZIP archive in quarantine...');
-    const zipResult = await inspectAndExtractZip(firstFile.bytes);
+    const zipResult = await inspectAndExtractZip(firstFile.bytes, firstFile.size);
 
     if (!zipResult.isSafe || zipResult.error) {
       notify('archive_structure', 'failed', zipResult.error);
@@ -189,7 +189,7 @@ export async function runPreflightPipeline(
     notify('archive_structure', 'passed', 'Image format confirmed');
     notify('file_safety', 'in_progress', 'Decoding image dimensions & sanitizing...');
 
-    const imageResult = await inspectAndPreflightImage(firstFile.bytes, firstFile.name);
+    const imageResult = await inspectAndPreflightImage(firstFile.bytes, firstFile.name, firstFile.size);
     if (!imageResult.isSafe || !imageResult.metadata || !imageResult.preparedFile) {
       notify('file_safety', 'failed', imageResult.error);
       return makeRejectedResult(firstFile.name, imageResult.error || 'Invalid or malformed image.', 'image');

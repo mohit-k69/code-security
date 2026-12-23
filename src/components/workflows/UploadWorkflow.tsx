@@ -12,6 +12,7 @@ import {
   createProjectFileFromOcr,
   MIN_OCR_CONFIDENCE_THRESHOLD,
 } from '../../lib/upload/ocrEngine';
+import { UPLOAD_LIMITS } from '../../lib/upload/fileSignature';
 
 interface UploadWorkflowProps {
   setActiveWorkflow: (workflow: 'none') => void;
@@ -68,9 +69,11 @@ export function UploadWorkflow({
 
     try {
       // Convert browser File instances to bytes for quarantined inspection
+      // A file over the largest upload limit is refused by its size alone, so only its
+      // first bytes (enough to tell its type) are read instead of loading it all into memory.
       const fileBuffers = await Promise.all(
         rawFiles.map(async (f) => {
-          const arrayBuf = await f.arrayBuffer();
+          const arrayBuf = await (f.size > UPLOAD_LIMITS.MAX_ZIP_SIZE_BYTES ? f.slice(0, 64 * 1024) : f).arrayBuffer();
           return {
             name: f.name,
             bytes: new Uint8Array(arrayBuf),

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { useIsPhone } from './hooks/useIsPhone';
 import { motion, useReducedMotion } from 'motion/react';
 import { ChevronLeft } from 'lucide-react';
@@ -18,6 +18,7 @@ import { Header } from './components/layout/Header';
 import { DesktopMainTabs, PhoneMainTabs } from './components/layout/MainTabs';
 import { DesktopScanLimit, PhoneScanLimit } from './components/layout/ScanLimit';
 import { WorkflowSelector } from './components/workflows/WorkflowSelector';
+import { ErrorBoundary, ReportCrashFallback } from './components/common/ErrorBoundary';
 
 // Lazily Loaded Feature Workflows & Modals for Fast Initial Render
 const Onboarding = React.lazy(() => import('./Onboarding'));
@@ -28,7 +29,6 @@ const SecurityReportPanel = React.lazy(() => import('./components/workflows/Secu
 const GithubWorkflow = React.lazy(() => import('./components/workflows/GithubWorkflow').then(m => ({ default: m.GithubWorkflow })));
 const GitlabWorkflow = React.lazy(() => import('./components/workflows/GitlabWorkflow').then(m => ({ default: m.GitlabWorkflow })));
 const BitbucketWorkflow = React.lazy(() => import('./components/workflows/BitbucketWorkflow').then(m => ({ default: m.BitbucketWorkflow })));
-const AzureWorkflow = React.lazy(() => import('./components/workflows/AzureWorkflow').then(m => ({ default: m.AzureWorkflow })));
 const SyncCodeWorkflow = React.lazy(() => import('./components/workflows/SyncCodeWorkflow').then(m => ({ default: m.SyncCodeWorkflow })));
 const HistoryView = React.lazy(() => import('./components/analysis/HistoryView').then(m => ({ default: m.HistoryView })));
 const ProfileModal = React.lazy(() => import('./components/auth/ProfileModal').then(m => ({ default: m.ProfileModal })));
@@ -63,10 +63,6 @@ export default function App() {
     analysisResult,
     setAnalysisResult,
     analysisError,
-    activeCategory,
-    setActiveCategory,
-    expandedFinding,
-    setExpandedFinding,
     pastedCode,
     setPastedCode,
     uploadedFiles,
@@ -78,7 +74,6 @@ export default function App() {
     handleFileUpload,
     handleCheckVibe,
     handleStartUploadReview,
-    filteredFindings,
     isLimitReached,
     scanQuota,
     refreshScanQuota
@@ -171,8 +166,9 @@ export default function App() {
   }, [user?.id]);
 
   // Track page views and review history navigation
+  const signedInUserId = user?.id;
   useEffect(() => {
-    if (!user) return;
+    if (!signedInUserId) return;
 
     if (activeTab === 'reviewed') {
       trackPageView('/reviewed', 'Cody - Review History');
@@ -182,7 +178,7 @@ export default function App() {
       const title = `Cody - ${activeWorkflow === 'none' ? 'Home' : activeWorkflow.toUpperCase()}`;
       trackPageView(path, title);
     }
-  }, [activeTab, activeWorkflow, user]);
+  }, [activeTab, activeWorkflow, signedInUserId]);
 
   const shouldReduceMotion = useReducedMotion();
 
@@ -270,6 +266,17 @@ export default function App() {
     : errorOwner?.error === analysisError ? errorOwner.workflow : (scanStartedIn ?? activeWorkflow);
   const resultFor = (workflow: string) => (resultIn === workflow ? analysisResult : null);
   const hasScanFor = (workflow: string) => scanningIn === workflow || Boolean(resultFor(workflow)?.verdict);
+
+  // Leaving GitLab or Bitbucket drops its finished result, as closing a GitHub repository
+  // does: otherwise reopening that provider showed the old report beside the project list.
+  const previousWorkflowRef = useRef(activeWorkflow);
+  useEffect(() => {
+    const left = previousWorkflowRef.current;
+    previousWorkflowRef.current = activeWorkflow;
+    if (left === activeWorkflow || (left !== 'gitlab' && left !== 'bitbucket')) return;
+    if (!isAnalyzing && resultIn === left) setAnalysisResult(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeWorkflow]);
 
   // A repository scan (PR or whole project) is running or its result is showing.
   // It then uses the Upload Files 2-pane layout: no main tabs, repo & PRs left, results right.
@@ -770,14 +777,16 @@ export default function App() {
                           </div>
                         )}
                         <div className={isPhoneSplit ? 'flex-1 min-h-0 flex' : 'contents'}>
-                          <Suspense fallback={<FallbackSpinner />}>
-                            <SecurityReportPanel
-                              report={reportHere?.verdict ? reportHere : null}
-                              isAnalyzing={isAnalyzingHere}
-                              workflow={activeWorkflow}
-                              analysisError={errorHere}
-                            />
-                          </Suspense>
+                          <ErrorBoundary fallback={<ReportCrashFallback />} resetKey={reportHere}>
+                            <Suspense fallback={<FallbackSpinner />}>
+                              <SecurityReportPanel
+                                report={reportHere?.verdict ? reportHere : null}
+                                isAnalyzing={isAnalyzingHere}
+                                workflow={activeWorkflow}
+                                analysisError={errorHere}
+                              />
+                            </Suspense>
+                          </ErrorBoundary>
                         </div>
                       </motion.div>
                     )}

@@ -171,7 +171,7 @@ const FENCE_BY_EXT: Record<string, string> = {
 
 /** Code-fence language for a file path; empty (plain block) when the extension is unknown. */
 export function fenceLanguageForFile(path: string | undefined | null): string {
-  if (!path) return '';
+  if (!path || typeof path !== 'string') return '';
   const base = path.split('/').pop() ?? '';
   if (base.startsWith('.env')) return 'bash';
   const dot = base.lastIndexOf('.');

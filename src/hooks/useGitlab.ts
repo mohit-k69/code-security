@@ -127,11 +127,6 @@ export function useGitlab(activeWorkflow: string, user?: User | null) {
     const currentInstance = connectionInstanceRef.current;
     setIsFetchingProjects(true);
     setGitlabProjectsError('');
-    console.log('[GITLAB_OAUTH] PROJECT_FETCH_START', {
-      isGitlabConnected,
-      user: user?.id,
-      email: user?.email
-    });
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const headers = session?.access_token
@@ -143,13 +138,6 @@ export function useGitlab(activeWorkflow: string, user?: User | null) {
       });
 
       if (connectionInstanceRef.current !== currentInstance) return;
-
-      console.log('[GITLAB_OAUTH] PROJECT_FETCH_RESULT', {
-        success: !error && !data?.error,
-        count: Array.isArray(data) ? data.length : undefined,
-        data,
-        error
-      });
 
       if (error) {
         let errorMsg = error.message;

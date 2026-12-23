@@ -135,11 +135,6 @@ export function useGithub(activeWorkflow: string, user?: User | null) {
     const currentInstance = connectionInstanceRef.current;
     setIsFetchingRepos(true);
     setGithubReposError('');
-    console.log('[GITHUB_OAUTH] REPOSITORY_FETCH_START', {
-      isGithubConnected,
-      user: user?.id,
-      email: user?.email
-    });
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const headers = session?.access_token

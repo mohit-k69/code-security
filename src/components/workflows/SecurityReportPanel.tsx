@@ -85,7 +85,17 @@ export function generateRemediationMarkdown(report: any, findings: any[], kind?:
   return buildReportMarkdown(model, targetName, report?.generatedAt || report?.timestamp);
 }
 
-export function SecurityReportPanel({ 
+/** Only real finding objects: saved or AI-made reports can hold nulls or stray values. */
+const findingList = (value: unknown): any[] =>
+  Array.isArray(value) ? value.filter((f) => f !== null && typeof f === 'object') : [];
+
+/**
+ * Memoized: App re-renders on every key typed in Paste Code, while the report's
+ * props stay the same, so the report is not rebuilt for each keystroke.
+ */
+export const SecurityReportPanel = React.memo(SecurityReportPanelView);
+
+function SecurityReportPanelView({ 
   report, 
   isAnalyzing,
   workflow,
@@ -144,15 +154,15 @@ export function SecurityReportPanel({
 
   let allFindings: any[] = [];
   if (Array.isArray(report.findings)) {
-    allFindings = report.findings.map((f: any) => {
+    allFindings = findingList(report.findings).map((f: any) => {
       const { rank, label } = getSeverityRank(f);
       const cat = f.category || getCategoryFromRule(f.rule);
       return { ...f, category: cat, _severityRank: rank, _severityLabel: label };
     });
   } else if (report.findings) {
-    const criticalList = (report.findings?.critical || []).map((f: any) => ({ ...f, category: f.category || getCategoryFromRule(f.rule), _severityRank: 1, _severityLabel: 'HIGH' as const }));
-    const warningList = (report.findings?.warning || []).map((f: any) => ({ ...f, category: f.category || getCategoryFromRule(f.rule), _severityRank: 2, _severityLabel: 'MEDIUM' as const }));
-    const infoList = (report.findings?.info || []).map((f: any) => ({ ...f, category: f.category || getCategoryFromRule(f.rule), _severityRank: 3, _severityLabel: 'LOW' as const }));
+    const criticalList = findingList(report.findings?.critical).map((f: any) => ({ ...f, category: f.category || getCategoryFromRule(f.rule), _severityRank: 1, _severityLabel: 'HIGH' as const }));
+    const warningList = findingList(report.findings?.warning).map((f: any) => ({ ...f, category: f.category || getCategoryFromRule(f.rule), _severityRank: 2, _severityLabel: 'MEDIUM' as const }));
+    const infoList = findingList(report.findings?.info).map((f: any) => ({ ...f, category: f.category || getCategoryFromRule(f.rule), _severityRank: 3, _severityLabel: 'LOW' as const }));
     allFindings = [...criticalList, ...warningList, ...infoList];
   }
 
@@ -195,7 +205,8 @@ export function SecurityReportPanel({
         verdict: effectiveVerdict
       };
       const mdContent = generateRemediationMarkdown(reportForDownload, allFindings, scanKind);
-      const rawName = report.repository?.name || (typeof report.repository === 'string' ? report.repository : null) || 'code';
+      const repoName = report.repository?.name || (typeof report.repository === 'string' ? report.repository : null);
+      const rawName = typeof repoName === 'string' && repoName ? repoName : 'code';
       const cleanName = rawName.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase() || 'code';
       const fileName = `${cleanName}-security-report.md`;
 
