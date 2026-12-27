@@ -17,6 +17,11 @@ export interface OwnReviewRow {
   commit_sha: string | null;
   verdict: string | null;
   created_at: string;
+  /** Whole-project scans done in parts: counts from report.projectScan, when present. */
+  total_files?: unknown;
+  checked_files?: unknown;
+  pending_files?: unknown;
+  batch?: unknown;
 }
 
 /** A commit the user scanned that had no code to check (pr_reviews.no_code). */
@@ -62,6 +67,26 @@ export interface ProjectStatus {
   lastReviewId: string | null;
   lastScannedAt: string | null;
   lastVerdict: string | null;
+  /**
+   * How far the latest scan got, when it was done in parts: files checked out of the
+   * project's code files, and files a "Scan Pending" can still check.
+   */
+  progress: ProjectScanProgress | null;
+}
+
+export interface ProjectScanProgress {
+  batch: number;
+  totalFiles: number;
+  checkedFiles: number;
+  pendingFiles: number;
+}
+
+function readRowProgress(row: OwnReviewRow | null): ProjectScanProgress | null {
+  if (!row) return null;
+  const whole = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+  const { batch, total_files, checked_files, pending_files } = row;
+  if (!whole(batch) || !whole(total_files) || !whole(checked_files) || !whole(pending_files)) return null;
+  return { batch, totalFiles: total_files, checkedFiles: checked_files, pendingFiles: pending_files };
 }
 
 export function classifyProject(head: DefaultBranchHead, reviews: OwnReviewRow[]): ProjectStatus {
@@ -77,6 +102,7 @@ export function classifyProject(head: DefaultBranchHead, reviews: OwnReviewRow[]
     lastReviewId: latest?.id ?? null,
     lastScannedAt: latest?.created_at ?? null,
     lastVerdict: latest?.verdict ?? null,
+    progress: readRowProgress(latest),
   };
 }
 
@@ -196,7 +222,8 @@ export async function listPullRequests(
 async function loadProjectStatus(admin: SupabaseClient, scope: RepoScope, head: DefaultBranchHead): Promise<ProjectStatus> {
   const { data, error } = await admin
     .from("reviews")
-    .select("id, pr_number, commit_sha, verdict, created_at")
+    // Only the counts from the report, not its list of checked files.
+    .select("id, pr_number, commit_sha, verdict, created_at, batch:report->projectScan->batch, total_files:report->projectScan->totalFiles, checked_files:report->projectScan->checkedFiles, pending_files:report->projectScan->pendingFiles")
     .eq("user_id", scope.userId)
     .eq("review_type", scope.provider)
     .eq("repository_owner", scope.owner)

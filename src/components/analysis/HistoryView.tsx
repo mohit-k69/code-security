@@ -4,6 +4,7 @@ import { safePrUrl, type ReviewedItem } from '../../lib/reviewsService';
 import { formatTimeAgo } from '../../lib/timeAgo';
 import { HistoricalReportView } from './HistoricalReportView';
 import { ErrorBoundary, ReviewCrashFallback } from '../common/ErrorBoundary';
+import { readProjectProgress } from '../../lib/projectScan';
 
 interface HistoryViewProps {
   reviewedItems: ReviewedItem[];
@@ -296,8 +297,13 @@ export function HistoryView({
             const isProjectScan = item.result?.scope === 'project' || item.result?.pullRequest?.scope === 'project';
             const prDisplay = isProjectScan ? 'Whole project' : item.pr ? `PR #${item.pr}` : 'PR —';
             const desktopPrDisplay = isProjectScan ? 'Whole project' : item.pr ? `PR #${item.pr}` : '—';
-            // "Add login page · feature/login": which PR this scan was for.
-            const prDetail = [item.prTitle, item.prBranch]
+            // "Add login page · feature/login": which PR this scan was for. A whole project
+            // scanned in parts also says how far it got: "Whole project · main · 100 of 150 files".
+            const progress = isProjectScan ? readProjectProgress(item.result?.projectScan) : null;
+            const progressText = progress && (progress.pendingFiles > 0 || progress.batch > 1)
+              ? `${progress.checkedFiles} of ${progress.totalFiles} files`
+              : '';
+            const prDetail = [item.prTitle, item.prBranch, progressText]
               .map((value) => (typeof value === 'string' ? value.trim() : ''))
               .filter(Boolean)
               .join(' · ');

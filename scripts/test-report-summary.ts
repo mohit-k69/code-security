@@ -16,6 +16,7 @@ import {
   MAX_PROMPT_LINES,
   MAX_PROMPT_LINES_URGENT,
   getReportLanguages,
+  getScopeLabel,
 } from '../src/lib/reportSummary';
 
 let passed = 0;
@@ -457,6 +458,40 @@ test('the coding language shows next to what was scanned', () => {
   // Unknown: nothing shown
   assert.deepStrictEqual(getReportLanguages({}, [], 'project'), []);
   assert(!buildReportMarkdown(buildReportModel({}, [], 'PASS', { kind: 'project' }), 'acme/shop').includes(' ·  · '));
+});
+
+test('a whole project scanned in parts: progress, pending files and what Scan Pending does', () => {
+  const projectScan = { batch: 1, totalFiles: 150, checkedFiles: 100, pendingFiles: 50, checkedPaths: [] };
+  const report = { verdict: 'NOT_VERIFIED', projectScan, limits: { notCheckedFiles: { count: 50, checked: 100 } } };
+  const model = buildReportModel(report, [], 'NOT_VERIFIED', { kind: 'project', scopeLabel: 'Whole project · main' });
+  assert.deepStrictEqual(model.projectProgress, { batch: 1, totalFiles: 150, checkedFiles: 100, pendingFiles: 50 });
+  assert.strictEqual(model.headline, '100 of 150 files checked so far. Scan the pending files to finish.');
+  assert.deepStrictEqual(model.limits!.items, ['50 files are pending: each scan checks up to 100 files, most important first.']);
+  assert(/^Scan Pending checks the next files/.test(model.limits!.next!), model.limits!.next!);
+  // Never a count or a name of the checks
+  assert(!/check(s)? (ran|run)|\b\d+ checks?\b/i.test(JSON.stringify(model.limits)), JSON.stringify(model.limits));
+
+  // Problems found: the problem headline stays, the progress box is still there
+  const failing = buildReportModel({ ...report, verdict: 'FAIL' }, [idor], 'FAIL', { kind: 'project' });
+  assert(/problem/.test(failing.headline), failing.headline);
+  assert.strictEqual(failing.projectProgress!.pendingFiles, 50);
+
+  // A file too big for one scan: not pending, and the next step says what to do
+  const big = buildReportModel(
+    { verdict: 'NOT_VERIFIED', projectScan: { ...projectScan, batch: 2, checkedFiles: 149, pendingFiles: 0 }, limits: { notCheckedFiles: { count: 1, checked: 149 } } },
+    [], 'NOT_VERIFIED', { kind: 'project' });
+  assert.deepStrictEqual(big.limits!.items, ['1 file is too big to check in one scan.']);
+  assert(/^Split that file/.test(big.limits!.next!), big.limits!.next!);
+
+  // Every file checked over 2 parts: no box, and the scanned line says so
+  const done = { verdict: 'PASS', pullRequest: { branch: 'main' }, projectScan: { ...projectScan, batch: 2, checkedFiles: 150, pendingFiles: 0 } };
+  const doneModel = buildReportModel(done, [], 'PASS', { kind: 'project' });
+  assert.strictEqual(doneModel.limits, null);
+  assert.strictEqual(getScopeLabel(done, 'project'), 'Whole project · main · 150 files, in 2 parts');
+  // One part that covered everything, PR scans and older reports: no progress
+  assert.strictEqual(getScopeLabel({ pullRequest: { branch: 'main' }, projectScan: { ...projectScan, pendingFiles: 0 } }, 'project'), 'Whole project · main');
+  assert.strictEqual(buildReportModel(report, [], 'NOT_VERIFIED', { kind: 'pr' }).projectProgress, null);
+  assert.strictEqual(buildReportModel({ projectScan: { batch: 'x' } }, [], 'PASS', { kind: 'project' }).projectProgress, null);
 });
 
 console.log(`\n  ${passed} report summary tests passed\n`);

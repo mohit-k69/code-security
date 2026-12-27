@@ -20,6 +20,7 @@ import {
   formatUpdatedAgo,
   groupPullRequests,
 } from '../../../lib/pullRequestList';
+import { checkedPercent, nextBatchSize } from '../../../lib/projectScan';
 
 interface PullRequestPickerProps {
   /** "owner/repo", shown at the top. */
@@ -36,6 +37,8 @@ interface PullRequestPickerProps {
   onScan: (item: PullRequestListItem) => void;
   /** Scan the whole project: the live code on the default branch. */
   onScanProject: () => void;
+  /** "Scan Pending": check the next files of the whole-project scan at this commit. */
+  onScanPending?: (commitSha: string) => void;
   onOpenReport: (reviewId: string) => void;
   /** What is being scanned right now: a PR number, the whole project, or nothing. */
   scanning: number | 'project' | null;
@@ -49,29 +52,40 @@ function ProjectCard({
   scanning,
   isLimitReached,
   onScanProject,
+  onScanPending,
   onOpenReport,
 }: {
   project: ProjectStatus;
   scanning: number | 'project' | null;
   isLimitReached: boolean;
   onScanProject: () => void;
+  onScanPending?: (commitSha: string) => void;
   onOpenReport: (reviewId: string) => void;
 }) {
   const isBusy = scanning !== null;
   const isScanning = scanning === 'project';
   const lastScanned = formatUpdatedAgo(project.lastScannedAt);
   const canScan = project.status !== 'scanned';
+  // The latest scan is of the live code but didn't reach every file yet: Scan Pending checks the next ones.
+  const pending = project.status === 'scanned' && project.progress && project.progress.pendingFiles > 0 ? project.progress : null;
+  const canScanPending = Boolean(pending && onScanPending);
+  const hasAction = canScan || canScanPending;
   const statusLine =
     project.status === 'new'
       ? 'Not scanned yet'
       : project.status === 'updated'
         ? `Changed since your last scan${lastScanned ? ` (${lastScanned})` : ''}`
-        : `Up to date${lastScanned ? ` · scanned ${lastScanned}` : ''} · ${verdictLabel(project.lastVerdict)}`;
+        : pending
+          ? `${pending.checkedFiles} of ${pending.totalFiles} files checked · ${pending.pendingFiles} pending`
+          : `Up to date${lastScanned ? ` · scanned ${lastScanned}` : ''} · ${verdictLabel(project.lastVerdict)}`;
+  const scanButtonClass = `inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[13px] font-medium transition-colors ${
+    isBusy || isLimitReached ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-[#3f2a24] text-white hover:bg-[#2c1d19]'
+  }`;
   return (
     <section
       aria-label="Whole project"
       className={`bg-white rounded-2xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 ${
-        canScan ? 'border-emerald-200 ring-1 ring-emerald-100' : 'border-gray-200'
+        hasAction ? 'border-emerald-200 ring-1 ring-emerald-100' : 'border-gray-200'
       }`}
     >
       <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -85,15 +99,28 @@ function ProjectCard({
           <p className="text-[12px] text-gray-500">Checks the code that is live now, not just one change.</p>
           <p
             className={`text-[12px] mt-0.5 ${
-              project.status === 'updated'
+              project.status === 'updated' || pending
                 ? 'text-blue-700'
                 : project.status === 'scanned'
                   ? project.lastVerdict === 'FAIL' ? 'text-red-700' : 'text-emerald-700'
                   : 'text-gray-600'
             }`}
+            data-testid="project-card-status"
           >
             {statusLine}
           </p>
+          {pending && (
+            <div
+              className="mt-2 h-1.5 w-full max-w-[220px] rounded-full bg-gray-100 overflow-hidden"
+              role="progressbar"
+              aria-label="Files checked"
+              aria-valuemin={0}
+              aria-valuemax={pending.totalFiles}
+              aria-valuenow={pending.checkedFiles}
+            >
+              <div className="h-full rounded-full bg-emerald-500" style={{ width: `${checkedPercent(pending)}%` }} />
+            </div>
+          )}
         </div>
       </div>
       <div className="flex items-center gap-2 shrink-0 sm:justify-end">
@@ -103,11 +130,31 @@ function ProjectCard({
             onClick={() => onOpenReport(project.lastReviewId!)}
             disabled={isBusy}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-              canScan ? 'text-gray-600 hover:bg-gray-100' : 'bg-gray-100 text-gray-800 hover:bg-gray-200'
+              hasAction ? 'text-gray-600 hover:bg-gray-100' : 'bg-gray-100 text-gray-800 hover:bg-gray-200'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
             {canScan ? 'Last report' : 'View report'}
+          </button>
+        )}
+        {canScanPending && pending && (
+          <button
+            type="button"
+            onClick={() => onScanPending!(project.headSha)}
+            disabled={isBusy || isLimitReached}
+            title={isLimitReached ? 'Daily scan limit reached' : `Check up to ${nextBatchSize(pending)} more files`}
+            data-testid="project-card-scan-pending"
+            className={scanButtonClass}
+          >
+            {isScanning ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Scanning…
+              </>
+            ) : isLimitReached ? (
+              'Limit reached'
+            ) : (
+              'Scan Pending'
+            )}
           </button>
         )}
         {canScan && (
@@ -116,9 +163,7 @@ function ProjectCard({
             onClick={onScanProject}
             disabled={isBusy || isLimitReached}
             title={isLimitReached ? 'Daily scan limit reached' : 'Scan the whole project'}
-            className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[13px] font-medium transition-colors ${
-              isBusy || isLimitReached ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-[#3f2a24] text-white hover:bg-[#2c1d19]'
-            }`}
+            className={scanButtonClass}
           >
             {isScanning ? (
               <>
@@ -181,6 +226,7 @@ export function PullRequestPicker({
   onBack,
   onScan,
   onScanProject,
+  onScanPending,
   onOpenReport,
   scanning,
   isLimitReached,
@@ -249,6 +295,7 @@ export function PullRequestPicker({
           scanning={scanning}
           isLimitReached={isLimitReached}
           onScanProject={onScanProject}
+          onScanPending={onScanPending}
           onOpenReport={onOpenReport}
         />
       )}

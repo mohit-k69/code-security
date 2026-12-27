@@ -39,6 +39,40 @@ export function cleanMissingContext(items: string[]): string[] {
   return out.slice(0, 4);
 }
 
+/** What the verdict needs from each check: a full result or a saved report's summary of one. */
+export interface VerdictInput {
+  verdict: string;
+  status: string;
+  applicability?: string;
+}
+
+/**
+ * The overall verdict. One rule for every kind of scan (pull request, whole
+ * project, pasted code, uploaded files), and for a whole project scanned in parts:
+ *  1. Any finding, or a check that answered FAIL: FAIL.
+ *  2. Nothing for the checks to read (no code, or .env changes without
+ *     secrets), as the scan reported it: PASS, marked "nothing to check".
+ *  3. NOT_VERIFIED when part of the review is missing: no check ran, a check
+ *     errored, a check that applies to this code could not decide, or code
+ *     files were skipped (a language we can't read, or past the size limit).
+ *  4. Otherwise PASS. A check that does not apply to this code (nothing in it
+ *     concerns that check) never holds the verdict back.
+ */
+export function overallVerdict(
+  checks: VerdictInput[],
+  findingCount: number,
+  limits: ReportLimits | undefined,
+): RepositoryVerdict {
+  if (findingCount > 0 || checks.some((r) => r.verdict === "FAIL")) return "FAIL";
+  if (limits?.nothingToCheck) return "PASS";
+  if (checks.length === 0) return "NOT_VERIFIED";
+
+  const incomplete = checks.some((r) => r.status === "error");
+  const undecided = checks.some((r) => r.verdict === "NOT_VERIFIED" && r.applicability !== "NOT_APPLICABLE");
+  const skippedCode = Boolean(limits?.unreadFiles?.count || limits?.notCheckedFiles?.count);
+  return incomplete || undecided || skippedCode ? "NOT_VERIFIED" : "PASS";
+}
+
 export class ReportGenerator {
 
   /**
@@ -61,7 +95,7 @@ export class ReportGenerator {
     const groupedFindings = this.groupFindingsBySeverity(findings);
     const coverage = this.buildCoverageSummary(results, totalRegisteredCheckpoints);
     const limits = this.buildLimits(results, findings, scope);
-    const verdict = this.computeOverallVerdict(results, findings, limits);
+    const verdict = overallVerdict(results, findings.length, limits);
     const scanId = this.generateScanId(repositoryContext);
 
     return {
@@ -74,37 +108,11 @@ export class ReportGenerator {
       totalFindings: findings.length,
       generatedAt: new Date().toISOString(),
       ...(limits ? { limits } : {}),
+      ...(scope.project ? { projectScan: scope.project } : {}),
     };
   }
 
   // ─── Private Helpers ────────────────────────────────────────────
-
-  /**
-   * The overall verdict. One rule for every kind of scan (pull request, whole
-   * project, pasted code, uploaded files):
-   *  1. Any finding, or a check that answered FAIL: FAIL.
-   *  2. Nothing for the checks to read (no code, or .env changes without
-   *     secrets), as the scan reported it: PASS, marked "nothing to check".
-   *  3. NOT_VERIFIED when part of the review is missing: no check ran, a check
-   *     errored, a check that applies to this code could not decide, or code
-   *     files were skipped (a language we can't read, or past the size limit).
-   *  4. Otherwise PASS. A check that does not apply to this code (nothing in it
-   *     concerns that check) never holds the verdict back.
-   */
-  private computeOverallVerdict(
-    results: CheckpointResult[],
-    findings: AggregatedFinding[],
-    limits: ReportLimits | undefined,
-  ): RepositoryVerdict {
-    if (findings.length > 0 || results.some((r) => r.verdict === "FAIL")) return "FAIL";
-    if (limits?.nothingToCheck) return "PASS";
-    if (results.length === 0) return "NOT_VERIFIED";
-
-    const incomplete = results.some((r) => r.status === "error");
-    const undecided = results.some((r) => r.verdict === "NOT_VERIFIED" && r.applicability !== "NOT_APPLICABLE");
-    const skippedCode = Boolean(limits?.unreadFiles?.count || limits?.notCheckedFiles?.count);
-    return incomplete || undecided || skippedCode ? "NOT_VERIFIED" : "PASS";
-  }
 
   /** What the scan could not cover. Undefined when it covered everything. */
   private buildLimits(results: CheckpointResult[], findings: AggregatedFinding[], scope: ScanScope): ReportLimits | undefined {

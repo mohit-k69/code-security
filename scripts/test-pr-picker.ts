@@ -68,7 +68,7 @@ async function main() {
     const wf = read('src/components/workflows/GithubWorkflow.tsx');
     assert(wf.includes('<PullRequestPicker'), 'picker shown');
     assert(wf.includes('handleAnalyze={openRepo}'), 'Analyze opens the repository list');
-    assert(wf.includes("handleAnalyze = async (repo: GithubRepo, target: number | 'project')"), 'scans always name a PR or the whole project');
+    assert(wf.includes("handleAnalyze = async (repo: GithubRepo, target: number | 'project', pendingCommit?: string | null)"), 'scans always name a PR or the whole project');
     const modals = read('src/components/workflows/github/GithubAnalysisModals.tsx');
     assert(!modals.includes('No Pull Requests'), 'dead-end "No Pull Requests" popup removed');
   });
@@ -108,6 +108,26 @@ async function main() {
     assert(fn.includes("title: 'Whole project'"), 'history title');
     assert(read('src/components/analysis/HistoryView.tsx').includes("'Whole project'"), 'history label');
     assert(read('src/components/analysis/HistoricalReportView.tsx').includes('isProjectScan'), 'report label');
+  });
+
+  await runTest('8b. Scan Pending: the card shows progress and continues the scan at the commit it read', () => {
+    const parsed = parsePullRequestList({
+      status: 'pr_list', pullRequests: [],
+      project: { branch: 'main', headSha: 'abc', status: 'scanned', lastReviewId: 'r1', lastVerdict: 'NOT_VERIFIED', progress: { batch: 1, totalFiles: 150, checkedFiles: 100, pendingFiles: 50 } },
+    });
+    assert(parsed?.project?.progress?.pendingFiles === 50 && parsed.project.progress.totalFiles === 150, 'progress parsed');
+    const bad = parsePullRequestList({ status: 'pr_list', pullRequests: [], project: { branch: 'main', headSha: 'abc', status: 'scanned', progress: { batch: 0, totalFiles: 'x' } } });
+    assert(bad?.project?.progress === null, 'malformed progress dropped');
+    const picker = read('src/components/workflows/shared/PullRequestPicker.tsx');
+    assert(picker.includes("'Scan Pending'") && picker.includes('onScanPending!(project.headSha)'), 'card button continues at the live commit');
+    for (const file of ['src/components/workflows/GithubWorkflow.tsx', 'src/hooks/useRepoScans.ts']) {
+      assert(read(file).includes('...(pendingCommit ? { pendingCommit } : {})'), `${file} sends the commit`);
+    }
+    for (const file of ['GithubWorkflow', 'GitlabWorkflow', 'BitbucketWorkflow']) {
+      assert(read(`src/components/workflows/${file}.tsx`).includes('onScanPendingReady?.(scanPending)'), `${file} hands Scan Pending to the results panel`);
+    }
+    const fn = read('supabase/functions/analyze-repository/index.ts');
+    assert(fn.includes('loadPendingProjectScan') && fn.includes('reqBody.pendingCommit'), 'server continues the latest project report');
   });
 
   await runTest('9. One header: the open repository replaces "GitHub Repository" instead of a second row', () => {

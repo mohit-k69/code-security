@@ -43,6 +43,12 @@ interface SecurityReportPanelProps {
   isAnalyzing: boolean;
   workflow?: string;
   analysisError?: string | null;
+  /**
+   * The open repository's "Scan Pending": checks the next files of this whole-project
+   * report. Absent where no repository screen can run it.
+   */
+  onScanPending?: (report: any) => void;
+  isLimitReached?: boolean;
 }
 
 
@@ -99,7 +105,9 @@ function SecurityReportPanelView({
   report, 
   isAnalyzing,
   workflow,
-  analysisError
+  analysisError,
+  onScanPending,
+  isLimitReached = false,
 }: SecurityReportPanelProps) {
   const [isDownloaded, setIsDownloaded] = useState(false);
 
@@ -229,6 +237,9 @@ function SecurityReportPanelView({
           model={model}
           onDownload={allFindings.length > 0 ? handleDownloadMarkdown : undefined}
           downloaded={isDownloaded}
+          scanPending={onScanPending && model.projectProgress?.pendingFiles
+            ? { onScan: () => onScanPending(report), limitReached: isLimitReached }
+            : undefined}
         />
       </div>
     </div>

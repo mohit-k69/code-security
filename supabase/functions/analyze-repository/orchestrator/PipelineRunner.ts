@@ -11,7 +11,7 @@ import { SanitizationValidator } from "../services/SanitizationValidator.ts";
 import { OpenRouterProvider } from "./providers/OpenRouterProvider.ts";
 import { ReviewOrchestrator, ReviewExecutionResult } from "./ReviewOrchestrator.ts";
 import { ReportGenerator } from "./report/ReportGenerator.ts";
-import type { ScanScope } from "./report/types.ts";
+import type { ScanScope, SecurityReport } from "./report/types.ts";
 import { getEnabledCheckpoints } from "./registry/CheckpointRegistry.ts";
 
 export interface PipelineConfig {
@@ -24,6 +24,11 @@ export interface PipelineConfig {
   commitSha: string;
   /** "project": review the code on the default branch instead of one PR's changes. */
   scope?: 'pr' | 'project';
+  /**
+   * "Scan Pending" on a whole-project scan: the report of the parts already done at
+   * this commit. Its files are skipped, and the new report covers every part.
+   */
+  earlierReport?: SecurityReport;
   openRouterKey: string;
   standardModel: string;
   majorModel: string;
@@ -48,8 +53,9 @@ export class PipelineRunner {
     const resolver = new DependencyResolver();
     const contextManager = new ContextManager(providerService, resolver);
     
+    const earlier = config.scope === 'project' ? config.earlierReport?.projectScan : undefined;
     const contextPackage = config.scope === 'project'
-      ? await contextManager.buildProjectContext(owner, repo, selectionResult.commitSha!)
+      ? await contextManager.buildProjectContext(owner, repo, selectionResult.commitSha!, earlier)
       : await contextManager.buildContext(
           owner, 
           repo, 
@@ -58,6 +64,10 @@ export class PipelineRunner {
         );
 
     if ('stage' in contextPackage) {
+      // A next part that finds no file left to check: the earlier report stays the latest.
+      if (earlier && contextPackage.message.includes('No supported source files')) {
+        return { type: 'error', message: 'There are no files left that this scan can check.', status: 409 };
+      }
       if (
         contextPackage.message.includes('No supported source files') ||
         contextPackage.message.includes('No changed files')
@@ -101,6 +111,7 @@ export class PipelineRunner {
     const executionResult = await orchestrator.review(sanitizedPackage, {
       deterministicOnly: secretsOnly,
       scope: contextPackage.metadata.scope,
+      ...(earlier ? { earlierReport: config.earlierReport } : {}),
     });
 
     // .env changes with no secret in them: no AI ran, so it is saved as a scan with no code.

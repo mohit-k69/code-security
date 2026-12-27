@@ -7,7 +7,9 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Loader2,
   Minus,
+  ScanLine,
   X,
 } from 'lucide-react';
 import {
@@ -19,6 +21,7 @@ import {
   PASS_DISCLAIMER,
 } from '../../lib/reportSummary';
 import { describeFailedChecks, QUOTE_NOT_FOUND_NOTE } from '../../lib/findingsGrouping';
+import { checkedPercent, nextBatchSize } from '../../lib/projectScan';
 
 /** Issue cards shown before the "Show N more issues" dropdown. */
 const VISIBLE_ISSUES = 2;
@@ -83,6 +86,66 @@ function IssueNumber({ n, small }: { n: number; small?: boolean }) {
   );
 }
 
+/** What the "Scan Pending" button can do now. */
+export interface ScanPendingAction {
+  onScan: () => void;
+  /** A scan is running: the button waits. */
+  busy?: boolean;
+  /** No scans left today: the button is off and says so. */
+  limitReached?: boolean;
+}
+
+/**
+ * A whole project scanned in parts: how many files are checked, and the button that checks the
+ * next ones. Without an action (a report opened from Reviews) only the progress shows.
+ */
+function ProjectProgress({ model, action }: { model: ReportModel; action?: ScanPendingAction }) {
+  const progress = model.projectProgress;
+  if (!progress || progress.pendingFiles <= 0) return null;
+  const percent = checkedPercent(progress);
+  const off = Boolean(action?.busy || action?.limitReached);
+  const next = nextBatchSize(progress);
+  return (
+    <div className="flex flex-col gap-3 pt-1" data-testid="scan-pending">
+      <div className="flex items-center gap-3">
+        <div
+          className="flex-1 h-2 rounded-full bg-[#E7E5E0] overflow-hidden"
+          role="progressbar"
+          aria-label="Files checked"
+          aria-valuemin={0}
+          aria-valuemax={progress.totalFiles}
+          aria-valuenow={progress.checkedFiles}
+        >
+          <div className="h-full rounded-full bg-[#1C1F24] transition-[width] duration-500" style={{ width: `${percent}%` }} />
+        </div>
+        <span className={`${MONO} text-[12.5px] text-[#646A73] shrink-0`} data-testid="scan-pending-count">
+          {progress.checkedFiles}/{progress.totalFiles} files
+        </span>
+      </div>
+      {action ? (
+        <div className="flex items-center gap-x-3 gap-y-2 flex-wrap">
+          <button
+            type="button"
+            onClick={action.onScan}
+            disabled={off}
+            data-testid="scan-pending-button"
+            title={action.limitReached ? 'Daily scan limit reached' : `Check up to ${next} more files`}
+            className={`${PILL_DARK} disabled:bg-[#DAD7D0] disabled:text-[#646A73] disabled:cursor-not-allowed`}
+          >
+            {action.busy ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <ScanLine className="w-4 h-4" aria-hidden="true" />}
+            {action.busy ? 'Scanning…' : action.limitReached ? 'Limit reached' : 'Scan Pending'}
+          </button>
+          <span className="text-[13px] text-[#646A73]">
+            {action.limitReached ? 'You can scan again when your daily scans reset.' : `Checks up to ${next} more files · uses 1 scan`}
+          </span>
+        </div>
+      ) : (
+        <p className="m-0 text-[13px] text-[#646A73]">Open this project in Sync Code and press Scan Pending to check the rest.</p>
+      )}
+    </div>
+  );
+}
+
 // ─── 1. Verdict ──────────────────────────────────────────────────────────────
 
 function VerdictHeader({
@@ -91,12 +154,14 @@ function VerdictHeader({
   fixCopied,
   onDownload,
   downloaded,
+  scanPending,
 }: {
   model: ReportModel;
   onCopyFix: () => void;
   fixCopied: boolean;
   onDownload?: () => void;
   downloaded?: boolean;
+  scanPending?: ScanPendingAction;
 }) {
   const tone = model.status === 'fail'
     ? { circle: 'bg-[#FCEBEA]', icon: <X className="w-[22px] h-[22px] text-[#B42318]" strokeWidth={2.4} />, tag: 'bg-[#FCEBEA] text-[#A1261F]' }
@@ -154,6 +219,7 @@ function VerdictHeader({
             {model.limits.items.map((item, i) => <li key={i}>{item}</li>)}
           </ul>
           {model.limits.next && <p className="m-0"><strong>Next:</strong> {model.limits.next}</p>}
+          <ProjectProgress model={model} action={scanPending} />
         </div>
       )}
       {model.caveat && (
@@ -438,6 +504,8 @@ export interface ScanReportProps {
   model: ReportModel;
   onDownload?: () => void;
   downloaded?: boolean;
+  /** Whole-project scans with files still pending: what "Scan Pending" does here. */
+  scanPending?: ScanPendingAction;
 }
 
 /**
@@ -445,7 +513,7 @@ export interface ScanReportProps {
  * one fix prompt, then the steps only the user can take.
  * Used by the live results panel and by a review opened from history.
  */
-export function ScanReport({ model, onDownload, downloaded }: ScanReportProps) {
+export function ScanReport({ model, onDownload, downloaded, scanPending }: ScanReportProps) {
   const [copied, copy] = useCopied();
   const footer = [
     model.status === 'pass' || model.status === 'nothing' ? '' : 'No scan can promise code is 100% safe.',
@@ -460,6 +528,7 @@ export function ScanReport({ model, onDownload, downloaded }: ScanReportProps) {
         fixCopied={copied === 'fix-header'}
         onDownload={onDownload}
         downloaded={downloaded}
+        scanPending={scanPending}
       />
       {model.issues.length > 0 && <IssuesSection model={model} />}
       {model.impact && model.status !== 'pass' && <ImpactSection model={model} />}

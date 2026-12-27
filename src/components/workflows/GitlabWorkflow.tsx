@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { Loader2 } from 'lucide-react';
 import { useGitlab } from '../../hooks/useGitlab';
@@ -22,6 +22,8 @@ interface GitlabWorkflowProps {
   isLimitReached?: boolean;
   /** Called after a scan fails, so the "scans left today" counter can reload. */
   onScanQuotaChanged?: () => void;
+  /** Hands this screen's "Scan Pending" to the results panel (null when the screen closes). */
+  onScanPendingReady?: (handler: ((report: any) => void) | null) => void;
 }
 
 export function GitlabWorkflow({
@@ -35,6 +37,7 @@ export function GitlabWorkflow({
   setReviewedItems,
   isLimitReached = false,
   onScanQuotaChanged,
+  onScanPendingReady,
 }: GitlabWorkflowProps) {
   const [viewStyle, setViewStyle] = useState<'grid' | 'list'>('grid');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
@@ -82,6 +85,13 @@ export function GitlabWorkflow({
     setIsAnalyzing,
     onScanQuotaChanged,
   });
+
+  // The results panel's "Scan Pending" runs here, where the open repository is known.
+  const { scanPending } = scans;
+  useEffect(() => {
+    onScanPendingReady?.(scanPending);
+    return () => onScanPendingReady?.(null);
+  }, [onScanPendingReady, scanPending]);
 
   const closeProject = () => {
     clearGitlabSelection();
@@ -174,6 +184,7 @@ export function GitlabWorkflow({
             onBack={closeProject}
             onScan={(item) => scans.scan(item.number)}
             onScanProject={() => scans.scan('project')}
+            onScanPending={(commitSha) => scans.scan('project', commitSha)}
             onOpenReport={scans.openReport}
             scanning={scans.scanning}
             isLimitReached={isLimitReached}

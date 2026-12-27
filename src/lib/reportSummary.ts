@@ -18,6 +18,7 @@
  *
  * Pure functions with no AI call and no network: the same report always gives the same text.
  */
+import { PROJECT_BATCH_FILES, readProjectProgress, type ProjectScanProgress } from './projectScan';
 import {
   type ImpactKey,
   BROAD_CWES,
@@ -341,6 +342,11 @@ export interface ReportModel {
   limits: LimitsView | null;
   /** Languages of the code the scan read, most code first (e.g. ["TypeScript"]); empty when unknown. */
   languages: string[];
+  /**
+   * Whole-project scans: how far the scan has got, over all its parts. "Scan Pending"
+   * checks the next files when pendingFiles > 0. Null for other scans and older reports.
+   */
+  projectProgress: ProjectScanProgress | null;
   fileLink?: ReportContext['fileLink'];
 }
 
@@ -793,7 +799,7 @@ function readLimits(report: any): ScanLimits {
 const files = (n: number) => (n === 1 ? '1 file' : `${n} files`);
 
 /** One short bullet per thing the scan couldn't cover, then one next step. Never names a check. */
-function buildLimitsView(limits: ScanLimits, kind: ScanKind): LimitsView | null {
+function buildLimitsView(limits: ScanLimits, kind: ScanKind, progress: ProjectScanProgress | null = null): LimitsView | null {
   const items: string[] = [];
   let next: string | null = null;
   const nextIfNone = (text: string) => { if (!next) next = text; };
@@ -834,7 +840,19 @@ function buildLimitsView(limits: ScanLimits, kind: ScanKind): LimitsView | null 
     items.push(`${files(count)} in a language we can't read yet${which}${like}.`);
     nextIfNone(`Have ${count === 1 ? 'that file' : 'those files'} checked separately: we can't call them safe.`);
   }
-  if (limits.notCheckedFiles) {
+  if (limits.notCheckedFiles && kind === 'project' && progress) {
+    // A whole project scanned in parts: how far it got, and what Scan Pending does next.
+    const { pendingFiles } = progress;
+    const tooBig = Math.max(0, limits.notCheckedFiles.count - pendingFiles);
+    if (pendingFiles > 0) {
+      // The headline (or, with problems found, the progress bar) already gives "42 of 166 checked".
+      items.push(`${files(pendingFiles)} ${pendingFiles === 1 ? 'is' : 'are'} pending: each scan checks up to ${PROJECT_BATCH_FILES} files, most important first.`);
+    }
+    if (tooBig > 0) items.push(`${files(tooBig)} ${tooBig === 1 ? 'is' : 'are'} too big to check in one scan.`);
+    nextIfNone(pendingFiles > 0
+      ? 'Scan Pending checks the next files and adds them to this report. Each part uses 1 scan.'
+      : `Split ${tooBig === 1 ? 'that file' : 'those files'} into smaller ones, then scan the whole project again.`);
+  } else if (limits.notCheckedFiles) {
     const { count, checked } = limits.notCheckedFiles;
     items.push(kind === 'pr'
       ? `${files(count)} in this PR weren't checked: the PR is bigger than one scan can read.`
@@ -851,6 +869,7 @@ function verdictText(
   issues: ReportIssue[],
   failedChecks: FailedCheck[],
   limits: ScanLimits,
+  progress: ProjectScanProgress | null = null,
 ): { badge: string; headline: string } {
   const act = kind === 'pr' ? 'merge' : kind === 'paste' ? 'use this code' : 'ship';
   if (status === 'fail') {
@@ -903,6 +922,9 @@ function verdictText(
     return { badge, headline: "Some of your code is in a language we can't read yet, so we can't call it safe." };
   }
   if (limits.notCheckedFiles) {
+    if (kind === 'project' && progress?.pendingFiles) {
+      return { badge, headline: `${progress.checkedFiles} of ${progress.totalFiles} files checked so far. Scan the pending files to finish.` };
+    }
     return { badge, headline: kind === 'pr' ? 'This PR is too big to check in one scan.' : 'This project is bigger than one scan can read, so part of it wasn\'t checked.' };
   }
   return { badge, headline: "We couldn't confirm this code is safe from what we could see." };
@@ -927,7 +949,8 @@ export function buildReportModel(
   const status: ReportStatus = verdict === 'FAIL' ? 'fail'
     : verdict === 'PASS' ? (scanLimits.nothingToCheck && issues.length === 0 ? 'nothing' : 'pass')
     : 'unverified';
-  const { badge, headline } = verdictText(status, ctx.kind, issues, failedChecks, scanLimits);
+  const progress = ctx.kind === 'project' ? readProjectProgress(report?.projectScan) : null;
+  const { badge, headline } = verdictText(status, ctx.kind, issues, failedChecks, scanLimits, progress);
   const fix = buildFixPlan(issues, ctx.kind);
 
   return {
@@ -949,8 +972,9 @@ export function buildReportModel(
     caveat: ctx.kind === 'paste' && status !== 'nothing' && !scanLimits.unseen.length
       ? "We only saw this code. Problems that depend on the rest of your app (like login checks) can't be confirmed here."
       : null,
-    limits: status === 'nothing' ? null : buildLimitsView(scanLimits, ctx.kind),
+    limits: status === 'nothing' ? null : buildLimitsView(scanLimits, ctx.kind, progress),
     languages: status === 'nothing' ? [] : getReportLanguages(report, findings, ctx.kind),
+    projectProgress: progress,
     fileLink: ctx.fileLink,
   };
 }
@@ -981,7 +1005,14 @@ export function getReportLanguages(report: any, findings: any[], kind: ScanKind)
 export function getScopeLabel(report: any, kind: ScanKind, fallbackName?: string | null): string | null {
   const pr = report?.pullRequest;
   const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null);
-  if (kind === 'project') return `Whole project${text(pr?.branch) ? ` · ${pr.branch}` : ''}`;
+  if (kind === 'project') {
+    // A project scanned in parts, now done: say so, as the box about pending files is gone.
+    const progress = readProjectProgress(report?.projectScan);
+    const parts = progress && progress.batch > 1 && progress.pendingFiles === 0
+      ? ` · ${progress.checkedFiles} files, in ${progress.batch} parts`
+      : '';
+    return `Whole project${text(pr?.branch) ? ` · ${pr.branch}` : ''}${parts}`;
+  }
   if (kind === 'pr') {
     const rawNum = pr?.number ?? report?.repository?.prNumber ?? report?.prNumber;
     const num = typeof rawNum === 'number' || typeof rawNum === 'string' ? rawNum : null;

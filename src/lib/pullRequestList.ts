@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { readProjectProgress, type ProjectScanProgress } from './projectScan';
 import { readFunctionError } from './scanQuota';
 import { formatTimeAgo } from './timeAgo';
 
@@ -34,6 +35,8 @@ export interface ProjectStatus {
   lastReviewId: string | null;
   lastScannedAt: string | null;
   lastVerdict: string | null;
+  /** How far the latest whole-project scan got, when it was done in parts. */
+  progress: ProjectScanProgress | null;
 }
 
 export interface PullRequestList {
@@ -92,6 +95,7 @@ export function parsePullRequestList(raw: any): PullRequestList | null {
           lastReviewId: typeof p.lastReviewId === 'string' ? p.lastReviewId : null,
           lastScannedAt: typeof p.lastScannedAt === 'string' ? p.lastScannedAt : null,
           lastVerdict: typeof p.lastVerdict === 'string' ? p.lastVerdict : null,
+          progress: readProjectProgress(p.progress),
         }
       : null;
   return { pullRequests, recommended, project };

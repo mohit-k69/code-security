@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { useIsPhone } from './hooks/useIsPhone';
 import { motion, useReducedMotion } from 'motion/react';
 import { ChevronLeft } from 'lucide-react';
@@ -240,6 +240,12 @@ export default function App() {
   // Every scan belongs to the screen that started it (Paste Code, Upload Files, GitHub, GitLab,
   // Bitbucket), and its report shows only there: a pasted-code report never appears on the GitLab
   // page. Earlier reports are in Reviews. The scan state is shared, so remember who started it.
+  // "Scan Pending" on a whole-project report: the open repository screen (GitHub, GitLab or
+  // Bitbucket) runs it, so it hands its handler up for the results panel's button.
+  const [scanPendingHandler, setScanPendingHandler] = useState<((report: any) => void) | null>(null);
+  const registerScanPending = useCallback((handler: ((report: any) => void) | null) => {
+    setScanPendingHandler(() => handler);
+  }, []);
   const [scanStartedIn, setScanStartedIn] = useState<string | null>(null);
   const [resultOwner, setResultOwner] = useState<{ result: unknown; workflow: string } | null>(null);
   const [errorOwner, setErrorOwner] = useState<{ error: string; workflow: string } | null>(null);
@@ -664,6 +670,7 @@ export default function App() {
                                 setReviewedItems={setReviewedItems}
                                 isLimitReached={isLimitReached}
                                 onScanQuotaChanged={refreshScanQuota}
+                                onScanPendingReady={registerScanPending}
                               />
                             )}
 
@@ -679,6 +686,7 @@ export default function App() {
                                 setReviewedItems={setReviewedItems}
                                 isLimitReached={isLimitReached}
                                 onScanQuotaChanged={refreshScanQuota}
+                                onScanPendingReady={registerScanPending}
                               />
                             )}
 
@@ -712,6 +720,7 @@ export default function App() {
                                 setIsAnalyzing={setIsAnalyzing}
                                 isLimitReached={isLimitReached}
                                 onScanQuotaChanged={refreshScanQuota}
+                                onScanPendingReady={registerScanPending}
                               />
                             )}
                           </Suspense>
@@ -782,6 +791,8 @@ export default function App() {
                                 isAnalyzing={isAnalyzingHere}
                                 workflow={activeWorkflow}
                                 analysisError={errorHere}
+                                onScanPending={['github', 'gitlab', 'bitbucket'].includes(activeWorkflow) ? scanPendingHandler ?? undefined : undefined}
+                                isLimitReached={isLimitReached}
                               />
                             </Suspense>
                           </ErrorBoundary>

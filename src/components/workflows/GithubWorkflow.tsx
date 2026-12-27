@@ -8,6 +8,7 @@ import { fetchPullRequestList, type PullRequestList, type PullRequestListItem } 
 import { DAILY_LIMIT_REACHED_MESSAGE, readFunctionError, isDailyLimitError } from '../../lib/scanQuota';
 import { type User } from '../../hooks/useAuth';
 import { trackEvent } from '../../lib/posthog';
+import { reportCommit } from '../../lib/projectScan';
 
 // Extracted Components
 import { GithubHeader } from './github/GithubHeader';
@@ -44,6 +45,8 @@ interface GithubWorkflowProps {
   isLimitReached?: boolean;
   /** Called after a scan fails, so the "scans left today" counter can reload. */
   onScanQuotaChanged?: () => void;
+  /** Hands this screen's "Scan Pending" to the results panel (null when the screen closes). */
+  onScanPendingReady?: (handler: ((report: any) => void) | null) => void;
 }
 
 export function GithubWorkflow({
@@ -72,6 +75,7 @@ export function GithubWorkflow({
   setIsAnalyzing,
   isLimitReached = false,
   onScanQuotaChanged,
+  onScanPendingReady,
 }: GithubWorkflowProps) {
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [viewStyle, setViewStyle] = useState<'grid' | 'list'>('grid');
@@ -196,8 +200,12 @@ export function GithubWorkflow({
     }
   };
 
-  /** Scan one PR (by number), or the whole project: the live code on the default branch. */
-  const handleAnalyze = async (repo: GithubRepo, target: number | 'project') => {
+  /**
+   * Scan one PR (by number), or the whole project: the live code on the default branch.
+   * `pendingCommit` ("Scan Pending"): check the next files of the whole-project scan at
+   * that commit instead; the report covers every part so far.
+   */
+  const handleAnalyze = async (repo: GithubRepo, target: number | 'project', pendingCommit?: string | null) => {
     const prNumber = target === 'project' ? undefined : target;
     if (isLimitReached) {
       setAnalysisState({
@@ -211,7 +219,7 @@ export function GithubWorkflow({
     setIsAnalyzing(true);
     setAnalysisResult(null);
     setAnalysisState({ status: 'loading' });
-    trackEvent('analysis_started', { review_type: 'github', scope: target === 'project' ? 'project' : 'pr' });
+    trackEvent('analysis_started', { review_type: 'github', scope: target === 'project' ? 'project' : 'pr', ...(pendingCommit ? { pending: true } : {}) });
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const headers = session?.access_token
@@ -221,7 +229,7 @@ export function GithubWorkflow({
       const { data, error } = await supabase.functions.invoke('analyze-repository', {
         headers,
         body: target === 'project'
-          ? { owner: repo.owner.login, repo: repo.name, scope: 'project' }
+          ? { owner: repo.owner.login, repo: repo.name, scope: 'project', ...(pendingCommit ? { pendingCommit } : {}) }
           : { owner: repo.owner.login, repo: repo.name, prNumber }
       });
       
@@ -286,6 +294,26 @@ export function GithubWorkflow({
     if (selectedRepo) handleAnalyze(selectedRepo, 'project');
   };
 
+  /** "Scan Pending" on the Whole project card: the next files at the commit it scanned. */
+  const handleScanPending = (commitSha: string) => {
+    if (selectedRepo) handleAnalyze(selectedRepo, 'project', commitSha);
+  };
+
+  // The results panel's "Scan Pending" runs here, where the open repository is known.
+  // A ref keeps the handler the panel holds the same while this screen re-renders.
+  const scanPendingRef = useRef<(report: any) => void>(() => {});
+  useEffect(() => {
+    scanPendingRef.current = (report: any) => {
+      const commit = reportCommit(report);
+      if (commit) handleScanPending(commit);
+    };
+  });
+  const scanPending = useCallback((report: any) => scanPendingRef.current(report), []);
+  useEffect(() => {
+    onScanPendingReady?.(scanPending);
+    return () => onScanPendingReady?.(null);
+  }, [onScanPendingReady, scanPending]);
+
   const repoBody = selectedRepo ? (
     // Keyed by repository so each one opens on the "Needs review" tab.
     <div key={selectedRepo.id} className="overflow-y-auto pr-2 pt-3 pl-1 custom-scrollbar">
@@ -298,6 +326,7 @@ export function GithubWorkflow({
         onBack={closeRepo}
         onScan={handleScanPr}
         onScanProject={handleScanProject}
+        onScanPending={handleScanPending}
         onOpenReport={openReport}
         scanning={scanning}
         isLimitReached={isLimitReached}

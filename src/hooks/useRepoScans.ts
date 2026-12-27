@@ -4,6 +4,7 @@ import { fetchPullRequestList, type PullRequestList, type RepoRequest } from '..
 import { type ReviewedItem, reviewedItemFromServerScan, fetchReviewReport } from '../lib/reviewsService';
 import { DAILY_LIMIT_REACHED_MESSAGE, readFunctionError, isDailyLimitError } from '../lib/scanQuota';
 import { trackEvent } from '../lib/posthog';
+import { reportCommit } from '../lib/projectScan';
 
 /** The open repository: how the server identifies it, and how history names it. */
 export interface RepoScanTarget {
@@ -84,8 +85,12 @@ export function useRepoScans({
     if (target) load(target);
   }, [target, load]);
 
-  /** Scan one PR (by number) or the whole project: the live code on the default branch. */
-  const scan = useCallback(async (what: number | 'project') => {
+  /**
+   * Scan one PR (by number) or the whole project: the live code on the default branch.
+   * `pendingCommit` ("Scan Pending"): check the next files of the whole-project scan at
+   * that commit instead; the report covers every part so far.
+   */
+  const scan = useCallback(async (what: number | 'project', pendingCommit?: string | null) => {
     if (!target) return;
     if (isLimitReached) {
       setScanError(DAILY_LIMIT_REACHED_MESSAGE);
@@ -97,14 +102,14 @@ export function useRepoScans({
     setScanError('');
     setIsAnalyzing(true);
     setAnalysisResult(null);
-    trackEvent('analysis_started', { review_type: repo.provider, scope });
+    trackEvent('analysis_started', { review_type: repo.provider, scope, ...(pendingCommit ? { pending: true } : {}) });
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const headers = session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : undefined;
       const { data, error } = await supabase.functions.invoke('analyze-repository', {
         headers,
         body: what === 'project'
-          ? { ...repo.request, provider: repo.provider, scope: 'project' }
+          ? { ...repo.request, provider: repo.provider, scope: 'project', ...(pendingCommit ? { pendingCommit } : {}) }
           : { ...repo.request, provider: repo.provider, prNumber: what },
       });
 
@@ -155,6 +160,12 @@ export function useRepoScans({
     }
   }, [target, isLimitReached, load, onScanQuotaChanged, setAnalysisResult, setIsAnalyzing, setReviewedItems]);
 
+  /** "Scan Pending" on a whole-project report: the next files, at the commit it read. */
+  const scanPending = useCallback((report: any) => {
+    const commit = reportCommit(report);
+    if (commit) scan('project', commit);
+  }, [scan]);
+
   /** Open an earlier report from history. Uses no scan. */
   const openReport = useCallback(async (reviewId: string) => {
     setScanError('');
@@ -176,6 +187,7 @@ export function useRepoScans({
     clearScanError: () => setScanError(''),
     reload,
     scan,
+    scanPending,
     openReport,
   };
 }

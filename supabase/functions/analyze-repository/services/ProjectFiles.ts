@@ -61,13 +61,18 @@ export interface ProjectSelection<T extends { path: string; content: string }> {
  * Most security-relevant files first, then by path for a stable order, until
  * either limit is reached. A file too big for the space left is skipped, and
  * smaller ones after it can still fit.
+ *
+ * `alreadyChecked`: files an earlier part of the same project scan checked. They are
+ * left out, so "Scan Pending" picks the next most security-relevant files, in the
+ * same order the first part used.
  */
 export function selectProjectFiles<T extends { path: string; content: string }>(
   files: T[],
   limits: ProjectFileLimits = DEFAULT_PROJECT_LIMITS,
+  alreadyChecked: ReadonlySet<string> = new Set(),
 ): ProjectSelection<T> {
   const candidates = files
-    .filter((file) => !isIgnoredProjectPath(file.path) && file.content.trim().length > 0)
+    .filter((file) => !alreadyChecked.has(file.path) && !isIgnoredProjectPath(file.path) && file.content.trim().length > 0)
     .sort((a, b) => projectFilePriority(a.path) - projectFilePriority(b.path) || a.path.localeCompare(b.path));
 
   const selected: T[] = [];

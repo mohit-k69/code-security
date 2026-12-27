@@ -6,6 +6,7 @@ import { GitlabService } from "./services/GitlabService.ts";
 import { BitbucketService } from "./services/BitbucketService.ts";
 import { PRSelector } from "./services/PRSelector.ts";
 import { listPullRequests, recordNoCodeScan } from "./services/PRStatus.ts";
+import { loadPendingProjectScan } from "./services/PendingProjectScan.ts";
 import type { ProviderService, PullRequest } from "./services/ProviderService.ts";
 
 const corsHeaders = {
@@ -123,8 +124,22 @@ Deno.serve(async (req) => {
     let pullRequest: PullRequest | null = null;
     let projectBranch: string | null = null;
     let projectUrl: string | null = null;
+    // "Scan Pending": the next files of a whole-project scan, at the commit its report is for.
+    const pendingCommit = scope === 'project' && typeof reqBody.pendingCommit === 'string' && reqBody.pendingCommit
+      ? reqBody.pendingCommit
+      : null;
+    let earlierReport: any = null;
 
-    if (scope === 'project') {
+    if (pendingCommit) {
+      const earlier = await loadPendingProjectScan(supabaseAdmin, { userId: user.id, provider, owner, repo }, pendingCommit);
+      if (!earlier.ok) {
+        return jsonResponse({ error: earlier.message }, earlier.status);
+      }
+      earlierReport = earlier.report;
+      commitShaToReview = pendingCommit;
+      projectBranch = earlier.branch;
+      projectUrl = earlier.url;
+    } else if (scope === 'project') {
       if (!providerService.getDefaultBranchHead) {
         return jsonResponse({ error: 'Whole-project scans are not available for this provider.' }, 400);
       }
@@ -203,6 +218,7 @@ Deno.serve(async (req) => {
         prNumber: prNumberToReview ?? 0,
         commitSha: commitShaToReview,
         scope,
+        ...(earlierReport ? { earlierReport } : {}),
         openRouterKey,
         standardModel,
         majorModel

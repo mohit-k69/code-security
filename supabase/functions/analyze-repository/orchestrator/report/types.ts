@@ -51,6 +51,26 @@ export interface ScanScope {
   unreadFiles?: { count: number; types: string[]; examples: string[] };
   notCheckedFiles?: { count: number; checked: number };
   nothingToCheck?: "no_code" | "env_no_secrets";
+  /** Whole-project scans: how far the scan has got, over all its parts */
+  project?: ProjectProgress;
+}
+
+/**
+ * A whole-project scan is done in parts of up to 100 files / 200,000 characters each.
+ * The first part checks the most security-relevant files; each "Scan Pending" checks
+ * the next ones, in the same order, and its report covers every part so far.
+ */
+export interface ProjectProgress {
+  /** Parts done so far: 1 after the first scan, 2 after the first "Scan Pending", and so on */
+  batch: number;
+  /** Code files in the project that the scan can read */
+  totalFiles: number;
+  /** Code files checked so far, all parts together */
+  checkedFiles: number;
+  /** Code files a next part can still check (never one too big for a single part) */
+  pendingFiles: number;
+  /** Every file the checks have read so far, so the next part skips them */
+  checkedPaths: string[];
 }
 
 export interface ReportFinding {
@@ -132,4 +152,7 @@ export interface SecurityReport {
 
   /** Languages of the code the scan read, most code first (e.g. ["TypeScript", "Python"]) */
   languages?: string[];
+
+  /** Whole-project scans: how far the scan has got, over all its parts */
+  projectScan?: ProjectProgress;
 }

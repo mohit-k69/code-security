@@ -27,6 +27,7 @@ import { CheckpointRunner } from "../services/CheckpointRunner.ts";
 import { CheckpointRouter } from "./router/CheckpointRouter.ts";
 import { FindingAggregator } from "./aggregator/FindingAggregator.ts";
 import { ReportGenerator } from "./report/ReportGenerator.ts";
+import { mergeProjectReports, sameFindings } from "./report/ProjectBatches.ts";
 import { SECURITY_REVIEW_FRAMEWORK } from "../prompts/SecurityReviewFramework.ts";
 import { getEnabledCheckpoints } from "./registry/CheckpointRegistry.ts";
 import { VulnerabilityClass } from "./types/VulnerabilityClass.ts";
@@ -66,6 +67,11 @@ export interface ReviewOptions {
   deterministicOnly?: boolean;
   /** What the scan left out (unreadable or over-limit code, nothing to check), for the report */
   scope?: ScanScope;
+  /**
+   * "Scan Pending": the report of the parts of this whole-project scan already done.
+   * The new report covers them all: their issues plus this part's, one verdict.
+   */
+  earlierReport?: SecurityReport;
 }
 
 export interface ReviewExecutionResult {
@@ -209,7 +215,7 @@ export class ReviewOrchestrator {
     };
 
     // 7. Generate the final report
-    const report = this.reportGenerator.generate(
+    let report = this.reportGenerator.generate(
       results,
       aggregatedFindings,
       allCheckpoints.length,
@@ -220,11 +226,17 @@ export class ReviewOrchestrator {
     const languages = codeLanguages(sanitizedPackage.changedFiles);
     if (languages.length) report.languages = languages;
 
+    // 7a. A next part of a whole-project scan: one report for every part so far.
+    const earlier = options.earlierReport;
+    if (earlier) report = mergeProjectReports(earlier, report);
+
     // 7b. "What this means for you": one short call that only reads the findings.
     const reported = [...report.findings.critical, ...report.findings.warning, ...report.findings.info];
     if (reported.length > 0) {
       const impactSummary = await writeImpactSummary(this.provider, this.models?.standard, reported);
       if (impactSummary) report.impactSummary = impactSummary;
+      // The earlier parts' summary still fits if this part found nothing new.
+      else if (earlier?.impactSummary && sameFindings(earlier, report)) report.impactSummary = earlier.impactSummary;
     }
 
     const pipelineEndTime = performance.now();

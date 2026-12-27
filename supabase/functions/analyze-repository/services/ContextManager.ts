@@ -200,8 +200,20 @@ export class ContextManager {
    * config and .env file goes to the secret detector; the most security-relevant
    * code and config files (capped) go to the AI checks as the files under review.
    */
-  public async buildProjectContext(owner: string, repo: string, commitSha: string): Promise<ContextPackage | PipelineError> {
+  /**
+   * The code on the default branch at `commitSha`, most security-relevant files first,
+   * up to 100 files / 200,000 characters. `earlier`: the parts of this project scan
+   * already done ("Scan Pending"). Their files are not read again, and the next most
+   * security-relevant files are picked, in the same order.
+   */
+  public async buildProjectContext(
+    owner: string,
+    repo: string,
+    commitSha: string,
+    earlier?: { checkedPaths: string[]; batch: number },
+  ): Promise<ContextPackage | PipelineError> {
     try {
+      const alreadyChecked = new Set(earlier?.checkedPaths ?? []);
       // The listing passes every path through this filter: note code we can't read, and
       // count the code files there are, so files the scan leaves out are reported.
       const unread = new UnreadCodeCounter();
@@ -214,21 +226,43 @@ export class ContextManager {
           if (isIgnoredProjectPath(path)) return false;
           if (this.isSecretScanFile(path)) {
             if (this.isSupportedFile(path)) listedCode.add(path);
-            return true;
+            // A file an earlier part checked is not downloaded again: its findings,
+            // secrets included, are already in the report.
+            return !alreadyChecked.has(path);
           }
           unread.note(path);
           return false;
         },
       );
+      // An empty code file holds nothing to check: it is neither checked nor waiting.
+      for (const file of repoFiles) {
+        if (!file.content.trim()) listedCode.delete(file.path);
+      }
       // .env files are for the secret detector only; the AI checks get code and config.
       const reviewable = repoFiles.filter((file) => !isEnvFile(file.path) && withinConfigSizeLimit(file.path, file.content));
-      const { selected, truncated } = selectProjectFiles(reviewable, { maxFiles: 100, maxChars: this.CONTEXT_MAX_SIZE });
-      // Code files listed but not reviewed: past the provider's read cap or the scan's size limit.
+      const limits = { maxFiles: 100, maxChars: this.CONTEXT_MAX_SIZE };
+      const { selected, truncated } = selectProjectFiles(reviewable, limits, alreadyChecked);
+      // Code files listed but not reviewed yet: past the provider's read cap or the scan's
+      // size limit, counted over every part of the scan so far.
       const selectedCode = selected.filter((file) => this.isSupportedFile(file.path)).length;
-      const notChecked = Math.max(0, listedCode.size - selectedCode);
+      const checkedBefore = [...listedCode].filter((path) => alreadyChecked.has(path)).length;
+      const checked = checkedBefore + selectedCode;
+      const notChecked = Math.max(0, listedCode.size - checked);
+      // A code file bigger than one part's whole budget: no part can check it.
+      const selectedPaths = new Set(selected.map((file) => file.path));
+      const tooBig = reviewable.filter((file) =>
+        this.isSupportedFile(file.path) && !selectedPaths.has(file.path) && file.content.length > limits.maxChars).length;
+      const project = {
+        batch: (earlier?.batch ?? 0) + 1,
+        totalFiles: listedCode.size,
+        checkedFiles: checked,
+        pendingFiles: Math.max(0, notChecked - tooBig),
+        checkedPaths: [...new Set([...alreadyChecked, ...selectedPaths])],
+      };
       const scope: ScanScope = {
         ...(unread.summary() ? { unreadFiles: unread.summary() } : {}),
-        ...(notChecked ? { notCheckedFiles: { count: notChecked, checked: selectedCode } } : {}),
+        ...(notChecked ? { notCheckedFiles: { count: notChecked, checked } } : {}),
+        project,
       };
       if (selected.length === 0) {
         return {
