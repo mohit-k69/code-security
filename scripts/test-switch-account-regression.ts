@@ -323,11 +323,11 @@ async function main() {
     assert(authRegCode.length > 0, 'Existing auth regression suite exists');
   });
 
-  // Test 15: Existing recovery-code functionality continues to pass
-  await runTest('15. Recovery codes and security invariants remain completely untouched and valid', async () => {
+  // Test 15: Account recovery still works alongside account switching
+  await runTest('15. Recovery by email + recovery phrase remains available and valid', async () => {
     const fs = await import('fs');
-    const recoveryCode = fs.readFileSync('src/lib/recoveryCodes.ts', 'utf-8');
-    assert(recoveryCode.includes('verifyRecoveryCode'), 'Recovery code verification untouched');
+    const recoveryPhrase = fs.readFileSync('api/_lib/recoveryPhrase.ts', 'utf-8');
+    assert(recoveryPhrase.includes('verifyRecoveryPhrase'), 'Recovery phrase verification present');
   });
 
   console.log('\n==================================================================');

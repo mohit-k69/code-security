@@ -7,6 +7,8 @@ import { identifyUser, resetUser, trackPageView, trackEvent } from './lib/postho
 
 // Hooks
 import { useAuth } from './hooks/useAuth';
+import { useRecoveryPhrase } from './hooks/useRecoveryPhrase';
+import { RecoveryPhraseScreen } from './components/auth/RecoveryPhraseScreen';
 import { useWorkflow } from './hooks/useWorkflow';
 import { useAnalysis } from './hooks/useAnalysis';
 import { useGithub } from './hooks/useGithub';
@@ -181,56 +183,12 @@ export default function App() {
 
   const shouldReduceMotion = useReducedMotion();
 
-  const [showRecoveryPrompt, setShowRecoveryPrompt] = useState(false);
   const [isReviewOpen, setIsReviewOpen] = useState(false);
 
-  useEffect(() => {
-    if (!user?.id || user.recoveryPromptSeenAt) return;
-
-    const checkRecoverySetup = async () => {
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        const token = session?.access_token;
-
-        if (!token) return;
-
-        const res = await fetch('/api/auth/recovery-codes/status', {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
-
-        if (!res.ok) return;
-
-        const data = await res.json();
-
-        if (data.success && !data.hasCodes) {
-          setShowRecoveryPrompt(true);
-
-          const seenAt = new Date().toISOString();
-          const { data: updatedUser, error } = await supabase.auth.updateUser({
-            data: { recovery_prompt_seen_at: seenAt },
-          });
-
-          if (!error) {
-            setUser((prev) => prev
-              ? {
-                  ...prev,
-                  recoveryPromptSeenAt:
-                    updatedUser.user?.user_metadata?.recovery_prompt_seen_at || seenAt,
-                }
-              : prev
-            );
-          }
-        }
-      } catch (err) {
-        console.warn('[RECOVERY_PROMPT] Failed to check setup status:', err);
-      }
-    };
-
-    checkRecoverySetup();
-  }, [user?.id, user?.recoveryPromptSeenAt, setUser]);
+  // The 5-word recovery phrase is shown once, right after sign-up (or at the first sign-in of an
+  // account made before phrases existed), and never again.
+  const [justSignedUp, setJustSignedUp] = useState(false);
+  const recoveryPhrase = useRecoveryPhrase(user?.id ?? null, justSignedUp);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
   const [switchAccountError, setSwitchAccountError] = useState<string | null>(null);
@@ -437,6 +395,7 @@ export default function App() {
         }>
           <AccountSwitcherModal
             onAuthenticated={(authenticatedUser) => {
+              setJustSignedUp(false);
               setUser(authenticatedUser);
               setIsSwitchingAccount(false);
               setPrefillEmail('');
@@ -466,13 +425,26 @@ export default function App() {
       }>
         <Onboarding
           initialEmail={prefillEmail}
-          onLogin={(loggedInUser) => {
+          onLogin={(loggedInUser, details) => {
             setPrefillEmail('');
             setIsSwitchingAccount(false);
+            setJustSignedUp(Boolean(details?.newAccount));
             setUser(loggedInUser);
           }}
         />
       </Suspense>
+    );
+  }
+
+  // Until Done is pressed, the recovery phrase is the only thing on screen.
+  if (recoveryPhrase.view.kind !== 'hidden') {
+    return (
+      <RecoveryPhraseScreen
+        view={recoveryPhrase.view}
+        onDone={recoveryPhrase.confirm}
+        onRetry={recoveryPhrase.retry}
+        onNotNow={recoveryPhrase.dismissFailure}
+      />
     );
   }
 
@@ -486,8 +458,6 @@ export default function App() {
           openProfileModal={handleOpenProfileModal}
           onSignOut={handleSignOut}
           onSwitchAccount={handleSwitchAccount}
-          showRecoveryPrompt={showRecoveryPrompt}
-          onDismissRecoveryPrompt={() => setShowRecoveryPrompt(false)}
           showBackButton={isInWorkflow}
           onBack={() => {
             if (phoneResultsOpen) {
@@ -809,13 +779,8 @@ export default function App() {
 
       {/* Scans left today: a card in the bottom-right corner on computers (home and Reviews);
           a small circle on phones that opens after each scan. */}
-      {/* Hidden while the first-login recovery-codes prompt dims the page. */}
-      {!showRecoveryPrompt && (
-        <>
-          {isHomeOrReviews && <DesktopScanLimit quota={scanQuota} />}
-          <PhoneScanLimit quota={scanQuota} pinned={isHomeOrReviews} />
-        </>
-      )}
+      {isHomeOrReviews && <DesktopScanLimit quota={scanQuota} />}
+      <PhoneScanLimit quota={scanQuota} pinned={isHomeOrReviews} />
 
       <Suspense fallback={null}>
         {isProfileModalOpen && (

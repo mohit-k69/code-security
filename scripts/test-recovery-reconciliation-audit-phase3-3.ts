@@ -21,10 +21,7 @@ import {
   reconcileAmbiguousPasswordUpdate,
   clearMemoryRateLimits,
 } from '../src/lib/recoveryVerification';
-import {
-  generateRecoveryCodeSet,
-  storeRecoveryCodeHashes,
-} from '../src/lib/recoveryCodes';
+import { seedRecoveryPhrase, wrongPhrase } from './lib/recoveryPhraseKit';
 
 let passed = 0;
 let failed = 0;
@@ -93,10 +90,10 @@ function createPhase33MockAdmin() {
     },
   ];
 
-  const recoveryCodes: {
+  const recoveryPhrases: {
     id: string;
     user_id: string;
-    code_hash: string;
+    phrase_hash: string;
     created_at: string;
     consumed_at: string | null;
     revoked_at: string | null;
@@ -129,7 +126,7 @@ function createPhase33MockAdmin() {
     _users: users,
     _sessions: sessions,
     _recoveryTickets: recoveryTickets,
-    _recoveryCodes: recoveryCodes,
+    _recoveryPhrases: recoveryPhrases,
     _auditLogs: auditLogs,
     _spies: {
       getUpdateUserCallCount: () => updateUserCallCount,
@@ -305,7 +302,7 @@ function createPhase33MockAdmin() {
 
     from: (table: string) => {
       let targetArray: any[];
-      if (table === 'user_recovery_codes') targetArray = recoveryCodes;
+      if (table === 'user_recovery_phrases') targetArray = recoveryPhrases;
       else if (table === 'user_recovery_tickets') targetArray = recoveryTickets;
       else if (table === 'recovery_audit_logs') targetArray = auditLogs;
       else targetArray = [];
@@ -344,6 +341,7 @@ function createPhase33MockAdmin() {
               filtered = filtered.filter((r) => r[col] > val);
               return query;
             },
+            maybeSingle: async () => ({ data: filtered[0] || null, error: null }),
             single: async () => {
               return { data: filtered[0] || null, error: filtered[0] ? null : { message: 'Not found' } };
             },
@@ -396,17 +394,15 @@ function createPhase33MockAdmin() {
 }
 
 async function createValidTicket(mockAdmin: any, userId = 'alice-uuid-1111') {
-  const batch = await generateRecoveryCodeSet(10);
-  await storeRecoveryCodeHashes(mockAdmin, userId, batch.hashes);
-  const rawCode = batch.codes[0];
+  const rawCode = await seedRecoveryPhrase(mockAdmin, userId);
 
   const ver = await handleRecoveryVerification(mockAdmin, {
     identifier: 'alice@example.com',
-    code: rawCode,
+    phrase: rawCode,
     ip: '10.0.0.100',
   });
 
-  assert(ver.success && !!ver.ticket, 'Recovery code verification must issue a ticket');
+  assert(ver.success && !!ver.ticket, 'Recovery phrase verification must issue a ticket');
   return { ticket: ver.ticket!, code: rawCode };
 }
 

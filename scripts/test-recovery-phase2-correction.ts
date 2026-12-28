@@ -24,10 +24,7 @@ import {
   clearMemoryRateLimits,
   IP_RATE_LIMIT_MAX,
 } from '../src/lib/recoveryVerification';
-import {
-  generateRecoveryCodeSet,
-  storeRecoveryCodeHashes,
-} from '../src/lib/recoveryCodes';
+import { seedRecoveryPhrase, wrongPhrase } from './lib/recoveryPhraseKit';
 
 let passed = 0;
 let failed = 0;
@@ -64,10 +61,10 @@ function createMockAdmin() {
     },
   ];
 
-  const recoveryCodes: {
+  const recoveryPhrases: {
     id: string;
     user_id: string;
-    code_hash: string;
+    phrase_hash: string;
     created_at: string;
     consumed_at: string | null;
     revoked_at: string | null;
@@ -85,7 +82,7 @@ function createMockAdmin() {
 
   return {
     _users: users,
-    _recoveryCodes: recoveryCodes,
+    _recoveryPhrases: recoveryPhrases,
     _recoveryTickets: recoveryTickets,
 
     auth: {
@@ -107,7 +104,7 @@ function createMockAdmin() {
 
     from: (table: string) => {
       let targetArray: any[];
-      if (table === 'user_recovery_codes') targetArray = recoveryCodes;
+      if (table === 'user_recovery_phrases') targetArray = recoveryPhrases;
       else if (table === 'user_recovery_tickets') targetArray = recoveryTickets;
       else targetArray = [];
 
@@ -126,6 +123,7 @@ function createMockAdmin() {
               const item = targetArray.find((r) => r[col] === val);
               return { data: item || null, error: item ? null : { message: 'Not found' } };
             },
+            maybeSingle: async () => ({ data: targetArray.find((r) => r[col] === val) || null, error: null }),
           }),
         }),
 
@@ -143,7 +141,7 @@ function createMockAdmin() {
             select: async (_c?: string) => {
               const updatedRows: any[] = [];
               for (const item of filtered) {
-                if (table === 'user_recovery_codes' && updates.consumed_at) {
+                if (table === 'user_recovery_phrases' && updates.consumed_at) {
                   if (item.consumed_at !== null || item.revoked_at !== null) {
                     continue;
                   }
@@ -170,12 +168,12 @@ function createTestServer(mockAdmin: any) {
   app.post('/api/auth/recovery/verify', async (req, res) => {
     const ip = req.ip || resolveClientIp(req.socket?.remoteAddress, req.headers['x-forwarded-for'], 1);
     const email = req.body?.email || req.body?.identifier;
-    const code = req.body?.code;
+    const phrase = req.body?.phrase;
 
     try {
       const result = await handleRecoveryVerification(mockAdmin, {
         identifier: email,
-        code,
+        phrase,
         ip,
       });
 
@@ -209,8 +207,7 @@ async function runPhase2CorrectionTests() {
   // Test 1: recovery ticket is NOT present in the JSON response
   await test('Requirement 1: recovery ticket is NOT present in the JSON response', async () => {
     const admin = createMockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const app = createTestServer(admin);
     const server = http.createServer(app);
@@ -221,7 +218,7 @@ async function runPhase2CorrectionTests() {
       const response = await fetch(`http://127.0.0.1:${port}/api/auth/recovery/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: 'alice@example.com', code: batch.codes[0] }),
+        body: JSON.stringify({ email: 'alice@example.com', phrase }),
       });
 
       const body = await response.json();
@@ -247,8 +244,7 @@ async function runPhase2CorrectionTests() {
   // Test 2: recovery ticket IS set in an HttpOnly cookie
   await test('Requirement 2: recovery ticket IS set in an HttpOnly cookie', async () => {
     const admin = createMockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const app = createTestServer(admin);
     const server = http.createServer(app);
@@ -259,7 +255,7 @@ async function runPhase2CorrectionTests() {
       const response = await fetch(`http://127.0.0.1:${port}/api/auth/recovery/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: 'alice@example.com', code: batch.codes[0] }),
+        body: JSON.stringify({ email: 'alice@example.com', phrase }),
       });
 
       const setCookieHeader = response.headers.get('set-cookie');
@@ -279,8 +275,7 @@ async function runPhase2CorrectionTests() {
   // Test 3: Secure flag is present in production configuration
   await test('Requirement 3: Secure flag is present in production configuration', async () => {
     const admin = createMockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const app = createTestServer(admin);
     const server = http.createServer(app);
@@ -295,7 +290,7 @@ async function runPhase2CorrectionTests() {
           'Content-Type': 'application/json',
           'X-Forwarded-Proto': 'https',
         },
-        body: JSON.stringify({ identifier: 'alice@example.com', code: batch.codes[0] }),
+        body: JSON.stringify({ email: 'alice@example.com', phrase }),
       });
 
       const cookieHttps = resHttps.headers.get('set-cookie') || '';
@@ -308,7 +303,7 @@ async function runPhase2CorrectionTests() {
         const resProd = await fetch(`http://127.0.0.1:${port}/api/auth/recovery/verify`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ identifier: 'alice@example.com', code: batch.codes[1] }),
+          body: JSON.stringify({ email: 'alice@example.com', phrase }),
         });
         const cookieProd = resProd.headers.get('set-cookie') || '';
         assert(cookieProd.toLowerCase().includes('secure'), 'Cookie must have Secure flag in production');
@@ -323,8 +318,7 @@ async function runPhase2CorrectionTests() {
   // Test 4: SameSite=Strict is present
   await test('Requirement 4: SameSite=Strict is present', async () => {
     const admin = createMockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const app = createTestServer(admin);
     const server = http.createServer(app);
@@ -335,7 +329,7 @@ async function runPhase2CorrectionTests() {
       const response = await fetch(`http://127.0.0.1:${port}/api/auth/recovery/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: 'alice@example.com', code: batch.codes[0] }),
+        body: JSON.stringify({ email: 'alice@example.com', phrase }),
       });
 
       const setCookie = response.headers.get('set-cookie') || '';
@@ -351,8 +345,7 @@ async function runPhase2CorrectionTests() {
   // Test 5: cookie path is appropriately scoped
   await test('Requirement 5: cookie path is appropriately scoped (/api/auth/recovery)', async () => {
     const admin = createMockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const app = createTestServer(admin);
     const server = http.createServer(app);
@@ -363,7 +356,7 @@ async function runPhase2CorrectionTests() {
       const response = await fetch(`http://127.0.0.1:${port}/api/auth/recovery/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: 'alice@example.com', code: batch.codes[0] }),
+        body: JSON.stringify({ email: 'alice@example.com', phrase }),
       });
 
       const setCookie = response.headers.get('set-cookie') || '';
@@ -395,14 +388,13 @@ async function runPhase2CorrectionTests() {
     console.error = pushMsg;
 
     const admin = createMockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     let ticketIssued = '';
     try {
       const res = await handleRecoveryVerification(admin, {
         identifier: 'alice@example.com',
-        code: batch.codes[0],
+        phrase: phrase,
         ip: '192.168.1.55',
       });
       ticketIssued = res.ticket!;
@@ -480,7 +472,7 @@ async function runPhase2CorrectionTests() {
       const resolved = resolveClientIp('10.0.0.1', `${i}.${i}.${i}.${i}, ${realIp}`, 1);
       await handleRecoveryVerification(admin, {
         identifier: `attacker-victim-${i}@example.com`,
-        code: 'INVALID-CODE',
+        phrase: 'not a real phrase at all',
         ip: resolved,
       });
     }
@@ -490,7 +482,7 @@ async function runPhase2CorrectionTests() {
     const nextResolved = resolveClientIp('10.0.0.1', spoofedHeader, 1);
     const blockedResult = await handleRecoveryVerification(admin, {
       identifier: 'another-user@example.com',
-      code: 'INVALID-CODE',
+      phrase: 'INVALID-CODE',
       ip: nextResolved,
     });
 
@@ -503,12 +495,11 @@ async function runPhase2CorrectionTests() {
   // Test 9: recovery ticket cannot authenticate against normal Supabase APIs
   await test('Requirement 9: recovery ticket cannot authenticate against normal Supabase APIs', async () => {
     const admin = createMockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const result = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.60',
     });
 

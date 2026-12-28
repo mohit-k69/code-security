@@ -117,13 +117,13 @@ async function main() {
     );
   });
 
-  // Test 5: "Have an emergency recovery code?" is available on email authentication screen
-  await runTest('5. "Have an emergency recovery code?" is available on email screen', () => {
+  // Test 5: the recovery-phrase link is available on the email authentication screen
+  await runTest('5. "Forgot your password? Use your recovery phrase" is available on email screen', () => {
     const forgotPwdIdx = modalCode.indexOf('Forgot password?');
-    const recoveryCodeIdx = modalCode.indexOf('Have an emergency recovery code?', forgotPwdIdx);
+    const recoveryCodeIdx = modalCode.indexOf('Forgot your password? Use your recovery phrase', forgotPwdIdx);
     assert(
       recoveryCodeIdx !== -1 && recoveryCodeIdx > forgotPwdIdx,
-      'Recovery code link must be accessible on email screen below forgot password'
+      'Recovery phrase link must be accessible on email screen below forgot password'
     );
   });
 

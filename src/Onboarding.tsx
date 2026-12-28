@@ -16,7 +16,8 @@ import { CodeVibeIcon } from './components/common/CodeVibeLogo';
 import { type User } from './hooks/useAuth';
 
 interface OnboardingProps {
-  onLogin: (user: User) => void;
+  /** `newAccount`: the account was just made here, so its recovery phrase screen opens at once. */
+  onLogin: (user: User, details?: { newAccount?: boolean }) => void;
   initialEmail?: string;
 }
 
@@ -224,7 +225,7 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
         });
         identifyUser(signUpData.user.id);
         trackEvent('user_signed_up', { method: 'email' });
-        onLogin(userObj);
+        onLogin(userObj, { newAccount: true });
         return;
       }
 

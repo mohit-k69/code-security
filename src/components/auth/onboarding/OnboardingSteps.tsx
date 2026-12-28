@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { CheckCircle2, Lock, Mail, Loader2, ArrowLeft } from 'lucide-react';
+import { CheckCircle2, Lock, Mail, Loader2, ArrowLeft, KeyRound } from 'lucide-react';
 
 // --- Types ---
 export interface OnboardingEmailStepProps {
@@ -470,7 +470,7 @@ export function OnboardingForgotPassword({
           onClick={onOpenRecoveryFlow}
           className="text-[13px] font-medium text-[#3f2a24] hover:underline transition-colors mb-2 cursor-pointer"
         >
-          Have a recovery code? Use recovery code
+          Have your recovery phrase? Use recovery phrase
         </button>
       )}
 
@@ -534,7 +534,13 @@ export function OnboardingEmailConfirmation({
   );
 }
 
-// --- Account Recovery & Password Reset Flow (Phase 3) ---
+// --- Account Recovery & Password Reset Flow ---
+// Step 1: email + the 5-word recovery phrase shown once at sign-up. Step 2: a new password.
+
+/** The phrase as words: case, spacing, commas and numbering ("1. apple") don't matter. */
+export function recoveryPhraseWords(input: string): string[] {
+  return input.toLowerCase().replace(/[^a-z]+/g, ' ').trim().split(' ').filter(Boolean);
+}
 export interface OnboardingRecoveryFlowProps {
   initialEmail?: string;
   onBackToSignIn: () => void;
@@ -544,16 +550,21 @@ export function OnboardingRecoveryFlow({
   initialEmail = '',
   onBackToSignIn,
 }: OnboardingRecoveryFlowProps) {
-  const [step, setStep] = useState<'verify_code' | 'set_password' | 'success'>('verify_code');
+  const [step, setStep] = useState<'verify_phrase' | 'set_password' | 'success'>('verify_phrase');
   const [email, setEmail] = useState(initialEmail);
-  const [code, setCode] = useState('');
+  const [phrase, setPhrase] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleVerifyCode = async () => {
-    if (!email.trim() || !code.trim() || isLoading) return;
+  const handleVerifyPhrase = async () => {
+    if (!email.trim() || !phrase.trim() || isLoading) return;
+    const words = recoveryPhraseWords(phrase);
+    if (words.length !== 5) {
+      setError(`Your recovery phrase has 5 words. You entered ${words.length}.`);
+      return;
+    }
     setIsLoading(true);
     setError('');
 
@@ -562,22 +573,22 @@ export function OnboardingRecoveryFlow({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ identifier: email.trim(), code: code.trim() }),
+        body: JSON.stringify({ email: email.trim(), phrase: words.join(' ') }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
-        setError(data.message || 'Invalid account identifier or recovery code. Please check and try again.');
+        setError(data.message || "That email and recovery phrase don't match. Check both and try again.");
         return;
       }
 
       // Verified! Transition to password setting.
       // Note: recovery ticket is held exclusively in the secure HttpOnly cookie.
       // React state NEVER receives or stores the plaintext ticket!
-      setCode('');
+      setPhrase('');
       setStep('set_password');
     } catch {
-      setError('Network error. Unable to verify recovery code. Please try again.');
+      setError('Network error. Unable to check your recovery phrase. Please try again.');
     } finally {
       setIsLoading(false);
     }
@@ -720,7 +731,7 @@ export function OnboardingRecoveryFlow({
 
   return (
     <motion.div
-      key="recovery-verify-code"
+      key="recovery-verify-phrase"
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -6 }}
@@ -730,7 +741,7 @@ export function OnboardingRecoveryFlow({
         Account Recovery
       </h2>
       <p className="text-[14px] text-gray-500 mb-6 text-center leading-relaxed">
-        Enter your account email and one of your 10 recovery codes to reset access.
+        Enter your account email and the 5-word recovery phrase you saved when you signed up.
       </p>
 
       <div className="w-full mb-4">
@@ -748,31 +759,36 @@ export function OnboardingRecoveryFlow({
       </div>
 
       <div className="w-full mb-4">
-        <label className="text-[13px] text-gray-600 font-medium block mb-1.5">Recovery Code</label>
+        <label htmlFor="recovery-phrase-input" className="text-[13px] text-gray-600 font-medium block mb-1.5">Recovery Phrase</label>
         <div className="relative">
-          <Lock size={16} className="absolute left-0 top-1/2 -translate-y-1/2 text-gray-400" />
+          <KeyRound size={16} className="absolute left-0 top-1/2 -translate-y-1/2 text-gray-400" />
           <input
+            id="recovery-phrase-input"
             type="text"
-            value={code}
-            onChange={(e) => { setCode(e.target.value.toUpperCase()); setError(''); }}
-            onKeyDown={(e) => e.key === 'Enter' && handleVerifyCode()}
-            placeholder="ABCD-EFGH-JKMN-PQRT"
-            className="w-full bg-transparent border-b-2 border-gray-200 focus:border-[#3f2a24] pl-7 pb-3 pt-1 text-[15px] font-mono tracking-wider text-gray-900 outline-none transition-colors"
+            value={phrase}
+            onChange={(e) => { setPhrase(e.target.value); setError(''); }}
+            onKeyDown={(e) => e.key === 'Enter' && handleVerifyPhrase()}
+            placeholder="Your 5 words, separated by spaces"
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            className="ph-no-capture w-full bg-transparent border-b-2 border-gray-200 focus:border-[#3f2a24] pl-7 pb-3 pt-1 text-[15px] font-mono text-gray-900 outline-none transition-colors"
           />
         </div>
         {error && <p className="text-red-500 text-[12px] mt-2 text-center">{error}</p>}
       </div>
 
       <button
-        onClick={handleVerifyCode}
-        disabled={!email.trim() || !code.trim() || isLoading}
+        onClick={handleVerifyPhrase}
+        disabled={!email.trim() || !phrase.trim() || isLoading}
         className={`w-full py-3 text-[14px] font-medium transition-colors mt-4 mb-4 rounded-full ${
-          email.trim() && code.trim() && !isLoading
+          email.trim() && phrase.trim() && !isLoading
             ? 'bg-[#3f2a24] text-white hover:bg-[#5b443c] cursor-pointer'
             : 'bg-gray-100 text-gray-300 cursor-not-allowed'
         }`}
       >
-        {isLoading ? <Loader2 size={18} className="animate-spin mx-auto" /> : 'Verify Recovery Code'}
+        {isLoading ? <Loader2 size={18} className="animate-spin mx-auto" /> : 'Verify Recovery Phrase'}
       </button>
 
       <button

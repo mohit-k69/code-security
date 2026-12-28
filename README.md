@@ -11,7 +11,7 @@ Live: https://codyreview.vercel.app
 | Layer | Where | Notes |
 | --- | --- | --- |
 | React SPA | `src/` | Vite + Tailwind. Supabase Auth for sign-in. |
-| Vercel functions | `api/` | OAuth flows, provider proxy (`api/functions/[name].ts`), recovery codes, OCR. |
+| Vercel functions | `api/` | OAuth flows, provider proxy (`api/functions/[name].ts`), recovery phrase + account recovery, OCR. |
 | Shared server code | `api/_lib/` | Not deployed as functions (the `_` prefix), bundled into the functions that import it. |
 | Supabase edge functions | `supabase/functions/` | Review pipeline (`analyze-repository`, `analyze-snippet`) and provider fetchers. |
 | Local dev server | `server.ts` | Express + Vite middleware. Mounts the same `api/` handlers that Vercel deploys. |

@@ -1,5 +1,18 @@
+/**
+ * POST /api/auth/recovery/verify { email, phrase }
+ *
+ * Account recovery, step 1: checks the email and 5-word recovery phrase together. When they match,
+ * it sets a short-lived, single-use recovery ticket in an HttpOnly cookie; step 2
+ * (/api/auth/recovery/reset-password) uses it to set a new password. The phrase is not used up:
+ * it stays the account's phrase.
+ *
+ * Every failure gives the same answer, whether the email is unknown, the account has no phrase
+ * or the phrase is wrong, and takes the same time (one scrypt check), so nobody can learn which
+ * emails have accounts. Attempts are limited per email and per IP address.
+ */
 import crypto from "crypto";
 import { createClient } from "@supabase/supabase-js";
+import { normalizeRecoveryPhrase, readRecoveryPhrase, verifyRecoveryPhrase } from "../../_lib/recoveryPhrase.js";
 
 const RECOVERY_TICKET_EXPIRY_MS = 15 * 60 * 1000;
 const ACCOUNT_RATE_LIMIT_MAX = 5;
@@ -8,7 +21,7 @@ const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 
 const GENERIC_RECOVERY_ERROR = {
   error: "INVALID_RECOVERY_ATTEMPT",
-  message: "Invalid account identifier or recovery code.",
+  message: "That email and recovery phrase don't match. Check both and try again.",
 };
 
 const GENERIC_RATE_LIMIT_ERROR = {
@@ -38,24 +51,6 @@ function getSupabaseAdmin() {
   }
 
   return cachedAdminClient;
-}
-
-function normalizeRecoveryCode(rawCode: string): string {
-  if (!rawCode || typeof rawCode !== "string") return "";
-
-  return rawCode
-    .trim()
-    .toUpperCase()
-    .replace(/[^0-9A-Z]/g, "")
-    .replace(/O/g, "0")
-    .replace(/[IL]/g, "1");
-}
-
-function hashRecoveryCode(code: string): string {
-  return crypto
-    .createHash("sha256")
-    .update(normalizeRecoveryCode(code), "utf8")
-    .digest("hex");
 }
 
 function generateRecoveryTicketSecret(): string {
@@ -269,43 +264,6 @@ async function findUserIdByIdentifier(
   return null;
 }
 
-async function consumeRecoveryCode(
-  supabaseAdmin: any,
-  userId: string,
-  codeHash: string
-): Promise<boolean> {
-  try {
-    const { data, error } = await supabaseAdmin.rpc(
-      "consume_recovery_code",
-      {
-        p_user_id: userId,
-        p_code_hash: codeHash,
-      }
-    );
-
-    if (!error && typeof data === "boolean") {
-      return data;
-    }
-  } catch {
-    // Fall through to conditional update.
-  }
-
-  const nowIso = new Date().toISOString();
-
-  const { data, error } = await supabaseAdmin
-    .from("user_recovery_codes")
-    .update({
-      consumed_at: nowIso,
-    })
-    .eq("user_id", userId)
-    .eq("code_hash", codeHash)
-    .is("consumed_at", null)
-    .is("revoked_at", null)
-    .select("id");
-
-  return !error && Boolean(data && data.length > 0);
-}
-
 async function issueRecoveryTicket(
   supabaseAdmin: any,
   userId: string
@@ -386,10 +344,8 @@ export default async function handler(req: any, res: any) {
   const body = parseBody(req);
 
   const identifier = String(
-    body.identifier || body.email || ""
+    body.email || body.identifier || ""
   );
-
-  const code = String(body.code || "");
 
   const normalizedIdentifier = identifier.trim().toLowerCase();
 
@@ -421,9 +377,9 @@ export default async function handler(req: any, res: any) {
         .json(GENERIC_RATE_LIMIT_ERROR);
     }
 
-    const normalizedCode = normalizeRecoveryCode(code);
+    const normalizedPhrase = normalizeRecoveryPhrase(body.phrase);
 
-    if (!normalizedIdentifier || !normalizedCode) {
+    if (!normalizedIdentifier || !normalizedPhrase) {
       await recordRateLimitAttempt(
         admin,
         ipKey,
@@ -443,44 +399,16 @@ export default async function handler(req: any, res: any) {
         .json(GENERIC_RECOVERY_ERROR);
     }
 
-    const computedHash = hashRecoveryCode(
-      normalizedCode
-    );
-
     const userId = await findUserIdByIdentifier(
       admin,
       normalizedIdentifier
     );
 
-    if (!userId) {
-      hashRecoveryCode(
-        "DUMMY-HASH-COMPUTATION-PADDING-1234"
-      );
+    // An unknown email or an account without a phrase still runs the same scrypt check.
+    const stored = userId ? await readRecoveryPhrase(admin as any, userId) : null;
+    const matches = await verifyRecoveryPhrase(normalizedPhrase, stored?.phraseHash);
 
-      await recordRateLimitAttempt(
-        admin,
-        ipKey,
-        IP_RATE_LIMIT_MAX
-      );
-
-      await recordRateLimitAttempt(
-        admin,
-        accountKey,
-        ACCOUNT_RATE_LIMIT_MAX
-      );
-
-      return res
-        .status(400)
-        .json(GENERIC_RECOVERY_ERROR);
-    }
-
-    const consumed = await consumeRecoveryCode(
-      admin,
-      userId,
-      computedHash
-    );
-
-    if (!consumed) {
+    if (!userId || !matches) {
       await recordRateLimitAttempt(
         admin,
         ipKey,

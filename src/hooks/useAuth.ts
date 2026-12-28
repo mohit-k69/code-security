@@ -16,7 +16,6 @@ export interface User {
   isBitbucketLinked?: boolean;
   bitbucketUsername?: string;
   authProvider?: 'email' | 'github' | 'google' | 'gitlab' | 'bitbucket';
-  recoveryPromptSeenAt?: string;
 }
 
 export function isOAuthUser(user: any, identities: any[] = []): boolean {
@@ -599,7 +598,6 @@ export function useAuth() {
             last_name_updated_at: meta?.last_name_updated_at,
             last_password_updated_at: meta?.last_password_updated_at,
             authProvider: authProvider || prev?.authProvider,
-            recoveryPromptSeenAt: meta?.recovery_prompt_seen_at,
             // Fallback flags before identity overrides
             isGithubLinked: prev?.isGithubLinked,
             githubUsername: prev?.githubUsername,

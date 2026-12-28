@@ -4,7 +4,7 @@
  * SECURITY INVARIANTS:
  * - Persists ONLY non-sensitive user identity metadata (email, display name, avatar URL, lastUsed timestamp).
  * - NEVER persists passwords, access tokens, refresh tokens, OAuth tokens, session cookies,
- *   recovery codes, or MFA secrets.
+ *   recovery phrases, or MFA secrets.
  * - Removing a remembered account only deletes the local convenience entry and has no effect
  *   on server authentication or session state.
  */

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { User, ArrowLeft, Key, X, ArrowLeftRight, LogOut } from 'lucide-react';
+import { User, ArrowLeft, ArrowLeftRight, LogOut } from 'lucide-react';
 import { User as UserType } from '../../hooks/useAuth';
 import { CodyLogo3D } from '../common/CodyLogo3D';
 
@@ -10,8 +10,6 @@ interface HeaderProps {
   openProfileModal: () => void;
   onSignOut: () => void;
   onSwitchAccount?: () => void;
-  showRecoveryPrompt?: boolean;
-  onDismissRecoveryPrompt?: () => void;
   showBackButton?: boolean;
   onBack?: () => void;
 }
@@ -23,8 +21,6 @@ export function Header({
   openProfileModal, 
   onSignOut,
   onSwitchAccount,
-  showRecoveryPrompt = false,
-  onDismissRecoveryPrompt,
   showBackButton = false,
   onBack
 }: HeaderProps) {
@@ -63,64 +59,9 @@ export function Header({
 
       {/* Top-Right Account / Avatar Button */}
       <div className="relative" ref={accountMenuRef}>
-        {showRecoveryPrompt && !isProfileOpen && (
-          <>
-            <div
-              aria-hidden="true"
-              className="fixed inset-0 z-20 bg-black/10 backdrop-blur-sm"
-            />
-
-            <div
-              role="status"
-              aria-live="polite"
-              className="absolute right-0 top-[46px] w-[280px] bg-white border border-gray-200 rounded-2xl shadow-xl z-40 p-4"
-            >
-            <div className="flex items-start gap-3">
-              <div className="w-8 h-8 rounded-xl bg-amber-50 flex items-center justify-center shrink-0">
-                <Key className="w-4 h-4 text-amber-600" />
-              </div>
-
-              <div className="flex-1 min-w-0">
-                <div className="text-[13px] font-semibold text-gray-900">
-                  Protect your account
-                </div>
-                <p className="text-[12px] text-gray-500 leading-relaxed mt-1">
-                  Set up recovery codes so you can regain access if you forget your password.
-                </p>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onDismissRecoveryPrompt?.();
-                    openProfileModal();
-                  }}
-                  className="mt-3 text-[12px] font-semibold text-[#3f2a24] hover:text-[#2c1d19] transition-colors cursor-pointer"
-                >
-                  Set up recovery codes →
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onDismissRecoveryPrompt?.()}
-                aria-label="Dismiss recovery code reminder"
-                className="w-6 h-6 flex items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition-colors shrink-0 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            </div>
-          </>
-        )}
-
         <button 
           id="profile-dropdown-btn"
-          onClick={() => {
-            if (showRecoveryPrompt) {
-              onDismissRecoveryPrompt?.();
-            }
-            setIsProfileOpen(!isProfileOpen);
-          }}
+          onClick={() => setIsProfileOpen(!isProfileOpen)}
           className="flex items-center gap-3 cursor-pointer group focus:outline-none"
           aria-label="User profile menu"
         >

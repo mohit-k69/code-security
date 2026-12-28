@@ -1,20 +1,20 @@
 /**
- * Automated Security Test Suite - Phase 2 Recovery Code Verification
+ * Automated Security Test Suite - Recovery by email + 5-word recovery phrase
  *
  * Verifies all 14 security requirements:
- * 1. Valid recovery code succeeds
- * 2. Invalid recovery code fails
- * 3. Recovery code belonging to another account fails
- * 4. Consumed recovery code fails
- * 5. Revoked recovery code fails
- * 6. Same code cannot succeed twice
- * 7. Simultaneous requests cannot both consume the same code (race condition safe)
+ * 1. The right email + phrase succeeds
+ * 2. A wrong phrase fails
+ * 3. Another account's phrase fails
+ * 4. The phrase is accepted however it is typed (case, spacing, numbering)
+ * 5. A phrase replaced before Done no longer works
+ * 6. The phrase is not used up; each recovery gets its own ticket
+ * 7. Malformed phrases fail with the generic answer
  * 8. Nonexistent account does not produce an account-enumeration response
  * 9. Rate limiting works (account and IP throttling with generic 429)
  * 10. Recovery authorization expires
  * 11. Recovery authorization cannot access normal protected endpoints (session confusion defense)
  * 12. Recovery authorization is single-use
- * 13. Plaintext recovery codes are never logged
+ * 13. Plaintext recovery phrases are never logged
  * 14. Recovery authorization secrets are never logged
  */
 
@@ -27,10 +27,7 @@ import {
   GENERIC_RATE_LIMIT_ERROR,
   ACCOUNT_RATE_LIMIT_MAX,
 } from '../src/lib/recoveryVerification';
-import {
-  generateRecoveryCodeSet,
-  storeRecoveryCodeHashes,
-} from '../src/lib/recoveryCodes';
+import { seedRecoveryPhrase, wrongPhrase } from './lib/recoveryPhraseKit';
 
 let passed = 0;
 let failed = 0;
@@ -73,10 +70,10 @@ function createPhase2MockAdmin() {
     },
   ];
 
-  const recoveryCodes: {
+  const recoveryPhrases: {
     id: string;
     user_id: string;
-    code_hash: string;
+    phrase_hash: string;
     created_at: string;
     consumed_at: string | null;
     revoked_at: string | null;
@@ -101,11 +98,9 @@ function createPhase2MockAdmin() {
     blocked_until: string | null;
   }[] = [];
 
-  // Mutex lock to simulate database-level atomic row lock for recovery_codes
-  let tableLock = Promise.resolve();
 
   return {
-    _recoveryCodes: recoveryCodes,
+    _recoveryPhrases: recoveryPhrases,
     _recoveryTickets: recoveryTickets,
     _rateLimits: rateLimits,
 
@@ -124,40 +119,9 @@ function createPhase2MockAdmin() {
       },
     },
 
-    rpc: async (func: string, params: any) => {
-      if (func === 'consume_recovery_code') {
-        const { p_user_id, p_code_hash } = params;
-        const release = await new Promise<() => void>((res) => {
-          const prev = tableLock;
-          tableLock = new Promise((innerRes) => {
-            prev.then(() => res(innerRes));
-          });
-        });
-
-        try {
-          const match = recoveryCodes.find(
-            (r) =>
-              r.user_id === p_user_id &&
-              r.code_hash === p_code_hash &&
-              r.consumed_at === null &&
-              r.revoked_at === null
-          );
-
-          if (match) {
-            match.consumed_at = new Date().toISOString();
-            return { data: true, error: null };
-          }
-          return { data: false, error: null };
-        } finally {
-          release();
-        }
-      }
-      return { data: null, error: new Error('Unknown RPC function') };
-    },
-
     from: (table: string) => {
       let targetArray: any[];
-      if (table === 'user_recovery_codes') targetArray = recoveryCodes;
+      if (table === 'user_recovery_phrases') targetArray = recoveryPhrases;
       else if (table === 'user_recovery_tickets') targetArray = recoveryTickets;
       else if (table === 'recovery_rate_limits') targetArray = rateLimits;
       else throw new Error(`Unknown table: ${table}`);
@@ -200,6 +164,7 @@ function createPhase2MockAdmin() {
               filtered = filtered.filter((r) => r[col] === val);
               return query;
             },
+            maybeSingle: async () => ({ data: filtered[0] || null, error: null }),
             single: async () => {
               return { data: filtered[0] || null, error: filtered[0] ? null : { message: 'Not found' } };
             },
@@ -225,7 +190,7 @@ function createPhase2MockAdmin() {
               const updatedRows: any[] = [];
               for (const item of filtered) {
                 // If updating recovery codes, check concurrency condition
-                if (table === 'user_recovery_codes' && updates.consumed_at) {
+                if (table === 'user_recovery_phrases' && updates.consumed_at) {
                   if (item.consumed_at !== null || item.revoked_at !== null) {
                     continue; // Skip if already consumed or revoked
                   }
@@ -246,16 +211,15 @@ function createPhase2MockAdmin() {
 async function runAllPhase2Tests() {
   console.log('\n--- Running Recovery Verification Security Test Suite (Phase 2) ---\n');
 
-  // Test 1: Valid recovery code succeeds
-  await test('Requirement 1: Valid recovery code succeeds and returns restricted recovery ticket', async () => {
+  // Test 1: Right email + recovery phrase succeeds
+  await test('Requirement 1: Right email + recovery phrase succeeds and returns restricted recovery ticket', async () => {
     const admin = createPhase2MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
-    const validCode = batch.codes[0];
+    const validCode = phrase;
     const result = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: validCode,
+      phrase: validCode,
       ip: '192.168.1.1',
     });
 
@@ -275,15 +239,14 @@ async function runAllPhase2Tests() {
     assert(ticketRow.consumed_at === null, 'Ticket must be initially unconsumed');
   });
 
-  // Test 2: Invalid recovery code fails
-  await test('Requirement 2: Invalid recovery code fails with generic error response', async () => {
+  // Test 2: Wrong recovery phrase fails
+  await test('Requirement 2: Wrong recovery phrase fails with generic error response', async () => {
     const admin = createPhase2MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const result = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: 'INVALID-CODE-XXXX-YYYY',
+      phrase: wrongPhrase(phrase),
       ip: '192.168.1.2',
     });
 
@@ -294,19 +257,17 @@ async function runAllPhase2Tests() {
     assert(!result.body.recovery_ticket, 'Must not return a ticket on failure');
   });
 
-  // Test 3: Recovery code belonging to another account fails
-  await test('Requirement 3: Recovery code belonging to another account fails', async () => {
+  // Test 3: Another account's recovery phrase fails
+  await test("Requirement 3: Another account's recovery phrase fails", async () => {
     const admin = createPhase2MockAdmin();
-    const aliceBatch = await generateRecoveryCodeSet(10);
-    const bobBatch = await generateRecoveryCodeSet(10);
 
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', aliceBatch.hashes);
-    await storeRecoveryCodeHashes(admin, 'bob-uuid-2222', bobBatch.hashes);
+    const alicePhrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
+    const bobPhrase = await seedRecoveryPhrase(admin, 'bob-uuid-2222');
 
     // Attempt to use Bob's code to recover Alice's account
     const result = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: bobBatch.codes[0],
+      phrase: bobPhrase,
       ip: '192.168.1.3',
     });
 
@@ -316,122 +277,102 @@ async function runAllPhase2Tests() {
     assert(admin._recoveryTickets.length === 0, 'No ticket should be issued');
   });
 
-  // Test 4: Consumed recovery code fails
-  await test('Requirement 4: Consumed recovery code cannot be reused and fails', async () => {
+  // Test 4: Typing differences don't matter (case, extra spaces, commas, numbering)
+  await test('Requirement 4: The phrase is accepted however it is typed (case, spacing, numbering)', async () => {
     const admin = createPhase2MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
-
-    // Simulate code 0 already consumed
-    admin._recoveryCodes[0].consumed_at = new Date().toISOString();
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
+    const typed = phrase
+      .split(' ')
+      .map((w, i) => `${i + 1}. ${i % 2 ? w.toUpperCase() : w}`)
+      .join(',   ');
 
     const result = await handleRecoveryVerification(admin, {
-      identifier: 'alice@example.com',
-      code: batch.codes[0],
+      identifier: '  ALICE@example.com ',
+      phrase: typed,
       ip: '192.168.1.4',
     });
-
-    assert(result.success === false, 'Consumed recovery code must fail verification');
-    assert(result.status === 400, 'Expected HTTP 400');
-    assert(result.body.error === GENERIC_RECOVERY_ERROR.error, 'Must return generic error');
+    assert(result.success === true, 'A differently typed phrase must still be accepted');
   });
 
-  // Test 5: Revoked recovery code fails
-  await test('Requirement 5: Revoked recovery code fails', async () => {
+  // Test 5: A phrase replaced before Done no longer works
+  await test('Requirement 5: A phrase replaced before Done no longer works; the new one does', async () => {
     const admin = createPhase2MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const oldPhrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
+    // The person closed the screen without Done, so a new phrase replaced the first one.
+    admin._recoveryPhrases.length = 0;
+    const newPhrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
-    // Simulate code 0 revoked
-    admin._recoveryCodes[0].revoked_at = new Date().toISOString();
-
-    const result = await handleRecoveryVerification(admin, {
+    const oldResult = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: oldPhrase,
       ip: '192.168.1.5',
     });
+    assert(oldResult.success === false, 'The replaced phrase must fail');
+    assert(oldResult.body.error === GENERIC_RECOVERY_ERROR.error, 'Must return generic error');
 
-    assert(result.success === false, 'Revoked recovery code must fail verification');
-    assert(result.status === 400, 'Expected HTTP 400');
-    assert(result.body.error === GENERIC_RECOVERY_ERROR.error, 'Must return generic error');
+    const newResult = await handleRecoveryVerification(admin, {
+      identifier: 'alice@example.com',
+      phrase: newPhrase,
+      ip: '192.168.1.5',
+    });
+    assert(newResult.success === true, 'The current phrase must work');
   });
 
-  // Test 6: Same code cannot succeed twice (sequential reuse)
-  await test('Requirement 6: Same code cannot succeed twice sequentially', async () => {
+  // Test 6: The phrase is permanent: it is not used up by a recovery
+  await test('Requirement 6: The phrase is not used up; each recovery gets its own single-use ticket', async () => {
     const admin = createPhase2MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
-    const code = batch.codes[0];
-
-    // First attempt succeeds
-    const firstResult = await handleRecoveryVerification(admin, {
-      identifier: 'alice@example.com',
-      code,
-      ip: '192.168.1.6',
-    });
-    assert(firstResult.success === true, 'First attempt must succeed');
-
-    // Second attempt with exact same code must fail
-    const secondResult = await handleRecoveryVerification(admin, {
-      identifier: 'alice@example.com',
-      code,
-      ip: '192.168.1.6',
-    });
-    assert(secondResult.success === false, 'Second attempt must fail');
-    assert(secondResult.status === 400, 'Expected HTTP 400 on reuse');
+    const first = await handleRecoveryVerification(admin, { identifier: 'alice@example.com', phrase, ip: '192.168.1.6' });
+    const second = await handleRecoveryVerification(admin, { identifier: 'alice@example.com', phrase, ip: '192.168.1.6' });
+    assert(first.success === true && second.success === true, 'The same phrase must work again later');
+    assert(first.ticket !== second.ticket, 'Each recovery must get a different ticket');
+    assert(admin._recoveryPhrases.length === 1, 'The stored phrase must be left as it is');
   });
 
-  // Test 7: Simultaneous requests cannot both consume the same code (race condition safety)
-  await test('Requirement 7: Simultaneous requests cannot both consume the same code (atomic race safety)', async () => {
+  // Test 7: Malformed phrases fail with the same generic answer
+  await test('Requirement 7: Malformed phrases (wrong word count, unknown words, too long) fail generically', async () => {
     const admin = createPhase2MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
-
-    const targetCode = batch.codes[3];
-
-    // Fire 10 concurrent requests at the exact same millisecond using the same code
-    const concurrentRequests = Array.from({ length: 10 }, (_, i) =>
-      handleRecoveryVerification(admin, {
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
+    const words = phrase.split(' ');
+    const attempts = [
+      words.slice(0, 4).join(' '),
+      `${phrase} ${words[0]}`,
+      `${words.slice(0, 4).join(' ')} notaword`,
+      'x'.repeat(5000),
+      '',
+    ];
+    for (const [i, attempt] of attempts.entries()) {
+      const result = await handleRecoveryVerification(admin, {
         identifier: 'alice@example.com',
-        code: targetCode,
-        ip: `192.168.1.${10 + i}`,
-      })
-    );
-
-    const allResults = await Promise.all(concurrentRequests);
-
-    const successes = allResults.filter((r) => r.success === true);
-    const failures = allResults.filter((r) => r.success === false);
-
-    assert(successes.length === 1, `Exactly ONE request must succeed, got ${successes.length}`);
-    assert(failures.length === 9, `Remaining 9 requests must fail, got ${failures.length}`);
-
-    // Verify exactly one code was consumed in database
-    const matchingRow = admin._recoveryCodes.find((r) => r.code_hash === batch.hashes[3]);
-    assert(matchingRow?.consumed_at !== null, 'Matching code must be marked consumed');
-
-    // Verify only 1 recovery ticket was created
-    assert(admin._recoveryTickets.length === 1, 'Only one recovery ticket should have been issued');
+        phrase: attempt,
+        ip: `192.168.1.${70 + i}`,
+      });
+      assert(result.status === 400, `Malformed attempt ${i + 1} must get 400, got ${result.status}`);
+      assert(
+        JSON.stringify(result.body) === JSON.stringify(GENERIC_RECOVERY_ERROR),
+        `Malformed attempt ${i + 1} must get the generic answer`,
+      );
+    }
+    assert(admin._recoveryTickets.length === 0, 'No ticket may be issued');
   });
 
   // Test 8: Nonexistent account does not produce an account-enumeration response
   await test('Requirement 8: Nonexistent account produces identical generic error response (no account enumeration)', async () => {
     const admin = createPhase2MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     // Call with existing account and invalid code
     const existingAcctResult = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: 'WRONG-CODE-1111-2222',
+      phrase: wrongPhrase(phrase),
       ip: '192.168.1.30',
     });
 
     // Call with non-existing account
     const nonExistentResult = await handleRecoveryVerification(admin, {
       identifier: 'nobody-does-not-exist@example.com',
-      code: 'WRONG-CODE-1111-2222',
+      phrase: wrongPhrase(phrase),
       ip: '192.168.1.31',
     });
 
@@ -448,8 +389,7 @@ async function runAllPhase2Tests() {
   // Test 9: Rate limiting works (account throttling and IP throttling)
   await test('Requirement 9: Rate limiting enforces strict throttling on account and IP with generic 429', async () => {
     const admin = createPhase2MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const testIp = '10.0.0.99';
 
@@ -457,7 +397,7 @@ async function runAllPhase2Tests() {
     for (let i = 0; i < ACCOUNT_RATE_LIMIT_MAX; i++) {
       const res = await handleRecoveryVerification(admin, {
         identifier: 'alice@example.com',
-        code: `INVALID-CODE-TRY-${i}`,
+        phrase: wrongPhrase(phrase),
         ip: testIp,
       });
       assert(res.status === 400, `Attempt ${i + 1} should be rejected with 400`);
@@ -466,7 +406,7 @@ async function runAllPhase2Tests() {
     // 6th attempt must be rate-limited with 429
     const blockedRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0], // Even a valid code is blocked when rate limited
+      phrase: phrase, // Even a valid code is blocked when rate limited
       ip: testIp,
     });
 
@@ -479,12 +419,11 @@ async function runAllPhase2Tests() {
   // Test 10: Recovery authorization expires
   await test('Requirement 10: Recovery authorization expires after validity window', async () => {
     const admin = createPhase2MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const result = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.40',
     });
 
@@ -507,12 +446,11 @@ async function runAllPhase2Tests() {
   // Test 11: Recovery authorization cannot access normal protected endpoints (session confusion defense)
   await test('Requirement 11: Recovery authorization cannot access normal Supabase session endpoints', async () => {
     const admin = createPhase2MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const result = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.45',
     });
 
@@ -532,12 +470,11 @@ async function runAllPhase2Tests() {
   // Test 12: Recovery authorization is single-use
   await test('Requirement 12: Recovery authorization ticket is strictly single-use', async () => {
     const admin = createPhase2MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const result = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.50',
     });
 
@@ -557,8 +494,8 @@ async function runAllPhase2Tests() {
     assert(check2.valid === false, 'Consumed ticket cannot be validated again');
   });
 
-  // Test 13: Plaintext recovery codes are never logged
-  await test('Requirement 13: Plaintext recovery codes are never logged during verification', async () => {
+  // Test 13: Plaintext recovery phrases are never logged
+  await test('Requirement 13: Plaintext recovery phrases are never logged during verification', async () => {
     const loggedMessages: string[] = [];
     const captureLog = (...args: any[]) => {
       loggedMessages.push(args.map((a) => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' '));
@@ -575,15 +512,14 @@ async function runAllPhase2Tests() {
     console.error = captureLog;
 
     const admin = createPhase2MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
-    const testCode = batch.codes[0];
+    const testCode = phrase;
 
     try {
       await handleRecoveryVerification(admin, {
         identifier: 'alice@example.com',
-        code: testCode,
+        phrase: testCode,
         ip: '192.168.1.60',
       });
     } finally {
@@ -616,14 +552,13 @@ async function runAllPhase2Tests() {
     console.error = captureLog;
 
     const admin = createPhase2MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     let ticketSecret = '';
     try {
       const res = await handleRecoveryVerification(admin, {
         identifier: 'alice@example.com',
-        code: batch.codes[0],
+        phrase: phrase,
         ip: '192.168.1.70',
       });
       ticketSecret = res.ticket!;

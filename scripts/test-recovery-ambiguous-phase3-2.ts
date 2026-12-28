@@ -9,7 +9,7 @@
  * 5. Server crash/failure before finalization
  * 6. Ticket is NOT released after an ambiguous result
  * 7. Ambiguous ticket cannot be reused to change the password
- * 8. Legitimate unused recovery codes remain available
+ * 8. The recovery phrase still works after an ambiguous ticket lock
  * 9. Successful reset still consumes exactly one ticket
  * 10. Concurrent reset requests still allow only one successful password change
  * 11. New password works
@@ -25,10 +25,7 @@ import {
   releaseRecoveryTicketClaim,
   clearMemoryRateLimits,
 } from '../src/lib/recoveryVerification';
-import {
-  generateRecoveryCodeSet,
-  storeRecoveryCodeHashes,
-} from '../src/lib/recoveryCodes';
+import { seedRecoveryPhrase, wrongPhrase } from './lib/recoveryPhraseKit';
 
 let passed = 0;
 let failed = 0;
@@ -92,10 +89,10 @@ function createPhase32MockAdmin() {
     { id: 'sess-2', user_id: 'bob-uuid-2222', active: true, refresh_token: 'old-refresh-token-2222' },
   ];
 
-  const recoveryCodes: {
+  const recoveryPhrases: {
     id: string;
     user_id: string;
-    code_hash: string;
+    phrase_hash: string;
     created_at: string;
     consumed_at: string | null;
     revoked_at: string | null;
@@ -121,7 +118,7 @@ function createPhase32MockAdmin() {
   return {
     _users: users,
     _sessions: sessions,
-    _recoveryCodes: recoveryCodes,
+    _recoveryPhrases: recoveryPhrases,
     _recoveryTickets: recoveryTickets,
     _auditLogs: auditLogs,
 
@@ -288,7 +285,7 @@ function createPhase32MockAdmin() {
 
     from: (table: string) => {
       let targetArray: any[];
-      if (table === 'user_recovery_codes') targetArray = recoveryCodes;
+      if (table === 'user_recovery_phrases') targetArray = recoveryPhrases;
       else if (table === 'user_recovery_tickets') targetArray = recoveryTickets;
       else if (table === 'recovery_audit_logs') targetArray = auditLogs;
       else targetArray = [];
@@ -323,6 +320,7 @@ function createPhase32MockAdmin() {
               filtered = filtered.filter((r) => r[col] === val);
               return query;
             },
+            maybeSingle: async () => ({ data: filtered[0] || null, error: null }),
             single: async () => {
               return { data: filtered[0] || null, error: filtered[0] ? null : { message: 'Not found' } };
             },
@@ -378,12 +376,11 @@ async function runPhase32Tests() {
   // 1. Confirmed Supabase success
   await test('Test 1: Confirmed Supabase success updates password and finalizes ticket', async () => {
     const admin = createPhase32MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '10.0.0.1',
     });
     const ticket = verifyRes.ticket!;
@@ -407,12 +404,11 @@ async function runPhase32Tests() {
   // 2. Confirmed Supabase failure (definite pre-update validation rejection)
   await test('Test 2: Confirmed Supabase failure releases claim and allows retry', async () => {
     const admin = createPhase32MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '10.0.0.2',
     });
     const ticket = verifyRes.ticket!;
@@ -458,12 +454,11 @@ async function runPhase32Tests() {
   // 3. Simulated timeout after request transmission
   await test('Test 3: Simulated timeout after request transmission locks ticket (fail-closed)', async () => {
     const admin = createPhase32MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '10.0.0.3',
     });
     const ticket = verifyRes.ticket!;
@@ -494,12 +489,11 @@ async function runPhase32Tests() {
   // 4. Simulated lost response after successful password update (reconciliation)
   await test('Test 4: Simulated lost response after successful password update reconciles safely', async () => {
     const admin = createPhase32MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '10.0.0.4',
     });
     const ticket = verifyRes.ticket!;
@@ -533,12 +527,11 @@ async function runPhase32Tests() {
   // 5. Server crash/failure before finalization
   await test('Test 5: Server crash/failure before finalization handles idempotently on retry', async () => {
     const admin = createPhase32MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '10.0.0.5',
     });
     const ticket = verifyRes.ticket!;
@@ -568,12 +561,11 @@ async function runPhase32Tests() {
   // 6. Ticket is NOT released after an ambiguous result
   await test('Test 6: Ticket is NOT released after an ambiguous result (fail-closed check)', async () => {
     const admin = createPhase32MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '10.0.0.6',
     });
     const ticket = verifyRes.ticket!;
@@ -603,12 +595,11 @@ async function runPhase32Tests() {
   // 7. Ambiguous ticket cannot be reused to change the password
   await test('Test 7: Ambiguous ticket cannot be reused to change the password', async () => {
     const admin = createPhase32MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '10.0.0.7',
     });
     const ticket = verifyRes.ticket!;
@@ -641,16 +632,15 @@ async function runPhase32Tests() {
     assert(alice?.passwordHash !== 'hash_attacker-hijack-pass', 'Attacker password was not accepted');
   });
 
-  // 8. Legitimate unused recovery codes remain available
-  await test('Test 8: Legitimate unused recovery codes remain available after ambiguous ticket lock', async () => {
+  // 8. The recovery phrase still works after an ambiguous ticket lock
+  await test('Test 8: The recovery phrase still works after an ambiguous ticket lock', async () => {
     const admin = createPhase32MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     // Use Code 0 -> results in ambiguous locked ticket
     const verifyRes0 = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '10.0.0.8',
     });
     const ticket0 = verifyRes0.ticket!;
@@ -669,7 +659,7 @@ async function runPhase32Tests() {
     // Code 0 ticket is locked in ambiguous state
     assert(admin._recoveryTickets[0].ambiguous_at !== null, 'Ticket 0 is locked');
 
-    // Code 1 (backup code) is untouched and available!
+    // The phrase is not used up, so the person can start again with a new ticket.
     // Restore normal GoTrue behavior
     admin.auth.admin.updateUserById = async (id: string, updates: any) => {
       const u = admin._users.find((x) => x.id === id)!;
@@ -679,11 +669,11 @@ async function runPhase32Tests() {
 
     const verifyRes1 = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[1],
+      phrase: phrase,
       ip: '10.0.0.8',
     });
 
-    assert(verifyRes1.success === true, 'Verification with Code 1 must succeed');
+    assert(verifyRes1.success === true, 'Verifying the phrase again must succeed');
     const ticket1 = verifyRes1.ticket!;
 
     const resetRes1 = await handlePasswordResetWithTicket(admin, {
@@ -703,12 +693,11 @@ async function runPhase32Tests() {
   // 9. Successful reset still consumes exactly one ticket
   await test('Test 9: Successful reset still consumes exactly one ticket', async () => {
     const admin = createPhase32MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '10.0.0.9',
     });
     const ticket = verifyRes.ticket!;
@@ -739,12 +728,11 @@ async function runPhase32Tests() {
   // 10. Concurrent reset requests still allow only one successful password change
   await test('Test 10: Concurrent reset requests still allow only one successful password change', async () => {
     const admin = createPhase32MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '10.0.0.10',
     });
     const ticket = verifyRes.ticket!;
@@ -775,12 +763,11 @@ async function runPhase32Tests() {
   // 11. New password works
   await test('Test 11: New password works for normal authentication', async () => {
     const admin = createPhase32MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '10.0.0.11',
     });
 
@@ -803,12 +790,11 @@ async function runPhase32Tests() {
   // 12. Old password fails
   await test('Test 12: Old password fails after recovery reset', async () => {
     const admin = createPhase32MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '10.0.0.12',
     });
 
@@ -831,15 +817,14 @@ async function runPhase32Tests() {
   // 13. Refresh-token/session revocation behaves as expected
   await test('Test 13: Refresh-token/session revocation behaves as expected', async () => {
     const admin = createPhase32MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const aliceSession = admin._sessions.find((s) => s.user_id === 'alice-uuid-1111')!;
     assert(aliceSession.active === true, 'Session active prior to reset');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '10.0.0.13',
     });
 
@@ -861,15 +846,14 @@ async function runPhase32Tests() {
   // 14. Existing OAuth identities remain intact
   await test('Test 14: Existing OAuth identities remain intact after recovery reset', async () => {
     const admin = createPhase32MockAdmin();
-    const bobBatch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'bob-uuid-2222', bobBatch.hashes);
+    const bobPhrase = await seedRecoveryPhrase(admin, 'bob-uuid-2222');
 
     const bobBefore = admin._users.find((u) => u.id === 'bob-uuid-2222')!;
     assert(bobBefore.identities.some((i) => i.provider === 'github'), 'GitHub identity exists');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'bob@example.com',
-      code: bobBatch.codes[0],
+      phrase: bobPhrase,
       ip: '10.0.0.14',
     });
 

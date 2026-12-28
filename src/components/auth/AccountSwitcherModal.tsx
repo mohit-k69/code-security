@@ -656,7 +656,7 @@ export function AccountSwitcherModal({
                         }}
                         className="mt-1.5 text-[11px] font-semibold text-[#3f2a24] underline cursor-pointer"
                       >
-                        Have a recovery code? Use recovery code
+                        Have your recovery phrase? Use recovery phrase
                       </button>
                     </div>
                   </div>
@@ -760,7 +760,7 @@ export function AccountSwitcherModal({
                   </button>
                 </div>
 
-                {/* Emergency Recovery Code */}
+                {/* Recovery phrase */}
                 <div className="mt-4 pt-4 border-t border-gray-100 text-center">
                   <button
                     type="button"
@@ -771,7 +771,7 @@ export function AccountSwitcherModal({
                     className="inline-flex items-center gap-1.5 text-[12px] font-medium text-gray-500 hover:text-[#3f2a24] transition-colors cursor-pointer"
                   >
                     <KeyRound className="w-3.5 h-3.5 text-gray-400" />
-                    <span>Have an emergency recovery code?</span>
+                    <span>Forgot your password? Use your recovery phrase</span>
                   </button>
                 </div>
 
@@ -957,7 +957,7 @@ export function AccountSwitcherModal({
                     className="inline-flex items-center gap-1.5 text-[12px] font-medium text-gray-500 hover:text-[#3f2a24] transition-colors cursor-pointer"
                   >
                     <KeyRound className="w-3.5 h-3.5 text-gray-400" />
-                    <span>Have an emergency recovery code?</span>
+                    <span>Forgot your password? Use your recovery phrase</span>
                   </button>
                 </div>
               </div>
@@ -1062,7 +1062,7 @@ export function AccountSwitcherModal({
                           onClick={() => setView('recovery-flow')}
                           className="text-[12px] font-medium text-[#3f2a24] hover:underline cursor-pointer"
                         >
-                          Have a recovery code? Use recovery code
+                          Have your recovery phrase? Use recovery phrase
                         </button>
                       </div>
                     </div>
@@ -1073,7 +1073,7 @@ export function AccountSwitcherModal({
           )}
 
           {/* ================================================================ */}
-          {/* VIEW 5: EMERGENCY RECOVERY CODE FLOW                             */}
+          {/* VIEW 5: RECOVERY PHRASE FLOW (email + 5-word phrase)            */}
           {/* ================================================================ */}
           {view === 'recovery-flow' && (
             <motion.div

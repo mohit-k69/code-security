@@ -61,10 +61,7 @@ import {
   validateOriginAndCSRF,
   clearMemoryRateLimits,
 } from '../src/lib/recoveryVerification';
-import {
-  generateRecoveryCodeSet,
-  storeRecoveryCodeHashes,
-} from '../src/lib/recoveryCodes';
+import { seedRecoveryPhrase, wrongPhrase } from './lib/recoveryPhraseKit';
 
 let passed = 0;
 let failed = 0;
@@ -128,10 +125,10 @@ function createPhase3MockAdmin() {
     { id: 'sess-2', user_id: 'bob-uuid-2222', active: true, refresh_token: 'old-refresh-token-2222' },
   ];
 
-  const recoveryCodes: {
+  const recoveryPhrases: {
     id: string;
     user_id: string;
-    code_hash: string;
+    phrase_hash: string;
     created_at: string;
     consumed_at: string | null;
     revoked_at: string | null;
@@ -157,7 +154,7 @@ function createPhase3MockAdmin() {
   return {
     _users: users,
     _sessions: sessions,
-    _recoveryCodes: recoveryCodes,
+    _recoveryPhrases: recoveryPhrases,
     _recoveryTickets: recoveryTickets,
     _auditLogs: auditLogs,
 
@@ -338,7 +335,7 @@ function createPhase3MockAdmin() {
 
     from: (table: string) => {
       let targetArray: any[];
-      if (table === 'user_recovery_codes') targetArray = recoveryCodes;
+      if (table === 'user_recovery_phrases') targetArray = recoveryPhrases;
       else if (table === 'user_recovery_tickets') targetArray = recoveryTickets;
       else if (table === 'recovery_audit_logs') targetArray = auditLogs;
       else targetArray = [];
@@ -373,6 +370,7 @@ function createPhase3MockAdmin() {
               filtered = filtered.filter((r) => r[col] === val);
               return query;
             },
+            maybeSingle: async () => ({ data: filtered[0] || null, error: null }),
             single: async () => {
               return { data: filtered[0] || null, error: filtered[0] ? null : { message: 'Not found' } };
             },
@@ -435,11 +433,11 @@ function createExpressTestApp(admin: any) {
   app.post('/api/auth/recovery/verify', async (req, res) => {
     const ip = req.ip || resolveClientIp(req.socket?.remoteAddress, req.headers['x-forwarded-for'], 1);
     const email = req.body?.email || req.body?.identifier;
-    const code = req.body?.code;
+    const phrase = req.body?.phrase;
 
     const result = await handleRecoveryVerification(admin, {
       identifier: email,
-      code,
+      phrase,
       ip,
     });
 
@@ -531,12 +529,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 3: Expired ticket fails', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.1',
     });
     const ticket = verifyRes.ticket!;
@@ -556,12 +553,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 4: Revoked ticket fails', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.2',
     });
     const ticket = verifyRes.ticket!;
@@ -581,12 +577,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 5: Consumed ticket fails', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.3',
     });
     const ticket = verifyRes.ticket!;
@@ -606,16 +601,14 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 6: Ticket for another user cannot be used to reset attacker target', async () => {
     const admin = createPhase3MockAdmin();
-    const aliceBatch = await generateRecoveryCodeSet(10);
-    const bobBatch = await generateRecoveryCodeSet(10);
 
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', aliceBatch.hashes);
-    await storeRecoveryCodeHashes(admin, 'bob-uuid-2222', bobBatch.hashes);
+    const alicePhrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
+    const bobPhrase = await seedRecoveryPhrase(admin, 'bob-uuid-2222');
 
     // Alice generates ticket
     const aliceVerify = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: aliceBatch.codes[0],
+      phrase: alicePhrase,
       ip: '192.168.1.4',
     });
     const aliceTicket = aliceVerify.ticket!;
@@ -638,8 +631,7 @@ async function runAllPhase3Tests() {
   await test('Requirement 7: Browser cannot access plaintext ticket through JavaScript', async () => {
     // Verified by checking cookie attributes and HTTP response
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const app = createExpressTestApp(admin);
     const server = http.createServer(app);
@@ -650,7 +642,7 @@ async function runAllPhase3Tests() {
       const res = await fetch(`http://127.0.0.1:${port}/api/auth/recovery/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: 'alice@example.com', code: batch.codes[0] }),
+        body: JSON.stringify({ email: 'alice@example.com', phrase }),
       });
 
       const body = await res.json();
@@ -718,12 +710,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 13: Valid ticket + valid password succeeds', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.10',
     });
     const ticket = verifyRes.ticket!;
@@ -743,12 +734,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 14: Invalid password fails (too short)', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.11',
     });
     const ticket = verifyRes.ticket!;
@@ -771,12 +761,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 15: Password confirmation mismatch fails', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.12',
     });
     const ticket = verifyRes.ticket!;
@@ -799,12 +788,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 16: Password is securely stored through Supabase Auth', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.13',
     });
 
@@ -823,12 +811,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 17: Old password no longer works', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.14',
     });
 
@@ -849,12 +836,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 18: New password works through normal login', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.15',
     });
 
@@ -880,12 +866,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 19: Same recovery ticket cannot reset the password twice', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.16',
     });
     const ticket = verifyRes.ticket!;
@@ -914,12 +899,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 20: Concurrent requests cannot both reset successfully (Single-Use Guarantee)', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.17',
     });
     const ticket = verifyRes.ticket!;
@@ -980,8 +964,7 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 20b: HTTP Endpoint Concurrency Race with 10 concurrent requests', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const app = createExpressTestApp(admin);
     const server = http.createServer(app);
@@ -993,7 +976,7 @@ async function runAllPhase3Tests() {
       const verifyRes = await fetch(`http://127.0.0.1:${port}/api/auth/recovery/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: 'alice@example.com', code: batch.codes[0] }),
+        body: JSON.stringify({ email: 'alice@example.com', phrase }),
       });
       const cookieHeader = verifyRes.headers.get('set-cookie') || '';
       const cookieMatch = cookieHeader.match(/recovery_ticket=([^;]+)/);
@@ -1056,12 +1039,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 21: Recovery ticket is consumed after successful reset', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.20',
     });
 
@@ -1078,8 +1060,7 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 22: Recovery cookie is cleared', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const app = createExpressTestApp(admin);
     const server = http.createServer(app);
@@ -1091,7 +1072,7 @@ async function runAllPhase3Tests() {
       const verifyRes = await fetch(`http://127.0.0.1:${port}/api/auth/recovery/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: 'alice@example.com', code: batch.codes[0] }),
+        body: JSON.stringify({ email: 'alice@example.com', phrase }),
       });
       const cookieReceived = verifyRes.headers.get('set-cookie') || '';
       const cookieMatch = cookieReceived.match(/recovery_ticket=([^;]+)/);
@@ -1125,12 +1106,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 23: Existing sessions are revoked according to verified Supabase behavior', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.22',
     });
 
@@ -1151,12 +1131,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 24: Recovery authorization cannot access normal application APIs', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.23',
     });
     const ticket = verifyRes.ticket!;
@@ -1185,11 +1164,10 @@ async function runAllPhase3Tests() {
 
     try {
       const admin = createPhase3MockAdmin();
-      const batch = await generateRecoveryCodeSet(10);
-      await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+      const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
       const verifyRes = await handleRecoveryVerification(admin, {
         identifier: 'alice@example.com',
-        code: batch.codes[0],
+        phrase: phrase,
         ip: '192.168.1.25',
       });
 
@@ -1219,11 +1197,10 @@ async function runAllPhase3Tests() {
     let ticketSecret = '';
     try {
       const admin = createPhase3MockAdmin();
-      const batch = await generateRecoveryCodeSet(10);
-      await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+      const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
       const verifyRes = await handleRecoveryVerification(admin, {
         identifier: 'alice@example.com',
-        code: batch.codes[0],
+        phrase: phrase,
         ip: '192.168.1.26',
       });
       ticketSecret = verifyRes.ticket!;
@@ -1247,8 +1224,7 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 27: Recovery ticket never appears in JSON', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const app = createExpressTestApp(admin);
     const server = http.createServer(app);
@@ -1259,7 +1235,7 @@ async function runAllPhase3Tests() {
       const verifyRes = await fetch(`http://127.0.0.1:${port}/api/auth/recovery/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: 'alice@example.com', code: batch.codes[0] }),
+        body: JSON.stringify({ email: 'alice@example.com', phrase }),
       });
       const verifyJson = await verifyRes.json();
       assert(verifyJson.recovery_ticket === undefined, 'Verify JSON must not contain ticket');
@@ -1342,15 +1318,14 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 30: Existing Google identity remains intact when password is set', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const aliceBefore = admin._users.find((u) => u.id === 'alice-uuid-1111')!;
     assert(aliceBefore.identities.some((i) => i.provider === 'google'), 'Google identity exists before reset');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.30',
     });
 
@@ -1377,15 +1352,14 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 31: Existing GitHub identity remains intact when password is set', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'bob-uuid-2222', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'bob-uuid-2222');
 
     const bobBefore = admin._users.find((u) => u.id === 'bob-uuid-2222')!;
     assert(bobBefore.identities.some((i) => i.provider === 'github'), 'GitHub identity exists before reset');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'bob@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.31',
     });
 
@@ -1415,12 +1389,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 32: Transient Supabase failure does NOT destroy recovery capability (Failure Window A)', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.32',
     });
     const ticket = verifyRes.ticket!;
@@ -1473,12 +1446,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 33: Crash window B idempotency (password updated, finalize on retry without overwrite)', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.33',
     });
     const ticket = verifyRes.ticket!;
@@ -1514,12 +1486,11 @@ async function runAllPhase3Tests() {
 
   await test('Requirement 34: Verification of Supabase session revocation and refresh token rejection', async () => {
     const admin = createPhase3MockAdmin();
-    const batch = await generateRecoveryCodeSet(10);
-    await storeRecoveryCodeHashes(admin, 'alice-uuid-1111', batch.hashes);
+    const phrase = await seedRecoveryPhrase(admin, 'alice-uuid-1111');
 
     const verifyRes = await handleRecoveryVerification(admin, {
       identifier: 'alice@example.com',
-      code: batch.codes[0],
+      phrase: phrase,
       ip: '192.168.1.34',
     });
     const ticket = verifyRes.ticket!;

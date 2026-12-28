@@ -1,19 +1,22 @@
 /**
- * Recovery Code Verification and Restricted Authorization Module (Phase 2)
+ * Account recovery for the local Express server (server.ts); Vercel runs api/auth/recovery/*.
  *
- * Implements:
- * 1. Constant-time, anti-enumeration user lookup
- * 2. Input normalization and SHA-256 verifier checking (reusing Phase 1 primitives)
- * 3. Race-condition safe atomic single-use code consumption
- * 4. Dual-layer rate limiting (IP and account identifier)
- * 5. Issuance of short-lived, high-entropy, restricted recovery authorization tickets
- * 6. Protection against session confusion and logging leakage
+ * Step 1, handleRecoveryVerification: email + 5-word recovery phrase. Implements:
+ * 1. Anti-enumeration user lookup (same answer and same time for unknown emails)
+ * 2. Phrase check against the stored scrypt hash (api/_lib/recoveryPhrase.ts); the phrase is
+ *    permanent, so it is not used up
+ * 3. Dual-layer rate limiting (IP and account identifier)
+ * 4. Issuance of short-lived, high-entropy, restricted recovery authorization tickets
+ * 5. Protection against session confusion and logging leakage
+ *
+ * Step 2, handlePasswordResetWithTicket: sets the new password with that ticket.
  */
 
 import {
-  normalizeRecoveryCode,
-  hashRecoveryCode,
-} from './recoveryCodes';
+  normalizeRecoveryPhrase,
+  readRecoveryPhrase,
+  verifyRecoveryPhrase,
+} from '../../api/_lib/recoveryPhrase';
 
 // Configuration constants
 export const RECOVERY_TICKET_EXPIRY_MS = 15 * 60 * 1000; // 15 minutes
@@ -23,7 +26,7 @@ export const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;      // 15-minute sliding wi
 
 export const GENERIC_RECOVERY_ERROR = {
   error: 'INVALID_RECOVERY_ATTEMPT',
-  message: 'Invalid account identifier or recovery code.',
+  message: "That email and recovery phrase don't match. Check both and try again.",
 };
 
 export const GENERIC_RATE_LIMIT_ERROR = {
@@ -273,49 +276,6 @@ export async function hashTicketSecret(ticket: string): Promise<string> {
 }
 
 /**
- * Atomically consumes a recovery code for the given user.
- * Race-condition safe: ensures two concurrent requests cannot both consume the same code.
- */
-export async function atomicallyConsumeRecoveryCode(
-  supabaseAdmin: any,
-  userId: string,
-  codeHash: string
-): Promise<boolean> {
-  // 1. Try atomic PostgreSQL RPC if available
-  try {
-    const { data, error } = await supabaseAdmin.rpc('consume_recovery_code', {
-      p_user_id: userId,
-      p_code_hash: codeHash,
-    });
-    if (!error && typeof data === 'boolean') {
-      return data;
-    }
-  } catch {
-    // Fall back to direct atomic conditional UPDATE
-  }
-
-  // 2. Direct atomic conditional UPDATE:
-  // In PostgreSQL, row locks ensure that among concurrent UPDATEs matching the WHERE condition,
-  // the first one updates the row and sets consumed_at = now(). The subsequent UPDATE re-evaluates
-  // the WHERE condition, finds consumed_at IS NOT NULL, and updates 0 rows.
-  const nowIso = new Date().toISOString();
-  const { data, error } = await supabaseAdmin
-    .from('user_recovery_codes')
-    .update({ consumed_at: nowIso })
-    .eq('user_id', userId)
-    .eq('code_hash', codeHash)
-    .is('consumed_at', null)
-    .is('revoked_at', null)
-    .select('id');
-
-  if (error || !data || data.length === 0) {
-    return false;
-  }
-
-  return true;
-}
-
-/**
  * Creates and stores a restricted recovery ticket in public.user_recovery_tickets.
  * Only the SHA-256 hash is persisted; plaintext is returned strictly once.
  */
@@ -446,18 +406,18 @@ export async function consumeRecoveryTicket(
 
 /**
  * Main recovery verification handler.
- * Verifies recovery code, enforces rate limits, consumes code atomically,
+ * Checks the email and recovery phrase together, enforces rate limits,
  * and issues a restricted recovery authorization ticket.
  */
 export async function handleRecoveryVerification(
   supabaseAdmin: any,
   input: {
     identifier?: string;
-    code?: string;
+    phrase?: string;
     ip?: string;
   }
 ): Promise<VerificationResult> {
-  const { identifier, code, ip = 'unknown-ip' } = input;
+  const { identifier, phrase, ip = 'unknown-ip' } = input;
 
   const normalizedIdentifier = (typeof identifier === 'string' ? identifier : '').trim().toLowerCase();
   const accountKey = `account:${normalizedIdentifier || 'unknown'}`;
@@ -478,8 +438,8 @@ export async function handleRecoveryVerification(
   }
 
   // 2. Validate input format
-  const normalizedCode = normalizeRecoveryCode(code || '');
-  if (!normalizedIdentifier || !normalizedCode) {
+  const normalizedPhrase = normalizeRecoveryPhrase(phrase);
+  if (!normalizedIdentifier || !normalizedPhrase) {
     await recordRateLimitAttempt(supabaseAdmin, ipKey, IP_RATE_LIMIT_MAX);
     if (normalizedIdentifier) {
       await recordRateLimitAttempt(supabaseAdmin, accountKey, ACCOUNT_RATE_LIMIT_MAX);
@@ -491,30 +451,15 @@ export async function handleRecoveryVerification(
     };
   }
 
-  // Compute the code hash
-  const computedHash = await hashRecoveryCode(normalizedCode);
-
   // 3. User lookup without account enumeration
   const userId = await findUserIdByIdentifier(supabaseAdmin, normalizedIdentifier);
 
-  if (!userId) {
-    // Constant-time dummy computation to mitigate timing attacks
-    await hashRecoveryCode('DUMMY-HASH-COMPUTATION-PADDING-1234');
-    await recordRateLimitAttempt(supabaseAdmin, ipKey, IP_RATE_LIMIT_MAX);
-    await recordRateLimitAttempt(supabaseAdmin, accountKey, ACCOUNT_RATE_LIMIT_MAX);
+  // 4. Phrase check. An unknown email or an account without a phrase still runs the same
+  //    scrypt check, so the answer takes the same time either way.
+  const stored = userId ? await readRecoveryPhrase(supabaseAdmin, userId) : null;
+  const matches = await verifyRecoveryPhrase(normalizedPhrase, stored?.phraseHash);
 
-    return {
-      success: false,
-      status: 400,
-      body: GENERIC_RECOVERY_ERROR,
-    };
-  }
-
-  // 4. Atomic code consumption
-  const consumed = await atomicallyConsumeRecoveryCode(supabaseAdmin, userId, computedHash);
-
-  if (!consumed) {
-    // Invalid, already consumed, or revoked code
+  if (!userId || !matches) {
     await recordRateLimitAttempt(supabaseAdmin, ipKey, IP_RATE_LIMIT_MAX);
     await recordRateLimitAttempt(supabaseAdmin, accountKey, ACCOUNT_RATE_LIMIT_MAX);
 
