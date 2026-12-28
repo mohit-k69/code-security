@@ -24,6 +24,8 @@ export interface OcrState {
   error?: string;
   /** What to try next, shown under the error. */
   hint?: string;
+  /** The picture holds no code (a photo, or writing only): nothing to scan. */
+  noCode?: boolean;
   confidence?: number;
   language?: string;
   extractedSnippet?: string;
@@ -88,6 +90,7 @@ export const UploadPreflightView: React.FC<UploadPreflightViewProps> = ({
   const isImageUpload = preflightResult?.uploadType === 'image';
   const isOcrRunning = ocrState?.isRunning;
   const isOcrFailed = Boolean(ocrState?.error);
+  const isNoCode = isOcrFailed && Boolean(ocrState?.noCode);
   const threatDecision = preflightResult?.threatGateDecision || (preflightResult?.overallStatus === 'rejected' ? 'BLOCK' : preflightResult?.findings?.length ? 'FLAG' : 'ALLOW');
   const isBlocked = threatDecision === 'BLOCK' || preflightResult?.overallStatus === 'rejected';
   // Refused for how the files were given, not for anything unsafe: say so instead of "unsafe".
@@ -116,7 +119,7 @@ export const UploadPreflightView: React.FC<UploadPreflightViewProps> = ({
                   : preflightResult?.overallStatus === 'rejected'
                   ? isUploadRule ? "Can't Check This Upload" : 'Security Check Failed'
                   : isOcrFailed
-                  ? "Couldn't Read the Code"
+                  ? isNoCode ? 'No Code Found' : "Couldn't Read the Code"
                   : 'Security Check Complete'}
               </h3>
               <p className="text-[13px] text-gray-500">
@@ -127,7 +130,9 @@ export const UploadPreflightView: React.FC<UploadPreflightViewProps> = ({
                   : preflightResult?.overallStatus === 'rejected'
                   ? isUploadRule ? "Your files weren't checked yet. See below for what to change." : 'The upload could not be verified safely.'
                   : isOcrFailed
-                  ? "The picture passed the safety checks, but its code couldn't be read."
+                  ? isNoCode
+                    ? 'Cody only scans pictures that show code, so this one was not scanned.'
+                    : "The picture passed the safety checks, but its code couldn't be read."
                   : 'Preflight verified. Content is isolated as unexecutable data.'}
               </p>
             </div>
@@ -182,7 +187,7 @@ export const UploadPreflightView: React.FC<UploadPreflightViewProps> = ({
                   : ocrState?.isComplete
                   ? `${ocrState.language || 'Code'} (${Math.round((ocrState.confidence || 0.9) * 100)}%)`
                   : isOcrFailed
-                  ? 'Not read'
+                  ? isNoCode ? 'No code' : 'Not read'
                   : 'Pending'}
               </span>
             </div>
@@ -214,7 +219,7 @@ export const UploadPreflightView: React.FC<UploadPreflightViewProps> = ({
                   {preflightResult.overallStatus === 'rejected'
                     ? 'Upload Rejected'
                     : isOcrFailed
-                    ? "Couldn't Read the Code"
+                    ? isNoCode ? 'No Code Found' : "Couldn't Read the Code"
                     : isOcrRunning
                     ? 'Preparing code from screenshot…'
                     : 'Ready for Review'}
@@ -339,7 +344,7 @@ export const UploadPreflightView: React.FC<UploadPreflightViewProps> = ({
             <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[13px] leading-relaxed flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 text-rose-600 mt-0.5 shrink-0" />
               <div>
-                <strong className="font-semibold block mb-0.5">Couldn't read the code</strong>
+                <strong className="font-semibold block mb-0.5">{isNoCode ? 'No code in this picture' : "Couldn't read the code"}</strong>
                 {ocrState?.error || "Couldn't reliably extract code from this image."}
                 {ocrState?.hint && (
                   <div className="mt-2 text-xs text-rose-700">{ocrState.hint}</div>
@@ -530,7 +535,7 @@ export const UploadPreflightView: React.FC<UploadPreflightViewProps> = ({
               ) : isOcrRunning ? (
                 <span>Extracting Code from Image…</span>
               ) : isOcrFailed ? (
-                <span>Couldn't Read the Code</span>
+                <span>{isNoCode ? 'No Code to Scan' : "Couldn't Read the Code"}</span>
               ) : (
                 <>
                   <span>Start Security Review</span>

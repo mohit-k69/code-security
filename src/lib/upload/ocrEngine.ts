@@ -14,7 +14,7 @@ import { encapsulateUntrustedData } from './securityScanner';
 import { detectPastedLanguage } from '../pastedCodeLanguage';
 
 /** Why a picture's code could not be read; each kind gets its own message and next step. */
-export type OcrErrorKind = 'too_large' | 'cant_open' | 'unreadable' | 'limit' | 'signed_out' | 'unsupported' | 'unavailable';
+export type OcrErrorKind = 'not_code' | 'too_large' | 'cant_open' | 'unreadable' | 'limit' | 'signed_out' | 'unsupported' | 'unavailable';
 
 export interface OcrResult {
   source: 'ocr';
@@ -35,6 +35,7 @@ const TOO_LARGE_MESSAGE = 'This picture is too large to read.';
 /** What to try next, shown under the message. None when the message already says it. */
 export function ocrErrorHint(kind: OcrErrorKind | undefined): string | undefined {
   switch (kind) {
+    case 'not_code': return 'Cody only scans pictures of code, such as a screenshot or a photo of code on a screen or paper.';
     case 'too_large': return 'Try a screenshot, or a smaller or cropped photo.';
     case 'cant_open': return 'Try a screenshot of the code instead.';
     case 'unreadable': return 'Try a sharper picture, or crop it to just the code.';
@@ -162,8 +163,13 @@ export async function extractCodeFromImage(
       const data = await response.json();
       if (data && typeof data.isReadable === 'boolean') {
         const confidence = typeof data.confidence === 'number' ? data.confidence : 0;
-        const content = typeof data.content === 'string' ? data.content.trim() : '';
+        // Blank lines around the code go; the first line keeps its indentation.
+        const content = typeof data.content === 'string' ? data.content.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd() : '';
 
+        // A photo or writing with no code: nothing to scan (the server checked it isn't code).
+        if (data.rejection === 'not_code' || data.rejection === 'no_text') {
+          return failed(filename, 'not_code', data.error || 'This picture has no code in it.');
+        }
         if (!data.isReadable || confidence < MIN_OCR_CONFIDENCE_THRESHOLD || !content) {
           return failed(filename, 'unreadable', data.error || UNREADABLE_MESSAGE, { language: data.language || 'Unknown', confidence });
         }
@@ -171,7 +177,7 @@ export async function extractCodeFromImage(
         return {
           source: 'ocr',
           filename,
-          language: data.language || 'TypeScript',
+          language: data.language || 'Unknown',
           content,
           confidence,
           isReadable: true,

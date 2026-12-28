@@ -123,6 +123,7 @@ export function UploadWorkflow({
               isComplete: false,
               error: ocrResult.error || "Couldn't reliably extract code from this image.",
               hint: ocrErrorHint(ocrResult.errorKind),
+              noCode: ocrResult.errorKind === 'not_code',
             });
           }
         } catch (ocrErr: any) {
