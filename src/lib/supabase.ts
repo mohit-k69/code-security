@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || 'https://placeholder.supabase.co';
-const supabaseAnonKey = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) || 'placeholder-anon-key';
+export const supabaseUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || 'https://placeholder.supabase.co';
+export const supabaseAnonKey = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) || 'placeholder-anon-key';
 
 // Prioritize localStorage for fast, persistent sessions across tabs & reloads.
 // Seamlessly migrate any active tokens previously written to sessionStorage.
@@ -35,7 +35,6 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
 // only as an Edge Function: retrying it on the proxy would only turn its real error
 // into "Function not found".
 const PROXY_FUNCTIONS = new Set([
-  'upload-ocr',
   'github-init',
   'store-provider-token',
   'fetch-github-repositories',

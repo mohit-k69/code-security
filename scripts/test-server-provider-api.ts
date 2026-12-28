@@ -189,7 +189,7 @@ async function main() {
     assert.strictEqual(resolveTrustedOrigin(undefined), PRODUCTION_SITE_URL, 'falls back to production');
   });
 
-  await runTest('2. Dispatcher: unknown op 404, auth required (OCR included)', async () => {
+  await runTest('2. Dispatcher: unknown op 404, auth required', async () => {
     assert.strictEqual((await call('does-not-exist', { token: 'good-token' })).status, 404);
     assert.strictEqual((await call('__proto__', { token: 'good-token' })).status, 404, 'prototype keys are not operations');
     for (const removed of ['fetch-azure-repos', 'fetch-azure-prs']) {
@@ -197,7 +197,7 @@ async function main() {
     }
     assert.strictEqual((await call('fetch-github-repositories')).status, 401, 'missing token');
     assert.strictEqual((await call('fetch-github-repositories', { token: 'forged' })).status, 401, 'invalid token');
-    assert.strictEqual((await call('upload-ocr', { body: { base64: 'AAAA' } })).status, 401, 'OCR requires auth');
+    assert.strictEqual((await call('upload-ocr', { token: 'good-token' })).status, 404, 'pictures are read by the read-picture Edge Function now');
     const preflight = makeRes();
     await functionsHandler(makeReq({ method: 'OPTIONS', url: '/api/functions/x' }), preflight);
     assert.strictEqual(preflight.statusCode, 204);
@@ -328,45 +328,6 @@ async function main() {
     console.error = originalError;
     assert.strictEqual(result.status, 500);
     assert(!JSON.stringify(result.body).includes('secret-internal-detail'));
-  });
-
-  await runTest('11. OCR is checked against the daily limit before the model runs', async () => {
-    const originalError = console.error;
-    const originalWarn = console.warn;
-    console.error = () => {};
-    console.warn = () => {};
-    try {
-      const body = { base64: 'AAAA', mimeType: 'image/png' };
-
-      rpcResult = { data: { allowed: false, reason: 'scan_limit', resets_at: '2026-12-20T10:00:00Z' }, error: null };
-      let result = await call('upload-ocr', { token: 'good-token', body });
-      assert.strictEqual(result.status, 429, 'no scans left');
-      assert.match(result.body.error, /used all your scans/);
-      assert.strictEqual(result.body.resetsAt, '2026-12-20T10:00:00Z');
-      assert.deepStrictEqual(rpcCalls[0], { fn: 'use_ocr_slot', args: { p_user_id: 'user-1' } });
-
-      rpcResult = { data: { allowed: false, reason: 'ocr_limit', resets_at: null }, error: null };
-      result = await call('upload-ocr', { token: 'good-token', body });
-      assert.strictEqual(result.status, 429, 'screenshot limit');
-      assert.match(result.body.error, /screenshots/);
-
-      rpcResult = { data: null, error: { message: 'db down' } };
-      result = await call('upload-ocr', { token: 'good-token', body });
-      assert.strictEqual(result.status, 503, 'fails closed when the check fails');
-      assert(!JSON.stringify(result.body).includes('db down'));
-
-      rpcResult = { data: { allowed: true }, error: null };
-      const savedKey = process.env.GEMINI_API_KEY;
-      delete process.env.GEMINI_API_KEY;
-      result = await call('upload-ocr', { token: 'good-token', body });
-      if (savedKey !== undefined) process.env.GEMINI_API_KEY = savedKey;
-      assert.strictEqual(result.status, 503, 'allowed request reaches the OCR step');
-      assert.strictEqual(result.body.error, 'OCR service not configured');
-      assert.strictEqual(fetchCalls.length, 0);
-    } finally {
-      console.error = originalError;
-      console.warn = originalWarn;
-    }
   });
 
   console.log('\n==================================================================');

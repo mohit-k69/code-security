@@ -237,8 +237,8 @@ async function startServer() {
   app.all("/api/auth/bitbucket/init", (req, res) => bitbucketInitHandler(req, res));
   app.all("/api/auth/bitbucket/callback", (req, res) => bitbucketCallbackHandler(req, res));
 
-  // Provider operations (fetch repos/PRs, store-provider-token, check/disconnect, github-init,
-  // upload-ocr) all go through the Vercel dispatcher, so dev and production share one implementation.
+  // Provider operations (fetch repos/PRs, store-provider-token, check/disconnect, github-init)
+  // all go through the Vercel dispatcher, so dev and production share one implementation.
   app.all(["/api/functions/:name", "/functions/v1/:name"], (req, res) => {
     req.query = { ...req.query, name: req.params.name };
     return vercelFunctionsHandler(req, res);

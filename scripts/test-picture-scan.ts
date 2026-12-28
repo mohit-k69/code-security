@@ -57,8 +57,9 @@ const PNG_BYTES = new Uint8Array([
 
 /** Replaces fetch for one call and records what was sent. */
 function stubFetch(status: number, body: string, contentType = 'application/json') {
-  const sent: { body?: any } = {};
-  (globalThis as any).fetch = async (_url: string, init: any) => {
+  const sent: { body?: any; url?: string } = {};
+  (globalThis as any).fetch = async (url: string, init: any) => {
+    sent.url = url;
     sent.body = JSON.parse(init.body);
     return new Response(body, { status, headers: { 'Content-Type': contentType } });
   };
@@ -119,13 +120,14 @@ async function main() {
     const prepared = new Uint8Array([1, 2, 3, 4]);
     const result = await extractCodeFromImage({ ...META, dataUrl: 'data:image/jpeg;base64,AAAA' }, prepared);
     assert.equal(sent.body.base64, Buffer.from(prepared).toString('base64'));
+    assert.match(sent.url || '', /\/functions\/v1\/read-picture$/, 'read by the Edge Function next to the scans');
     assert.ok(result.isReadable);
     assert.equal(result.content, FLASK);
   });
 
   await test('7. Each failure says what happened and what to try', async () => {
     const bytes = new Uint8Array([1, 2, 3]);
-    // Vercel's own answer to a request over 4.5 MB is plain text.
+    // A gateway's own answer to an oversized request is plain text.
     stubFetch(413, 'Request Entity Too Large\n\nFUNCTION_PAYLOAD_TOO_LARGE', 'text/plain');
     let r = await extractCodeFromImage(META, bytes);
     assert.equal(r.errorKind, 'too_large');

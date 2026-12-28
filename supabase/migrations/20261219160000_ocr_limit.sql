@@ -6,7 +6,8 @@
 -- and has read fewer than daily_ocr_limit() screenshots in the last 24 hours.
 -- Each allowed read is recorded in ocr_usage, which users cannot change.
 --
--- Deploy this migration before the Vercel API that calls use_ocr_slot.
+-- Deploy this migration before the code that calls use_ocr_slot (since 2026-12-28 the
+-- read-picture Edge Function; before that the Vercel API).
 
 -- 1. The OCR limit: 3 reads for every scan in the daily limit.
 CREATE OR REPLACE FUNCTION public.daily_ocr_limit()

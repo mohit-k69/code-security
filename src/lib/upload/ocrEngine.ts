@@ -2,7 +2,7 @@
  * OCR Code Extraction Engine for Phase 2.
  *
  * Implements:
- * 1. Image-to-code extraction using isolated server-side vision model (Gemini)
+ * 1. Image-to-code extraction by the read-picture Edge Function (the scans' AI service)
  * 2. Confidence & readability evaluation
  * 3. Line ordering and indentation preservation
  * 4. Safe failure if image is too blurry / degraded / unreadable
@@ -104,18 +104,18 @@ export function ocrFilePath(pictureName: string, language: string | undefined, c
 }
 
 /**
- * The OCR endpoint spends model quota, so it only serves signed-in users.
+ * Where pictures are read: the read-picture Edge Function, next to the scans. It spends AI
+ * time, so it only serves signed-in users: the request carries the user's session.
  * Supabase is loaded lazily to keep this module usable outside the browser.
  */
-async function getAuthHeader(): Promise<Record<string, string>> {
-  try {
-    const { supabase } = await import('../supabase');
-    const { data } = await supabase.auth.getSession();
-    const token = data.session?.access_token;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
+async function pictureReader(): Promise<{ url: string; headers: Record<string, string> }> {
+  const { supabase, supabaseUrl, supabaseAnonKey } = await import('../supabase');
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  return {
+    url: `${supabaseUrl}/functions/v1/read-picture`,
+    headers: { apikey: supabaseAnonKey, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  };
 }
 
 /**
@@ -147,11 +147,11 @@ export async function extractCodeFromImage(
 
   if (!base64Data) return failed(filename, 'unreadable', UNREADABLE_MESSAGE);
 
-  // Attempt server OCR endpoint
   try {
-    const response = await fetch('/api/functions/upload-ocr', {
+    const reader = await pictureReader();
+    const response = await fetch(reader.url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(await getAuthHeader()) },
+      headers: { 'Content-Type': 'application/json', ...reader.headers },
       body: JSON.stringify({
         filename,
         mimeType: metadata.mimeType || 'image/png',
@@ -185,8 +185,8 @@ export async function extractCodeFromImage(
       }
     } else {
       // The server answered with an error (too large, signed out, over the daily limit,
-      // not available…): say which, never fall back to placeholder code. Vercel's own
-      // "too large" answer is plain text, so the body may not be JSON.
+      // not available…): say which, never fall back to placeholder code. A gateway's own
+      // error answer may be plain text, so the body may not be JSON.
       const data = await response.json().catch(() => null);
       return failureFromStatus(filename, response.status, typeof data?.error === 'string' && data.error ? data.error : undefined);
     }

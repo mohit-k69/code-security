@@ -10,6 +10,12 @@ entrypoint = "./functions/analyze-snippet/index.ts"
 # For example, if you want to serve static HTML pages in your function:
 # static_files = [ "./functions/analyze-snippet/*.html" ]
 
+[functions.read-picture]
+enabled = true
+# The function checks the user's session itself (like analyze-snippet).
+verify_jwt = false
+entrypoint = "./functions/read-picture/index.ts"
+
 [functions.analyze-mismatches]
 enabled = true
 verify_jwt = false
