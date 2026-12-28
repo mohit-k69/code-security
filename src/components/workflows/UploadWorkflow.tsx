@@ -1,11 +1,8 @@
 import React, { useState, useRef } from 'react';
 import { motion } from 'motion/react';
 import { ChevronLeft, Upload, ShieldCheck } from 'lucide-react';
-import {
-  runPreflightPipeline,
-  INITIAL_PREFLIGHT_STEPS,
-} from '../../lib/upload/preflightPipeline';
-import { PreflightResult, PreflightStep, StepState, PreflightStepId } from '../../lib/upload/types';
+import { runPreflightPipeline } from '../../lib/upload/preflightPipeline';
+import { PreflightResult } from '../../lib/upload/types';
 import { UploadPreflightView, OcrState } from './upload/UploadPreflightView';
 import {
   extractCodeFromImage,
@@ -41,7 +38,6 @@ export function UploadWorkflow({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [preflightSteps, setPreflightSteps] = useState<PreflightStep[]>(INITIAL_PREFLIGHT_STEPS);
   const [preflightResult, setPreflightResult] = useState<PreflightResult | null>(null);
   const [ocrState, setOcrState] = useState<OcrState>({
     isRunning: false,
@@ -52,7 +48,6 @@ export function UploadWorkflow({
     setIsProcessing(false);
     setPreflightResult(null);
     setOcrState({ isRunning: false, isComplete: false });
-    setPreflightSteps(INITIAL_PREFLIGHT_STEPS.map(s => ({ ...s, status: 'pending', details: undefined })));
     setUploadedFiles([]);
     setFileContents(new Map());
     if (fileInputRef.current) {
@@ -66,9 +61,6 @@ export function UploadWorkflow({
     setIsProcessing(true);
     setPreflightResult(null);
     setOcrState({ isRunning: false, isComplete: false });
-
-    // Initialize clean steps
-    setPreflightSteps(INITIAL_PREFLIGHT_STEPS.map(s => ({ ...s, status: 'pending', details: undefined })));
 
     try {
       // Convert browser File instances to bytes for quarantined inspection
@@ -85,17 +77,7 @@ export function UploadWorkflow({
         })
       );
 
-      const result = await runPreflightPipeline(fileBuffers, {
-        onStepProgress: (stepId: PreflightStepId, state: StepState, details?: string) => {
-          setPreflightSteps((prev) =>
-            prev.map((step) =>
-              step.id === stepId
-                ? { ...step, status: state, details }
-                : step
-            )
-          );
-        },
-      });
+      const result = await runPreflightPipeline(fileBuffers);
 
       // If upload is an image and passed initial preflight, run isolated OCR extraction
       if (result.uploadType === 'image' && result.overallStatus !== 'rejected' && result.imageMetadata) {
@@ -113,8 +95,6 @@ export function UploadWorkflow({
             setOcrState({
               isRunning: false,
               isComplete: true,
-              confidence: ocrResult.confidence,
-              language: ocrResult.language,
               extractedSnippet: ocrResult.content.slice(0, 300),
             });
           } else {
@@ -150,11 +130,6 @@ export function UploadWorkflow({
       }
     } catch (err: any) {
       console.error('[UploadWorkflow] Preflight processing error:', err);
-      setPreflightSteps((prev) =>
-        prev.map((step) =>
-          step.status === 'in_progress' ? { ...step, status: 'failed', details: 'Error occurred' } : step
-        )
-      );
     } finally {
       setIsProcessing(false);
     }
@@ -271,7 +246,6 @@ export function UploadWorkflow({
           </div>
         ) : (
           <UploadPreflightView
-            steps={preflightSteps}
             isProcessing={isProcessing}
             preflightResult={preflightResult}
             onReset={handleReset}

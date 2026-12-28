@@ -123,7 +123,8 @@ async function runAllTests() {
   // 7. Security logic and upload preflight remain intact
   await runTest('7. Security logic, preflight pipeline, Threat Gate, and OCR remain intact', () => {
     assert(uploadWorkflow.includes('MIN_OCR_CONFIDENCE_THRESHOLD'), 'OCR threshold intact');
-    assert(uploadWorkflow.includes('INITIAL_PREFLIGHT_STEPS'), 'Preflight steps intact');
+    // The checks still run on every upload; only their step list is no longer shown (by design).
+    assert(uploadWorkflow.includes('runPreflightPipeline('), 'Preflight checks run on every upload');
     assert(uploadWorkflow.includes('processFiles'), 'File processing engine intact');
   });
 
