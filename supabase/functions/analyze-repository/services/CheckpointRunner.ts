@@ -24,16 +24,19 @@ import { ProviderError } from "../orchestrator/providers/ProviderError.ts";
 import { SECURITY_REVIEW_FRAMEWORK } from "../prompts/SecurityReviewFramework.ts";
 import { numberLines, stripLineNumbers, findFile, snapLine } from "./LineNumbers.ts";
 
-/** Helper to encode ArrayBuffer to hex string */
-type ScanKind = "pr" | "project" | "paste";
+type ScanKind = "pr" | "project" | "paste" | "upload";
 
-/** What the code under review is: a PR's changes, the whole project, or a pasted snippet. */
+/** What the code under review is: a PR's changes, the whole project, pasted code or uploaded files. */
 export function scanKind(pkg: SanitizedContextPackage): ScanKind {
-  if (pkg.repository.endsWith("paste_snippet")) return "paste";
+  if (pkg.source === "upload") return "upload";
+  if (pkg.source === "paste" || pkg.repository.endsWith("paste_snippet")) return "paste";
   return pkg.prNumber > 0 ? "pr" : "project";
 }
 
-/** The "Scan" section: tells the model what it is looking at, and the rules that differ by scan type. */
+/**
+ * The "Scan" section: tells the model what it is looking at. Only the description differs by
+ * scan type; every scan (synced, uploaded, pasted) is judged by the same rules.
+ */
 export function describeScan(pkg: SanitizedContextPackage): string {
   switch (scanKind(pkg)) {
     case "pr":
@@ -46,14 +49,14 @@ The changed files are the code under review. Report issues in the changed code.`
 
 **Type:** Whole project: the latest code on the default branch of ${pkg.repository} (commit ${pkg.commitSha}).
 There is no diff: every file under review is current code. Report issues anywhere in these files.`;
+    case "upload":
+      return `## Scan
+
+**Type:** Files the user uploaded from their project. Every file under review is current code. Report issues anywhere in these files.`;
     case "paste":
       return `## Scan
 
-**Type:** Pasted code snippet. A user pasted this code into the app; it is not a whole application.
-- Review what the snippet does. Do not return NOT_VERIFIED merely because it is not the entire application.
-- A small, self-contained, safe snippet is PASS. A clearly vulnerable snippet is FAIL.
-- A partial function (for example \`export const processPayment = ...\`) whose unseen caller might be the security boundary is NOT_VERIFIED.
-- A route or handler without visible authorization logic is not broken access control unless the code directly shows a bypass or a flawed check.`;
+**Type:** Code the user pasted into the app, usually part of a larger project. Report issues anywhere in this code.`;
   }
 }
 

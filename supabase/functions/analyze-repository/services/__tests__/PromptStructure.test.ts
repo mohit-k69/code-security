@@ -62,18 +62,31 @@ Deno.test("prompts - every hand-off names a check that exists", () => {
   }
 });
 
-Deno.test("prompts - the scan type is stated for PRs, whole-project scans and pasted code", () => {
+Deno.test("prompts - the scan type is stated for PRs, whole-project scans, pasted code and uploads", () => {
   assertEquals(scanKind(pkg("o/r", 12)), "pr");
   assertEquals(scanKind(pkg("o/r", 0)), "project");
   assertEquals(scanKind(pkg("user/paste_snippet", 0)), "paste");
+  assertEquals(scanKind({ ...pkg("user/paste_snippet", 0), source: "paste" }), "paste");
+  assertEquals(scanKind({ ...pkg("user/paste_snippet", 0), source: "upload" }), "upload");
   assert(describeScan(pkg("o/r", 12)).includes("Pull request #12 in o/r"));
   const project = describeScan(pkg("o/r", 0));
   assert(project.includes("Whole project") && !project.includes("#0"), "project scans are not 'Pull Request #0'");
-  assert(describeScan(pkg("user/paste_snippet", 0)).includes("Pasted code snippet"));
+  assert(describeScan(pkg("user/paste_snippet", 0)).includes("pasted into the app"));
+  assert(describeScan({ ...pkg("user/paste_snippet", 0), source: "upload" }).includes("uploaded from their project"));
+});
+
+Deno.test("prompts - pasted and uploaded code are judged by the same rules as synced code", () => {
+  // The Scan section only says what the code is: no extra rules for one kind of scan.
+  for (const p of [pkg("o/r", 12), pkg("o/r", 0), { ...pkg("u/paste_snippet", 0), source: "paste" as const }, { ...pkg("u/paste_snippet", 0), source: "upload" as const }]) {
+    const section = describeScan(p);
+    assert(!/^- /m.test(section), `no bullet rules in the ${scanKind(p)} description`);
+    assert(!/NOT_VERIFIED|PASS|FAIL|authorization/i.test(section), `no verdict rules in the ${scanKind(p)} description`);
+  }
+  assert(!SECURITY_REVIEW_FRAMEWORK.includes("pasted snippet: PASS"), "no paste-only verdict in the framework");
 });
 
 Deno.test("prompts - the runner sends the framework as system prompt and states each rule once", async () => {
-  for (const [p, heading] of [[pkg("o/r", 5), "### Changed Files"], [pkg("o/r", 0), "### Files Under Review"], [pkg("user/paste_snippet", 0), "### Files Under Review"]] as const) {
+  for (const [p, heading] of [[pkg("o/r", 5), "### Changed Files"], [pkg("o/r", 0), "### Files Under Review"], [pkg("user/paste_snippet", 0), "### Files Under Review"], [{ ...pkg("user/paste_snippet", 0), source: "upload" as const }, "### Files Under Review"]] as const) {
     const provider = new CapturingProvider(PASS_REPLY);
     const result = await new CheckpointRunner(provider).run(p, SECURITY_REVIEW_FRAMEWORK, SPECS[0]);
     assertEquals(result.status, "completed");

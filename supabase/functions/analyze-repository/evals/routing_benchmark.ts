@@ -53,8 +53,9 @@ export async function scoreRouting(datasets: EvalDataset[] = ROUTING_DATASETS): 
     let pasteChecks = 0;
     for (const scenario of dataset.scenarios) {
       const files = scenario.changedFiles.filter((f) => !f.deleted);
-      const repo = await router.routeFiles(files.map((f) => ({ path: f.path, content: f.content })), false);
-      const paste = await router.routeFiles(files.map((f, i) => ({ path: `snippet-${i}`, content: f.content })), true);
+      const repo = await router.routeFiles(files.map((f) => ({ path: f.path, content: f.content })));
+      // Pasted code is named after its language, as the app does (snippet.py, snippet.ts, ...)
+      const paste = await router.routeFiles(files.map((f, i) => ({ path: `snippet-${i}${f.path.match(/\.[^./]+$/)?.[0] ?? ""}`, content: f.content })));
       repoChecks += repo.selectedCheckpointIds.length;
       pasteChecks += paste.selectedCheckpointIds.length;
       if (scenario.expectedVerdict !== "FAIL") continue;

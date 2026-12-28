@@ -134,6 +134,7 @@ export class SensitiveDataSanitizer {
       repository: originalPackage.repository,
       prNumber: originalPackage.prNumber,
       commitSha: originalPackage.commitSha,
+      ...(originalPackage.source ? { source: originalPackage.source } : {}),
       changedFiles: sanitizedChangedFiles,
       fullRepositoryFiles: sanitizedFullRepositoryFiles,
       dependencies: sanitizedDependencies,

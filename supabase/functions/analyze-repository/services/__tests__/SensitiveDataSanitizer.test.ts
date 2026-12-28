@@ -155,3 +155,13 @@ const endpoint = "https://api.example.com/v1/users";`;
   assertEquals(result.changedFiles[0].content, content, "Normal strings must not be modified or flagged");
 });
 
+
+Deno.test("SensitiveDataSanitizer - keeps where pasted or uploaded code came from", () => {
+  const detector = new SensitiveDataDetector(new PatternRegistry());
+  const sanitizer = new SensitiveDataSanitizer(new PlaceholderRegistry());
+  for (const source of ["paste", "upload"] as const) {
+    const context = { ...createMockContext("const a = 1;"), repository: "local_user/paste_snippet", prNumber: 0, source };
+    assertEquals(sanitizer.sanitize(detector.detect(context)).source, source);
+  }
+  assertEquals(sanitizer.sanitize(detector.detect(createMockContext("const a = 1;"))).source, undefined);
+});

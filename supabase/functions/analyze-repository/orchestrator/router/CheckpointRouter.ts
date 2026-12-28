@@ -1,15 +1,17 @@
 // ─── Rule-Based Router ──────────────────────────────────────────
 // Deterministic checkpoint selection: no AI call decides which checks run.
 //
-// Repository scans: each file is matched on the words in its path and on its
-// code (comments removed). A checkpoint runs when at least one file matches
-// one of its rules, and the decision records which files those were, so a
-// large scan can send each checkpoint only the files that matter to it.
+// One process for every kind of scan (synced repository, uploaded files, pasted
+// code): each file is matched on the words in its path and on its code
+// (comments removed), with the same rules. Pasted code is named after its
+// language (snippet.py), uploads keep their own names. A checkpoint runs when at
+// least one file matches one of its rules, and the decision records which files
+// those were, so a large scan can send each checkpoint only the files that matter
+// to it.
 //
-// Fail-open policy: if no file matches any rule, ALL checkpoints execute. That
-// holds for pasted code too: code that matches no rule is still reviewed by
-// every check, so nothing is called safe without a review. Pasted text with no
-// code at all (only comments or blank lines) runs no check.
+// Fail-open policy: if no file matches any rule, ALL checkpoints execute, so
+// nothing is called safe without a review. Files with no code at all (only
+// comments or blank lines, or deleted files whose names match no rule) run no check.
 
 import type { RoutingRule, RoutingDecision, RoutingFile } from "./types.ts";
 import { DEFAULT_ROUTING_RULES } from "./defaultRoutingRules.ts";
@@ -79,47 +81,37 @@ export class CheckpointRouter {
   }
 
   /**
-   * Older entry point. For a repository scan the inputs are file paths only;
-   * for Paste Code they are the snippet contents.
+   * Older entry point. The inputs are file paths only, or (isPasteCode) code
+   * contents, which are named snippet-1, snippet-2, ...
    */
   public route(routingInputs: string[], isPasteCode: boolean = false): Promise<RoutingDecision> {
     const files: RoutingFile[] = isPasteCode
       ? routingInputs.map((content, i) => ({ path: `snippet-${i + 1}`, content }))
       : routingInputs.map((path) => ({ path }));
-    return this.routeFiles(files, isPasteCode);
+    return this.routeFiles(files);
   }
 
   /**
-   * Determine which checkpoints should execute, and for which files.
+   * Determine which checkpoints should execute, and for which files. The same
+   * for synced repositories, uploaded files and pasted code.
    *
-   * @param files       Files under review, with their code when available.
-   * @param isPasteCode A pasted snippet: only its code is matched.
+   * @param files Files under review, with their code when available.
    */
-  public async routeFiles(files: RoutingFile[], isPasteCode: boolean = false): Promise<RoutingDecision> {
-    if (files.length === 0) {
-      if (isPasteCode) {
-        return {
-          selectedCheckpointIds: [],
-          skippedCheckpointIds: [...this.allCheckpointIds],
-          isFallback: true,
-          explanation: ["No code provided. Selected 0 checkpoints."],
-          filesByCheckpoint: {},
-        };
-      }
-      return this.buildFallbackDecision("No changed files detected. Executing all checkpoints (fail-open).");
-    }
+  public async routeFiles(files: RoutingFile[]): Promise<RoutingDecision> {
+    if (files.length === 0) return this.nothingToReview("No code provided. Selected 0 checkpoints.");
 
     const prepared = files.map((file) => ({
       path: file.path,
       words: pathWords(file.path),
       lowerPath: file.path.toLowerCase(),
-      code: file.content ? stripComments(file.content, isPasteCode ? "" : file.path) : "",
+      code: file.content ? stripComments(file.content, file.path) : "",
+      codeKnown: typeof file.content === "string",
     }));
 
     const matches: RuleMatch[] = [];
     for (const rule of this.rules) {
       const paths = prepared
-        .filter((file) => this.fileMatchesRule(rule, file, isPasteCode))
+        .filter((file) => this.fileMatchesRule(rule, file))
         .map((file) => file.path);
       if (paths.length > 0) matches.push({ rule, paths });
     }
@@ -132,33 +124,24 @@ export class CheckpointRouter {
         const list = filesByCheckpoint[cpId] ?? (filesByCheckpoint[cpId] = []);
         for (const path of paths) if (!list.includes(path)) list.push(path);
       }
-      const shown = isPasteCode ? "snippet code" : paths.slice(0, 3).join(", ");
-      const more = !isPasteCode && paths.length > 3 ? ` (+${paths.length - 3} more)` : "";
+      const shown = paths.slice(0, 3).join(", ");
+      const more = paths.length > 3 ? ` (+${paths.length - 3} more)` : "";
       explanation.push(
-        `Rule "${rule.name}" matched ${isPasteCode ? "code content" : `${paths.length} file(s)`}: ${shown}${more} → ${rule.checkpointIds.join(", ")}`
+        `Rule "${rule.name}" matched ${paths.length} file(s): ${shown}${more} → ${rule.checkpointIds.join(", ")}`
       );
     }
 
     if (Object.keys(filesByCheckpoint).length === 0) {
-      if (!isPasteCode) {
-        const names = prepared.map((file) => file.lowerPath);
-        return this.buildFallbackDecision(
-          `No routing rules matched for files: ${names.slice(0, 5).join(", ")}${names.length > 5 ? " ..." : ""}. Executing all checkpoints (fail-open).`
-        );
-      }
-      // Pasted code: only comments or blank lines means there is nothing to review.
-      if (prepared.every((file) => !file.code.trim())) {
-        return {
-          selectedCheckpointIds: [],
-          skippedCheckpointIds: [...this.allCheckpointIds],
-          isFallback: true,
-          explanation: ["The pasted text holds no code, only comments or blank lines. Selected 0 checkpoints."],
-          filesByCheckpoint: {},
-          noCode: true,
-        };
+      // Only comments or blank lines (or deleted files whose names match no rule): nothing to
+      // review. Files given by name only (code unknown) are still reviewed by every check.
+      if (prepared.every((file) => file.codeKnown && !file.code.trim())) {
+        return this.nothingToReview("The files hold no code, only comments or blank lines. Selected 0 checkpoints.");
       }
       // Code that matches no rule is still reviewed by every check (fail-open).
-      return this.buildFallbackDecision("No routing rules matched the pasted code. Executing all checkpoints (fail-open).");
+      const names = prepared.map((file) => file.lowerPath);
+      return this.buildFallbackDecision(
+        `No routing rules matched for files: ${names.slice(0, 5).join(", ")}${names.length > 5 ? " ..." : ""}. Executing all checkpoints (fail-open).`
+      );
     }
 
     // Registry order, so the output is deterministic
@@ -180,14 +163,10 @@ export class CheckpointRouter {
   private fileMatchesRule(
     rule: RoutingRule,
     file: { words: string[]; lowerPath: string; code: string },
-    isPasteCode: boolean,
   ): boolean {
-    if (isPasteCode && rule.repoOnly) return false;
-    if (!isPasteCode) {
-      if (rule.pathTerms && pathMatchesTerms(file.words, rule.pathTerms)) return true;
-      if (rule.pathPatterns?.some((pattern) => pattern.test(file.lowerPath))) return true;
-      if (rule.fileMatchPatterns?.some((pattern) => file.lowerPath.includes(pattern.toLowerCase()))) return true;
-    }
+    if (rule.pathTerms && pathMatchesTerms(file.words, rule.pathTerms)) return true;
+    if (rule.pathPatterns?.some((pattern) => pattern.test(file.lowerPath))) return true;
+    if (rule.fileMatchPatterns?.some((pattern) => file.lowerPath.includes(pattern.toLowerCase()))) return true;
     if (!file.code) return false;
     if (rule.contentPatterns?.some((pattern) => pattern.test(file.code))) return true;
     if (rule.contentMatchPatterns?.length) {
@@ -195,6 +174,17 @@ export class CheckpointRouter {
       if (rule.contentMatchPatterns.some((pattern) => lowerCode.includes(pattern.toLowerCase()))) return true;
     }
     return false;
+  }
+
+  private nothingToReview(reason: string): RoutingDecision {
+    return {
+      selectedCheckpointIds: [],
+      skippedCheckpointIds: [...this.allCheckpointIds],
+      isFallback: true,
+      explanation: [reason],
+      filesByCheckpoint: {},
+      noCode: true,
+    };
   }
 
   private buildFallbackDecision(reason: string): RoutingDecision {

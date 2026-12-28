@@ -19,10 +19,15 @@ export interface DependencyFile {
 
 // ─── Context Package ─────────────────────────────────────────────
 
+/** Where code that was not read from a connected repository came from. */
+export type CodeSource = "paste" | "upload";
+
 export interface ContextPackage {
   repository: string;
   prNumber: number;
   commitSha: string;
+  /** Pasted code or uploaded files; absent for a connected repository. */
+  source?: CodeSource;
   changedFiles: ContextFile[];
   fullRepositoryFiles: ContextFile[];
   dependencies: DependencyFile[];
@@ -55,6 +60,8 @@ export interface SanitizedContextPackage {
   repository: string;
   prNumber: number;
   commitSha: string;
+  /** Pasted code or uploaded files; absent for a connected repository. */
+  source?: CodeSource;
   changedFiles: ContextFile[];
   fullRepositoryFiles: ContextFile[];
   dependencies: DependencyFile[];

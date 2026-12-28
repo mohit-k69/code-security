@@ -30,7 +30,7 @@ function makeSanitizedPackage(files: string[]): SanitizedContextPackage {
     commitSha: "abc123",
     fullRepositoryFiles: [], changedFiles: files.map((f) => ({
       path: f,
-      content: "// mock content",
+      content: "export const mock = true;",
       deleted: false,
     })),
     dependencies: [],
@@ -88,7 +88,7 @@ class MockProviderWithFindings implements ILLMProvider {
             severity: "critical",
             description: "Mock duplicate finding.",
             suggestion: "Fix it.",
-            evidence: [{ file: "src/app.ts", line: 1, snippet: "// mock content", explanation: "Mock." }]
+            evidence: [{ file: "src/app.ts", line: 1, snippet: "export const mock = true;", explanation: "Mock." }]
           }
         ]
       }),
@@ -272,9 +272,15 @@ console.log("\n── Test 6: Empty repository (no files) ──");
   const pkg = makeSanitizedPackage([]);
   const result = await orchestrator.review(pkg); const report = result.report;
 
-  // Empty files → fail open
-  assert(report.coverage.executedCheckpoints === report.coverage.totalCheckpoints, "All executed (fail open)");
-  assert(report.verdict === "PASS", "PASS with no findings on empty repo");
+  // No files: nothing to check, the same for every kind of scan
+  assert(report.coverage.executedCheckpoints === 0, "No check runs without files");
+  assert(report.verdict === "PASS" && report.limits?.nothingToCheck === "no_code", "Nothing to check on an empty scan");
+
+  // A synced file holding only comments is nothing to check too, like a pasted one
+  const comments = makeSanitizedPackage(["src/app.ts"]);
+  comments.changedFiles[0].content = "// TODO: add the login route\n";
+  const synced = (await new ReviewOrchestrator({ provider: new MockProvider() }).review(comments)).report;
+  assert(synced.coverage.executedCheckpoints === 0 && synced.limits?.nothingToCheck === "no_code", "Synced comments-only file: nothing to check");
 }
 
 // ── Test 7: Provider timeout (all checkpoints fail) ─────────────

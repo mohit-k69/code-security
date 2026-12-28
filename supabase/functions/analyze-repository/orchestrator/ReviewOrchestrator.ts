@@ -107,14 +107,14 @@ export class ReviewOrchestrator {
     const allCheckpoints = getEnabledCheckpoints();
     const allCheckpointIds = allCheckpoints.map((cp) => cp.id);
 
-    // 2. Route: determine which checkpoints to run, and for which files
-    const isPasteCode = sanitizedPackage.repository.endsWith("paste_snippet");
+    // 2. Route: determine which checkpoints to run, and for which files (the same
+    //    rules for synced, uploaded and pasted code).
     // Deleted files have no code, but their names still say what the PR touched
     const routingFiles = sanitizedPackage.changedFiles
       .map((f) => ({ path: f.path, content: f.deleted ? "" : f.content || "" }));
 
     const router = new CheckpointRouter(allCheckpointIds, this.routingRules);
-    const routingDecision = await router.routeFiles(routingFiles, isPasteCode);
+    const routingDecision = await router.routeFiles(routingFiles);
 
     // 3. Resolve selected checkpoint implementations
     const selectedCheckpointIds = new Set(routingDecision.selectedCheckpointIds);
@@ -220,7 +220,10 @@ export class ReviewOrchestrator {
       aggregatedFindings,
       allCheckpoints.length,
       repositoryContext,
-      routingDecision.noCode ? { ...options.scope, nothingToCheck: "no_code" } : (options.scope ?? {}),
+      // Nothing to review: the caller's reason (e.g. only .env files without secrets) wins.
+      routingDecision.noCode
+        ? { ...options.scope, nothingToCheck: options.scope?.nothingToCheck ?? "no_code" }
+        : (options.scope ?? {}),
     );
 
     const languages = codeLanguages(sanitizedPackage.changedFiles);

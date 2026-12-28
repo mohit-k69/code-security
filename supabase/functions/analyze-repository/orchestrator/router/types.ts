@@ -39,9 +39,6 @@ export interface RoutingRule {
 
   /** Checkpoint IDs to execute when this rule matches */
   checkpointIds: string[];
-
-  /** Only for repository scans, never for Paste Code snippets. */
-  repoOnly?: boolean;
 }
 
 /** A file to route: its path and, when known, its code. */
@@ -72,6 +69,6 @@ export interface RoutingDecision {
    */
   filesByCheckpoint: Record<string, string[]>;
 
-  /** The pasted text holds no code (only comments or blank lines): nothing to check */
+  /** The files hold no code (only comments or blank lines, or no files): nothing to check */
   noCode?: boolean;
 }

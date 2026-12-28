@@ -61,14 +61,17 @@ Deno.test("routing - each check gets only the files that made it run", async () 
   assert(!decision.filesByCheckpoint["SEC-AUTHZ-001"].includes("src/components/Bio.tsx"));
 });
 
-Deno.test("routing - request handlers get access and input checks; a pasted route no rule matches gets every check", async () => {
+Deno.test("routing - request handlers get login, access and input checks, synced, uploaded or pasted", async () => {
   const route = "app.get('/orders', (req, res) => res.json(list));";
   const repo = await checksFor("server/index.js", route);
-  assert(repo.includes("SEC-AUTHZ-001") && repo.includes("SEC-INPUT-001"));
-  // Pasted code is never called safe unreviewed: with no rule match, every check runs.
-  const paste = await new CheckpointRouter(ALL_IDS).routeFiles([{ path: "snippet-1", content: route }], true);
-  assert(paste.isFallback);
-  assertEquals(paste.selectedCheckpointIds.length, ALL_IDS.length);
+  assert(repo.includes("SEC-AUTH-001") && repo.includes("SEC-AUTHZ-001") && repo.includes("SEC-INPUT-001"));
+  // Pasted code goes through the same rules. Its name (snippet.js) says nothing more, so it
+  // gets the route's checks; a synced file's name can add more (here "server").
+  const paste = await checksFor("snippet.js", route);
+  for (const id of ["SEC-AUTH-001", "SEC-AUTHZ-001", "SEC-INPUT-001"]) assert(paste.includes(id), `paste selects ${id}`);
+  for (const id of paste) assert(repo.includes(id), `synced file also selects ${id}`);
+  // An uploaded file keeps its name: the same file gets exactly the synced decision.
+  assertEquals(await checksFor("server/index.js", route), repo);
 });
 
 Deno.test("routing - no file matches anything: every check runs (fail-open)", async () => {

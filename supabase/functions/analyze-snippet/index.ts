@@ -130,6 +130,8 @@ export async function handleRequest(req: Request): Promise<Response> {
       repository: `${owner}/${repo}`,
       prNumber: 0,
       commitSha: 'local',
+      // Routed and judged like a connected repository; only the AI's one-line description differs.
+      source: reviewType,
       changedFiles,
       // .env-style files: the secret detector reads them, the checks never do
       fullRepositoryFiles: envFiles,

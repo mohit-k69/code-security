@@ -117,13 +117,17 @@ console.log("\n── Test 6: Unknown file types → fail open ──");
   assert(decision.skippedCheckpointIds.length === 0, "None skipped");
 }
 
-// ── Test 7: Empty pull request → fail open ──────────────────────
-console.log("\n── Test 7: Empty pull request → fail open ──");
+// ── Test 7: Nothing to review → no check (same for every kind of scan) ──
+console.log("\n── Test 7: Nothing to review ──");
 {
   const router = new CheckpointRouter(ALL_IDS);
   const decision = await router.route([]);
-  assert(decision.isFallback, "Fallback triggered for empty PR");
-  assert(decision.selectedCheckpointIds.length === ALL_IDS.length, "All checkpoints selected");
+  assert(decision.selectedCheckpointIds.length === 0, "No files: no check runs");
+  assert(decision.noCode === true, "No files: marked as no code");
+  const deletedOnly = await router.routeFiles([{ path: "src/utils/format.ts", content: "" }]);
+  assert(deletedOnly.selectedCheckpointIds.length === 0, "Deleted file whose name matches no rule: no check runs");
+  const deletedAuth = await router.routeFiles([{ path: "src/middleware/auth.ts", content: "" }]);
+  assert(deletedAuth.selectedCheckpointIds.includes("SEC-AUTH-001"), "Deleted auth file: its name still routes");
 }
 
 // ── Test 8: Case insensitive matching ───────────────────────────
@@ -237,13 +241,19 @@ console.log("\n── Test 18: Paste Code with config ──");
   assert(decision.selectedCheckpointIds.includes("SEC-CONFIG-001"), "Config selected");
 }
 
-// ── Test 19: Plain /health snippet matches no rule, so every check reviews it ──
-console.log("\n── Test 19: Plain /health snippet (fail-open) ──");
+// ── Test 19: A pasted route gets the same checks as a synced route ──
+console.log("\n── Test 19: Pasted route handler ──");
 {
   const router = new CheckpointRouter(ALL_IDS);
   const decision = await router.route(["app.get('/health', (req, res) => res.json({status: 'ok'})); app.listen(3000);"], true);
-  assert(decision.isFallback, "Is fallback");
-  assert(decision.selectedCheckpointIds.length === ALL_IDS.length, "All checkpoints selected: no code is called safe unreviewed");
+  assert(!decision.isFallback, "A route matches the request-handler rule");
+  for (const id of ["SEC-AUTH-001", "SEC-AUTHZ-001", "SEC-INPUT-001"]) {
+    assert(decision.selectedCheckpointIds.includes(id), `Pasted route selects ${id}`);
+  }
+  const synced = await router.routeFiles([{ path: "server/health.ts", content: "app.get('/health', (req, res) => res.json({status: 'ok'})); app.listen(3000);" }]);
+  for (const id of decision.selectedCheckpointIds) {
+    assert(synced.selectedCheckpointIds.includes(id), `Synced copy of the route also selects ${id}`);
+  }
 }
 
 // ── Test 20: Implicit AuthZ: userService.deleteUser ──
@@ -254,14 +264,14 @@ console.log("\n── Test 20: Implicit AuthZ routing ──");
   assert(decision.selectedCheckpointIds.includes("SEC-AUTHZ-001"), "AuthZ selected for deleteUser");
 }
 
-// ── Test 21: Generic Express route alone does not trigger AuthZ ──
+// ── Test 21: A generic pasted route is a request handler like any synced one ──
 console.log("\n── Test 21: Generic route without keywords ──");
 {
   const router = new CheckpointRouter(ALL_IDS);
   const decision = await router.route(["app.get('/dashboard', (req, res) => res.json({}));"], true);
-  assert(decision.isFallback, "Is fallback");
-  assert(!decision.explanation.some(e => e.startsWith("Rule ")), "No rule matched the generic route");
-  assert(decision.selectedCheckpointIds.length === ALL_IDS.length, "Generic route is reviewed by every check (fail-open)");
+  assert(decision.explanation.some(e => e.startsWith('Rule "Request Handlers"')), "Request-handler rule matched");
+  assert(decision.explanation.some(e => e.startsWith('Rule "Hand-off: request handlers need a login check"')), "Login hand-off matched");
+  assert(decision.selectedCheckpointIds.includes("SEC-AUTH-001"), "Authentication reviews the pasted route");
 }
 
 // ── Test 22: Comments with security keywords do not trigger routing ──
@@ -269,9 +279,9 @@ console.log("\n── Test 22: Comments do not trigger routing ──");
 {
   const router = new CheckpointRouter(ALL_IDS);
   const decision = await router.route(["// Need to add authorization and jwt and deleteuser here\napp.get('/health', (req, res) => res.send('ok'));"], true);
-  assert(decision.isFallback, "Is fallback");
-  assert(!decision.explanation.some(e => e.startsWith("Rule ")), "Keywords in comments match no rule");
-  assert(decision.selectedCheckpointIds.length === ALL_IDS.length, "The remaining code is reviewed by every check (fail-open)");
+  const rules = decision.explanation.filter(e => e.startsWith("Rule ")).map(e => e.split('"')[1]);
+  assert(rules.every(r => r === "Request Handlers" || r === "Hand-off: request handlers need a login check"), `Only the route itself matched (${rules.join(", ")})`);
+  assert(!decision.selectedCheckpointIds.includes("SEC-SESSION-001"), "jwt in a comment does not select Session");
 }
 
 // ── Test 23: Paste Code with command execution ──
@@ -395,6 +405,44 @@ console.log("\n── Test 30: AuthZ NOT selected for generic payment/card terms
 // ─── Summary ────────────────────────────────────────────────────
 
 console.log("\n═══════════════════════════════════════════════════");
+// ── Test 25: One process for synced, uploaded and pasted code ──
+console.log("\n── Test 25: Same routing for sync, upload and paste ──");
+{
+  const router = new CheckpointRouter(ALL_IDS);
+  const flask = [
+    "import sqlite3",
+    "from flask import Flask, request",
+    "app = Flask(__name__)",
+    "@app.route(\"/user\")",
+    "def get_user():",
+    "    user_id = request.args.get(\"id\", \"\")",
+    "    conn = sqlite3.connect(\"users.db\")",
+    "    return conn.execute(f\"SELECT * FROM users WHERE id = '{user_id}'\").fetchall()",
+  ].join("\n");
+  const pasted = await router.routeFiles([{ path: "snippet.py", content: flask }]);
+  for (const id of ["SEC-AUTH-001", "SEC-AUTHZ-001", "SEC-INPUT-001"]) {
+    assert(pasted.selectedCheckpointIds.includes(id), `Pasted Flask route selects ${id}`);
+  }
+  // An uploaded file keeps its name, so file-name rules apply exactly as for a synced file.
+  const uploaded = await router.routeFiles([{ path: "app/auth/login.py", content: "print('hi')" }]);
+  const synced = await router.routeFiles([{ path: "app/auth/login.py", content: "print('hi')" }]);
+  assert(JSON.stringify(uploaded) === JSON.stringify(synced), "Same file, same decision");
+  assert(uploaded.selectedCheckpointIds.includes("SEC-AUTH-001"), "File name 'auth/login' selects Authentication");
+  // Pasted HTML is named snippet.html: the template rule applies as for a synced .html file.
+  const html = await router.routeFiles([{ path: "snippet.html", content: "<div>{{ name }}</div>" }]);
+  assert(html.selectedCheckpointIds.includes("SEC-XSS-001"), "Pasted HTML selects XSS like a synced .html file");
+}
+
+// ── Test 26: Python comments are stripped for .py files only ──
+console.log("\n── Test 26: Comment stripping follows the file's language ──");
+{
+  const router = new CheckpointRouter(ALL_IDS);
+  const py = await router.routeFiles([{ path: "snippet.py", content: "# jwt.decode(token) would go here\nx = 1" }]);
+  assert(!py.explanation.some(e => e.startsWith("Rule ")), "A Python comment matches no rule");
+  const js = await router.routeFiles([{ path: "snippet.js", content: "class A {\n  #token = jwt.decode(t);\n}" }]);
+  assert(js.selectedCheckpointIds.includes("SEC-SESSION-001"), "A JavaScript #private field is code, not a comment");
+}
+
 console.log(`  Results: ${passed} passed, ${failed} failed`);
 console.log("═══════════════════════════════════════════════════\n");
 

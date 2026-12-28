@@ -100,9 +100,8 @@ export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
   },
   {
     // Request handlers take input from strangers: every one needs access checks and
-    // validation. Repository scans only: a pasted route is routed on what it does.
+    // validation, whether the route was synced, uploaded or pasted.
     name: "Request Handlers",
-    repoOnly: true,
     pathTerms: [
       "api", "=routes", "=route", "=router", "controller*", "handler*", "=server", "endpoint*",
       "=functions", "=actions", "webhook*", "resolver*", "graphql", "trpc",
@@ -318,10 +317,8 @@ export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
   // here, owned by X"). These rules make sure X runs whenever that topic shows
   // up, so a hand-off never becomes a blind spot.
   {
-    // Authorization leaves "no login check at all" to Authentication.
-    // Repository scans only, like "Request Handlers": a pasted route is routed on what it does.
+    // Authorization leaves "no login check at all" to Authentication, for every kind of scan.
     name: "Hand-off: request handlers need a login check",
-    repoOnly: true,
     contentPatterns: ROUTE_HANDLER_PATTERNS,
     checkpointIds: ["SEC-AUTH-001"],
   },
