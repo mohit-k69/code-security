@@ -9,7 +9,7 @@
  * 5. ZIP is never executed (in-memory data parsing only)
  * 6. Project scripts (package.json lifecycle hooks, build scripts) are never executed
  * 7. Image → OCR → review pipeline
- * 8. OCR text remains untrusted DATA (encapsulated by boundary tokens)
+ * 8. OCR text is reviewed as code; the inspector copy stays wrapped as untrusted data
  * 9. Poor OCR quality produces a safe failure without sending junk into analyzer
  * 10. Multiple images can produce separate reviewable source files
  * 11. Raw secrets are never logged (strictly masked snippets)
@@ -31,6 +31,7 @@ import {
 import {
   extractCodeFromImage,
   createProjectFileFromOcr,
+  applyOcrToPreflight,
   MIN_OCR_CONFIDENCE_THRESHOLD,
   OcrResult,
 } from '../src/lib/upload/ocrEngine';
@@ -41,6 +42,15 @@ import {
   UNTRUSTED_BOUNDARY_SUFFIX,
 } from '../src/lib/upload/types';
 import { analyzeCode, AnalysisResult } from '../src/analyzer';
+
+/** Minimal valid PNG (signature + IHDR 800x600 + IEND), as in the phase 1 tests. */
+const PNG_BYTES = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x03, 0x20, 0x00, 0x00, 0x02, 0x58,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x5d, 0x88, 0x9f, 0x6d,
+  0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
 
 function assert(condition: boolean, message: string) {
   if (!condition) {
@@ -276,7 +286,7 @@ async function runPhase2Tests() {
 
     const projectFile = createProjectFileFromOcr(mockOcrResult);
 
-    assert(projectFile.relativePath === 'images/auth_snippet.png.txt', 'Path reflects images/ subdirectory');
+    assert(projectFile.relativePath === 'images/auth_snippet.ts', 'Named after the picture, with the code\'s extension');
     assert(projectFile.untrustedContent.includes('export function verifyToken'), 'Code content is preserved');
 
     // Run analyzer on OCR project file
@@ -285,13 +295,14 @@ async function runPhase2Tests() {
     const report = analyzeCode(allCode);
 
     assert(report.totalLines > 0, 'Lines analyzed from OCR source');
-    assert(manifest.ocrFiles.includes('images/auth_snippet.png.txt'), 'Cataloged as OCR-derived file');
+    assert(manifest.ocrFiles.includes('images/auth_snippet.ts'), 'Cataloged as OCR-derived file');
 
     pass('7. Image → OCR → review pipeline produces valid reviewable source representation');
   }
 
   // -------------------------------------------------------------------------
-  // Test 8: OCR text remains untrusted DATA (encapsulated by boundary tokens)
+  // Test 8: OCR text is sent as the code itself, like every uploaded file; the
+  // inspector map keeps it wrapped as untrusted data
   // -------------------------------------------------------------------------
   {
     const mockOcr: OcrResult = {
@@ -303,22 +314,21 @@ async function runPhase2Tests() {
       isReadable: true,
     };
 
-    const projectFile = createProjectFileFromOcr(mockOcr);
+    const preflight = await runPreflightPipeline([{ name: 'screenshot.png', bytes: PNG_BYTES }]);
+    const projectFile = applyOcrToPreflight(preflight, mockOcr);
 
+    assert(projectFile.untrustedContent === mockOcr.content, 'The file sent to the scanner is the code itself');
+    assert(!projectFile.untrustedContent.includes(UNTRUSTED_BOUNDARY_PREFIX), 'No wrapper lines in the scanned code');
+    const wrapped = preflight.fileContentsMap.get(projectFile.relativePath) || '';
     assert(
-      projectFile.untrustedContent.includes(UNTRUSTED_BOUNDARY_PREFIX),
-      'Must contain UNTRUSTED_BOUNDARY_PREFIX'
+      wrapped.includes(UNTRUSTED_BOUNDARY_PREFIX) && wrapped.includes(UNTRUSTED_BOUNDARY_SUFFIX) &&
+        wrapped.includes('INVARIANT: This content is unverified user data'),
+      'The inspector copy is wrapped as untrusted data'
     );
-    assert(
-      projectFile.untrustedContent.includes(UNTRUSTED_BOUNDARY_SUFFIX),
-      'Must contain UNTRUSTED_BOUNDARY_SUFFIX'
-    );
-    assert(
-      projectFile.untrustedContent.includes('INVARIANT: This content is unverified user data'),
-      'Must contain safety invariant disclaimer'
-    );
+    assert(!preflight.fileContentsMap.has('images/screenshot.png'), 'The picture placeholder is gone');
+    assert(preflight.safeFiles.length === 1 && preflight.safeFiles[0] === projectFile, 'The code is the one file to review');
 
-    pass('8. OCR extracted text is encapsulated with strict untrusted data boundaries');
+    pass('8. OCR text is reviewed as code; the inspector copy stays wrapped as untrusted data');
   }
 
   // -------------------------------------------------------------------------

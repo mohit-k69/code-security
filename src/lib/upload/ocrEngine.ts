@@ -9,8 +9,12 @@
  * 5. Strict invariant: OCR text is DATA ONLY, never executable instructions.
  */
 
-import { ImagePreflightMetadata, ExtractedProjectFile } from './types';
+import { ImagePreflightMetadata, ExtractedProjectFile, PreflightResult } from './types';
 import { encapsulateUntrustedData } from './securityScanner';
+import { detectPastedLanguage } from '../pastedCodeLanguage';
+
+/** Why a picture's code could not be read; each kind gets its own message and next step. */
+export type OcrErrorKind = 'too_large' | 'cant_open' | 'unreadable' | 'limit' | 'signed_out' | 'unsupported' | 'unavailable';
 
 export interface OcrResult {
   source: 'ocr';
@@ -20,9 +24,83 @@ export interface OcrResult {
   confidence: number;
   isReadable: boolean;
   error?: string;
+  errorKind?: OcrErrorKind;
 }
 
 export const MIN_OCR_CONFIDENCE_THRESHOLD = 0.4;
+
+const UNREADABLE_MESSAGE = "Couldn't reliably extract code from this image.";
+const TOO_LARGE_MESSAGE = 'This picture is too large to read.';
+
+/** What to try next, shown under the message. None when the message already says it. */
+export function ocrErrorHint(kind: OcrErrorKind | undefined): string | undefined {
+  switch (kind) {
+    case 'too_large': return 'Try a screenshot, or a smaller or cropped photo.';
+    case 'cant_open': return 'Try a screenshot of the code instead.';
+    case 'unreadable': return 'Try a sharper picture, or crop it to just the code.';
+    case 'unavailable': return 'Try again in a few minutes, or paste the code instead.';
+    default: return undefined;
+  }
+}
+
+/** A failed reading: no code, a message for the user and its kind. */
+function failed(filename: string, errorKind: OcrErrorKind, error: string, extra: Partial<OcrResult> = {}): OcrResult {
+  return { source: 'ocr', filename, language: 'Unknown', content: '', confidence: 0, isReadable: false, ...extra, error, errorKind };
+}
+
+/** The picture couldn't be prepared for sending (see imageResize.ts), so it was never sent. */
+export function failedPreparation(filename: string, reason: 'too_large' | 'cant_open'): OcrResult {
+  return reason === 'too_large'
+    ? failed(filename, 'too_large', TOO_LARGE_MESSAGE)
+    : failed(filename, 'cant_open', "This picture couldn't be opened.");
+}
+
+/** The message for an error answer from the reading server, by its status. */
+function failureFromStatus(filename: string, status: number, serverError: string | undefined): OcrResult {
+  if (status === 413) return failed(filename, 'too_large', TOO_LARGE_MESSAGE);
+  if (status === 429) return failed(filename, 'limit', serverError || "You've reached today's limit. Try again later.");
+  if (status === 401) return failed(filename, 'signed_out', 'Please sign in again to read screenshots.');
+  if (status === 415) return failed(filename, 'unsupported', 'This picture type is not supported. Use PNG, JPG or WebP.');
+  if (status >= 500) return failed(filename, 'unavailable', "Reading pictures isn't available right now.");
+  return failed(filename, 'unavailable', "Couldn't send this picture. Please try again.");
+}
+
+/** File extensions by language name, lowercased. */
+const EXT_BY_LANGUAGE: Record<string, string> = {
+  python: 'py', py: 'py', javascript: 'js', js: 'js', node: 'js', nodejs: 'js', jsx: 'jsx',
+  typescript: 'ts', ts: 'ts', tsx: 'tsx', go: 'go', golang: 'go', java: 'java',
+  c: 'c', 'c++': 'cpp', cpp: 'cpp', 'c#': 'cs', csharp: 'cs', cs: 'cs', ruby: 'rb', rb: 'rb', php: 'php',
+  html: 'html', vue: 'vue', svelte: 'svelte', astro: 'astro',
+  kotlin: 'kt', swift: 'swift', rust: 'rs', dart: 'dart', scala: 'scala', lua: 'lua', perl: 'pl',
+  r: 'r', elixir: 'ex', erlang: 'erl', clojure: 'clj', groovy: 'groovy', 'objective-c': 'm', objectivec: 'm',
+  'f#': 'fs', fsharp: 'fs', haskell: 'hs', ocaml: 'ml', julia: 'jl', solidity: 'sol', zig: 'zig',
+  shell: 'sh', bash: 'sh', sh: 'sh', zsh: 'sh', powershell: 'ps1', sql: 'sql', postgresql: 'sql', mysql: 'sql',
+  terraform: 'tf', hcl: 'tf',
+};
+
+/**
+ * File extension for a language name as the reader gives it ("Python", "TypeScript (React)").
+ * Code the scanner reads gets its own extension; code in a language it can't read yet keeps its
+ * real extension too, so the report says so instead of skipping it.
+ */
+export function extensionForOcrLanguage(language: string | undefined, code: string): string {
+  const lower = (language || '').toLowerCase().replace(/\(.*?\)/g, ' ').trim();
+  if (/\btypescript\b|\bts\b/.test(lower) && /\breact\b|\btsx\b/.test(language?.toLowerCase() || '')) return 'tsx';
+  if (/\bjavascript\b|\bjs\b/.test(lower) && /\breact\b|\bjsx\b/.test(language?.toLowerCase() || '')) return 'jsx';
+  const known = EXT_BY_LANGUAGE[lower] ?? EXT_BY_LANGUAGE[lower.split(/[\s,/]+/)[0] ?? ''];
+  // Unknown or vague ("text", "code"): tell the language from the code itself, as for pasted code.
+  return known ?? detectPastedLanguage(code).ext;
+}
+
+/**
+ * Name the read code is scanned under: the picture's own name with the code's extension
+ * (IMG_4512.jpg holding Python becomes images/IMG_4512.py). Like an uploaded file, its name
+ * and language decide which checks run.
+ */
+export function ocrFilePath(pictureName: string, language: string | undefined, code: string): string {
+  const base = (pictureName || '').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|-+$/g, '') || 'screenshot';
+  return `images/${base}.${extensionForOcrLanguage(language, code)}`;
+}
 
 /**
  * The OCR endpoint spends model quota, so it only serves signed-in users.
@@ -48,9 +126,9 @@ export async function extractCodeFromImage(
 ): Promise<OcrResult> {
   const filename = metadata.fileName || 'screenshot.png';
 
-  // Base64 extraction from data URL
+  // The bytes given (the picture as prepared for reading) win over the original's data URL.
   let base64Data = '';
-  if (metadata.dataUrl && metadata.dataUrl.includes('base64,')) {
+  if (!imageBytes && metadata.dataUrl && metadata.dataUrl.includes('base64,')) {
     base64Data = metadata.dataUrl.split('base64,')[1];
   } else if (imageBytes) {
     if (typeof Buffer !== 'undefined') {
@@ -66,17 +144,7 @@ export async function extractCodeFromImage(
     }
   }
 
-  if (!base64Data) {
-    return {
-      source: 'ocr',
-      filename,
-      language: 'Unknown',
-      content: '',
-      confidence: 0,
-      isReadable: false,
-      error: "Couldn't reliably extract code from this image.",
-    };
-  }
+  if (!base64Data) return failed(filename, 'unreadable', UNREADABLE_MESSAGE);
 
   // Attempt server OCR endpoint
   try {
@@ -97,15 +165,7 @@ export async function extractCodeFromImage(
         const content = typeof data.content === 'string' ? data.content.trim() : '';
 
         if (!data.isReadable || confidence < MIN_OCR_CONFIDENCE_THRESHOLD || !content) {
-          return {
-            source: 'ocr',
-            filename,
-            language: data.language || 'Unknown',
-            content: '',
-            confidence,
-            isReadable: false,
-            error: data.error || "Couldn't reliably extract code from this image.",
-          };
+          return failed(filename, 'unreadable', data.error || UNREADABLE_MESSAGE, { language: data.language || 'Unknown', confidence });
         }
 
         return {
@@ -118,57 +178,53 @@ export async function extractCodeFromImage(
         };
       }
     } else {
-      // The server answered with an error (signed out, over the daily limit,
-      // not configured…): show it, never fall back to placeholder code.
+      // The server answered with an error (too large, signed out, over the daily limit,
+      // not available…): say which, never fall back to placeholder code. Vercel's own
+      // "too large" answer is plain text, so the body may not be JSON.
       const data = await response.json().catch(() => null);
-      return {
-        source: 'ocr',
-        filename,
-        language: 'Unknown',
-        content: '',
-        confidence: 0,
-        isReadable: false,
-        error: typeof data?.error === 'string' && data.error
-          ? data.error
-          : response.status === 401
-            ? 'Please sign in again to read screenshots.'
-            : response.status === 429
-              ? "You've reached today's limit. Try again later."
-              : "Couldn't reliably extract code from this image.",
-      };
+      return failureFromStatus(filename, response.status, typeof data?.error === 'string' && data.error ? data.error : undefined);
     }
   } catch (err) {
     console.warn('[OCR] Remote endpoint unavailable:', err);
+    return failed(filename, 'unavailable', "Reading pictures isn't available right now.");
   }
 
-  // The image could not be read (server unreachable or an unexpected answer):
-  // never scan made-up placeholder code in its place.
+  // An answer in an unexpected shape: never scan made-up placeholder code in its place.
+  return failed(filename, 'unavailable', "Reading pictures isn't available right now.");
+}
+
+/**
+ * Converts an OCR extraction result into the file the scanner reviews. Like every uploaded
+ * file it holds the code itself (the scanner treats all code as data), named by its language
+ * so the scanner reads and routes it as it does pasted and uploaded code.
+ */
+export function createProjectFileFromOcr(ocrResult: OcrResult): ExtractedProjectFile {
+  const relativePath = ocrFilePath(ocrResult.filename, ocrResult.language, ocrResult.content);
+  const name = relativePath.slice(relativePath.lastIndexOf('/') + 1);
+
   return {
-    source: 'ocr',
-    filename,
-    language: 'Unknown',
-    content: '',
-    confidence: 0,
-    isReadable: false,
-    error: "Couldn't reliably extract code from this image.",
+    name,
+    relativePath,
+    size: ocrResult.content.length,
+    extension: name.slice(name.lastIndexOf('.') + 1),
+    detectedLanguage: `${ocrResult.language} (OCR Screenshot)`,
+    untrustedContent: ocrResult.content,
+    isBinary: false,
+    status: 'accepted',
   };
 }
 
 /**
- * Converts an OCR extraction result into a safe ExtractedProjectFile for the review pipeline.
+ * Puts the read code in place of the picture: the picture's placeholder leaves the review
+ * list, and the code becomes the one file to review. The inspector map holds it wrapped as
+ * untrusted data, like every other uploaded file.
  */
-export function createProjectFileFromOcr(ocrResult: OcrResult): ExtractedProjectFile {
-  const relativePath = `images/${ocrResult.filename}.txt`;
-  const untrustedContent = encapsulateUntrustedData(ocrResult.content, relativePath);
-
-  return {
-    name: ocrResult.filename,
-    relativePath,
-    size: ocrResult.content.length,
-    extension: 'txt',
-    detectedLanguage: `${ocrResult.language} (OCR Screenshot)`,
-    untrustedContent,
-    isBinary: false,
-    status: 'accepted',
-  };
+export function applyOcrToPreflight(result: PreflightResult, ocrResult: OcrResult): ExtractedProjectFile {
+  const file = createProjectFileFromOcr(ocrResult);
+  for (const placeholder of result.safeFiles) result.fileContentsMap.delete(placeholder.relativePath);
+  result.safeFiles = [file];
+  result.filesAccepted = 1;
+  result.fileContentsMap.set(file.relativePath, encapsulateUntrustedData(file.untrustedContent, file.relativePath));
+  result.detectedLanguages = [ocrResult.language];
+  return file;
 }

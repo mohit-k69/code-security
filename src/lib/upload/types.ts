@@ -146,6 +146,8 @@ export interface PreflightResult {
    * Error message if preflight was rejected.
    */
   errorMessage?: string;
+  /** Refused for how the files were given (several pictures at once), not for anything found in them. */
+  refusedForUploadRule?: boolean;
   completedAt: Date;
 }
 

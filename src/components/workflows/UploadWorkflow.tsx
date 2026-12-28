@@ -9,9 +9,12 @@ import { PreflightResult, PreflightStep, StepState, PreflightStepId } from '../.
 import { UploadPreflightView, OcrState } from './upload/UploadPreflightView';
 import {
   extractCodeFromImage,
-  createProjectFileFromOcr,
+  applyOcrToPreflight,
+  failedPreparation,
+  ocrErrorHint,
   MIN_OCR_CONFIDENCE_THRESHOLD,
 } from '../../lib/upload/ocrEngine';
+import { prepareImageForOcr } from '../../lib/upload/imageResize';
 import { UPLOAD_LIMITS } from '../../lib/upload/fileSignature';
 
 interface UploadWorkflowProps {
@@ -98,12 +101,15 @@ export function UploadWorkflow({
       if (result.uploadType === 'image' && result.overallStatus !== 'rejected' && result.imageMetadata) {
         setOcrState({ isRunning: true, isComplete: false });
         try {
-          const ocrResult = await extractCodeFromImage(result.imageMetadata, fileBuffers[0].bytes);
+          // Phone photos are shrunk (and turned upright) in the browser first: the reading
+          // server takes pictures up to about 3 MB.
+          const meta = result.imageMetadata;
+          const prepared = await prepareImageForOcr(fileBuffers[0].bytes, meta.mimeType, meta.width, meta.height);
+          const ocrResult = 'reason' in prepared
+            ? failedPreparation(meta.fileName, prepared.reason)
+            : await extractCodeFromImage({ ...meta, mimeType: prepared.mimeType }, prepared.bytes);
           if (ocrResult.isReadable && ocrResult.confidence >= MIN_OCR_CONFIDENCE_THRESHOLD && ocrResult.content.trim()) {
-            const ocrProjectFile = createProjectFileFromOcr(ocrResult);
-            result.safeFiles = [ocrProjectFile];
-            result.fileContentsMap.set(ocrProjectFile.relativePath, ocrProjectFile.untrustedContent);
-            result.detectedLanguages = [ocrResult.language];
+            applyOcrToPreflight(result, ocrResult);
             setOcrState({
               isRunning: false,
               isComplete: true,
@@ -116,6 +122,7 @@ export function UploadWorkflow({
               isRunning: false,
               isComplete: false,
               error: ocrResult.error || "Couldn't reliably extract code from this image.",
+              hint: ocrErrorHint(ocrResult.errorKind),
             });
           }
         } catch (ocrErr: any) {
@@ -123,7 +130,8 @@ export function UploadWorkflow({
           setOcrState({
             isRunning: false,
             isComplete: false,
-            error: ocrErr?.message || "Couldn't reliably extract code from this image.",
+            error: "Couldn't reliably extract code from this image.",
+            hint: ocrErrorHint('unreadable'),
           });
         }
       }

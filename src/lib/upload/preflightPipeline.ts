@@ -136,6 +136,19 @@ export async function runPreflightPipeline(
     uploadType = 'image';
   }
 
+  // One picture at a time: only one is read, so the others would be left out without a word.
+  if (uploadType === 'image' && files.length > 1) {
+    notify('file_type', 'failed', 'Several pictures');
+    return {
+      ...makeRejectedResult(
+        firstFile.name,
+        'Please upload one picture at a time. To check several files, upload the code files themselves or a ZIP.',
+        'image'
+      ),
+      refusedForUploadRule: true,
+    };
+  }
+
   // Enforce single ZIP constraint
   if (uploadType === 'zip' && files.length > 1) {
     notify('file_type', 'failed', 'Multiple ZIPs not supported');
