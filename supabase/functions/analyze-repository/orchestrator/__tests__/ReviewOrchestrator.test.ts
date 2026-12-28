@@ -281,6 +281,13 @@ console.log("\n── Test 6: Empty repository (no files) ──");
   comments.changedFiles[0].content = "// TODO: add the login route\n";
   const synced = (await new ReviewOrchestrator({ provider: new MockProvider() }).review(comments)).report;
   assert(synced.coverage.executedCheckpoints === 0 && synced.limits?.nothingToCheck === "no_code", "Synced comments-only file: nothing to check");
+
+  // A PR that only deletes files: their code is unknown, not empty, so it is never nothing to check
+  const deletion = makeSanitizedPackage(["src/util/limits.ts"]);
+  deletion.changedFiles[0] = { path: "src/util/limits.ts", deleted: true } as any;
+  const removed = (await new ReviewOrchestrator({ provider: new MockProvider() }).review(deletion)).report;
+  assert(removed.limits?.nothingToCheck === undefined, "Deleted files are not nothing to check");
+  assert(removed.coverage.executedCheckpoints === removed.coverage.totalCheckpoints, "A deletion that matches no rule runs every check, as before");
 }
 
 // ── Test 7: Provider timeout (all checkpoints fail) ─────────────

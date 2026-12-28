@@ -109,9 +109,10 @@ export class ReviewOrchestrator {
 
     // 2. Route: determine which checkpoints to run, and for which files (the same
     //    rules for synced, uploaded and pasted code).
-    // Deleted files have no code, but their names still say what the PR touched
+    // Deleted files have no code to read, but their names still say what the PR touched.
+    // Their code is unknown, not empty: a PR that only deletes files is never "nothing to check".
     const routingFiles = sanitizedPackage.changedFiles
-      .map((f) => ({ path: f.path, content: f.deleted ? "" : f.content || "" }));
+      .map((f) => ({ path: f.path, content: f.deleted ? undefined : f.content || "" }));
 
     const router = new CheckpointRouter(allCheckpointIds, this.routingRules);
     const routingDecision = await router.routeFiles(routingFiles);
