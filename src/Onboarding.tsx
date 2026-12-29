@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
+import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { supabase } from './lib/supabase';
 import { isValidEmailFormat, isValidEmailDomain, normalizeEmail } from './components/auth/onboarding/emailUtils';
@@ -13,7 +13,7 @@ import {
 } from './components/auth/onboarding/OnboardingSteps';
 
 import { CodeVibeIcon } from './components/common/CodeVibeLogo';
-import { INTRO_CSS_TIMING, playSignInIntro, type SignInIntro } from './lib/signInIntro';
+import { playSignInIntro, type SignInIntro } from './lib/signInIntro';
 import { clearSignInError, pendingSignInError, signInErrorMessage } from './lib/signInReturnError';
 import { type User } from './hooks/useAuth';
 
@@ -454,31 +454,19 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
         </div>
       </div>
 
-      <div className="flex-1 flex flex-col items-center justify-center bg-white px-6 sm:px-8 py-8 lg:py-0 overflow-y-auto lg:overflow-hidden min-h-[100dvh] lg:min-h-0">
+      <div className="flex-1 flex flex-col items-center justify-center bg-white px-6 sm:px-8 py-8 lg:py-0 overflow-y-auto overflow-x-hidden lg:overflow-hidden min-h-[100dvh] lg:min-h-0">
         <div className="w-full max-w-[380px] lg:max-w-[440px] flex flex-col items-center my-auto">
-          {/* The opening: "Welcome to Cody" starts mid-screen and glides up into this spot as
-              the options rise in (src/lib/signInIntro.ts, on the outer wrapper); then it flips
-              forward and down and the Cody sign and word drop into its place (index.css,
-              .cody-intro-*). Words and logo share one fixed-size spot, so nothing below moves.
-              With Reduce Motion on, only the logo shows. */}
-          <div
-            data-intro-slot
-            data-intro-off={loadError ? '' : undefined}
-            className="grid place-items-center w-full h-11 mb-6 lg:mb-[26px]"
-            style={INTRO_CSS_TIMING as CSSProperties}
-          >
-            <h2 className="sr-only">Welcome to Cody</h2>
-            <div data-intro-welcome aria-hidden="true" className="col-start-1 row-start-1 pointer-events-none select-none">
-              <p className="cody-intro-welcome text-[34px] lg:text-[26px] font-bold lg:font-semibold text-gray-900 tracking-tight leading-none whitespace-nowrap">
-                Welcome to Cody
-              </p>
-            </div>
-            <div className="col-start-1 row-start-1 flex items-center gap-3">
-              <span className="cody-intro-mark inline-flex">
+          {/* The opening (src/lib/signInIntro.ts): the C appears alone mid-screen, the word slides
+              in from the right edge to sit beside it, then the logo glides up into this spot as
+              the options rise in under it. The spot has a fixed size, so nothing below moves.
+              The panel clips sideways so the word can start past the edge without a scrollbar. */}
+          <div className="flex items-center justify-center w-full h-11 mb-6 lg:mb-[26px]">
+            <h2 data-intro-logo className="flex items-center gap-3">
+              <span data-intro-mark aria-hidden="true" className="inline-flex">
                 <CodeVibeIcon size={34} variant="dark" className="shrink-0" />
               </span>
-              <span className="cody-intro-word font-bold text-[31px] text-[#3A2722] tracking-tight leading-none">Cody</span>
-            </div>
+              <span data-intro-word className="font-bold text-[31px] text-[#3A2722] tracking-tight leading-none">Cody</span>
+            </h2>
           </div>
 
           <div className="w-full relative min-h-0 lg:min-h-0 flex flex-col items-center justify-start lg:justify-center pt-0 lg:pt-0">

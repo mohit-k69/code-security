@@ -3,7 +3,7 @@
  *
  * Requirements:
  * 1. Default unauthenticated login screen does NOT render "Switch to another account"
- * 2. Default login screen renders "Welcome to Cody" directly with sign in options
+ * 2. Default login screen renders the Cody logo directly with sign in options
  * 3. Authenticated account menu still exposes "Switch account"
  * 4. Authenticated account-switching modal/flow is preserved and isolated
  */

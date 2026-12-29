@@ -88,8 +88,8 @@ export function OnboardingEmailStep({
               }}
               className="w-full flex flex-col items-center"
             >
-              {/* "Welcome to Cody" is shown above, in the sign-in screen's intro (Onboarding.tsx).
-                  Items marked data-intro-rise rise in during that intro (src/lib/signInIntro.ts). */}
+              {/* Items marked data-intro-rise rise in under the logo during the sign-in screen's
+                  opening (src/lib/signInIntro.ts). */}
               <p data-intro-rise className="text-[17px] lg:text-[14px] text-gray-500 mb-8 lg:mb-[30px] text-center leading-relaxed">
                 Sign in or create your account to continue
               </p>
