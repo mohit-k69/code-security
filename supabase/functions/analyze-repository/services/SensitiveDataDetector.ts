@@ -94,7 +94,8 @@ export class SensitiveDataDetector implements SecretScanner {
 
           while ((match = pattern.regex.exec(lineText)) !== null) {
             if (match[0].length === 0) { pattern.regex.lastIndex++; continue; }
-            if (pattern.accept && !pattern.accept(match[0])) continue;
+            const nearbyText = lines.slice(Math.max(0, lineIndex - 6), lineIndex + 7).join("\n");
+            if (pattern.accept && !pattern.accept(match[0], { lineText, startIndex: match.index, nearbyText })) continue;
 
             // Generate a secure UUID for the finding
             const findingId = crypto.randomUUID();
@@ -106,7 +107,7 @@ export class SensitiveDataDetector implements SecretScanner {
               startIndex: match.index,
               nextLine: lines[lineIndex + 1],
               nextLines: lines.slice(lineIndex + 1, lineIndex + 4),
-              nearbyText: lines.slice(Math.max(0, lineIndex - 6), lineIndex + 7).join("\n"),
+              nearbyText,
             };
             // A label, a path or a rule's pattern after "password =": not a value at all.
             if (notASecret(triageInput)) continue;

@@ -37,6 +37,9 @@ function riskSentence(s: SecretIdentity): string {
   if (/service_role|supabase secret key/.test(name)) {
     return "Anyone who has it can read, change or delete everything in your Supabase database, past every access rule.";
   }
+  if (/webhook url/.test(name)) {
+    return `Anyone who has it can post messages into your ${s.owner ?? "chat"} channel, which people there will trust.`;
+  }
   switch (s.rotate) {
     case "service":
       return s.owner

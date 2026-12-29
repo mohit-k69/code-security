@@ -193,6 +193,9 @@ export function nameFromVariable(variable: string | undefined, fallback: string)
   return withOwner(fallback);
 }
 
+/** Patterns that match a part of a web address rather than the whole of it. */
+const URL_EMBEDDED = new Set(["slack-webhook-url"]);
+
 const PRIVATE_KEY_TYPES: Record<string, string> = {
   RSA: "RSA private key",
   EC: "EC private key",
@@ -221,7 +224,11 @@ export function jwtPayload(token: string): Record<string, unknown> | null {
  * prefix, and the variable it is assigned to.
  */
 export function identifySecret(patternId: string, value: string, lineText: string, startIndex: number): SecretIdentity {
-  const variable = variableBefore(lineText, startIndex);
+  // A secret inside a web address (a webhook's path, a password before @host): the variable
+  // is the one the whole address is assigned to.
+  const urlStart = URL_EMBEDDED.has(patternId) ? lineText.lastIndexOf("://", startIndex) : -1;
+  const addressStart = urlStart > 0 ? lineText.slice(0, urlStart).search(/[a-z][a-z0-9+.-]*$/i) : -1;
+  const variable = variableBefore(lineText, addressStart >= 0 ? addressStart : startIndex);
   const v = variable ? { variable } : {};
   const fromVar = (fallback: string) => nameFromVariable(variable, fallback);
   const service = (name: string, owner: string, extra: Partial<SecretIdentity> = {}): SecretIdentity => {
@@ -270,6 +277,17 @@ export function identifySecret(patternId: string, value: string, lineText: strin
       return service("Hugging Face access token", "Hugging Face");
     case "replicate-api-token":
       return service("Replicate API token", "Replicate");
+    case "slack-token": {
+      const kind = value.startsWith("xoxb-") ? "Slack bot token"
+        : value.startsWith("xoxp-") ? "Slack user token"
+        : value.startsWith("xapp-") ? "Slack app-level token"
+        : value.startsWith("xoxe.") ? "Slack configuration token"
+        : value.startsWith("xoxe-") ? "Slack refresh token"
+        : "Slack token";
+      return service(kind, "Slack");
+    }
+    case "slack-webhook-url":
+      return service("Slack webhook URL", "Slack");
     case "github-token": {
       const kind = value.startsWith("github_pat_") ? "GitHub fine-grained personal access token"
         : value.startsWith("gho_") ? "GitHub OAuth access token"

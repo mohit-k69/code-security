@@ -11,12 +11,24 @@ export interface DetectionPattern {
   enabled: boolean;
   /** Only scan files this returns true for. Omit to scan every file. */
   appliesTo?: (path: string) => boolean;
-  /** Keep a match only when this returns true (e.g. a JWT whose role is service_role). */
-  accept?: (value: string) => boolean;
+  /**
+   * Keep a match only when this returns true (e.g. a JWT whose role is service_role).
+   * `context` holds the match's line and the lines around it, for shapes that are
+   * only a secret near a service's name (a Twilio auth token is 32 hex characters).
+   */
+  accept?: (value: string, context: MatchContext) => boolean;
+}
+
+export interface MatchContext {
+  lineText: string;
+  /** Where the match starts on its line (0-indexed). */
+  startIndex: number;
+  /** Up to 6 lines before and after the match's line, with it. */
+  nearbyText: string;
 }
 
 export class PatternRegistry {
-  public readonly version: string = "2.0";
+  public readonly version: string = "2.1";
 
   // High precision patterns to minimize false positives.
   // Order matters: when two matches overlap on a line, the earlier pattern wins, so
@@ -121,6 +133,29 @@ export class PatternRegistry {
       regex: /(?<![A-Za-z0-9])r8_[A-Za-z0-9]{30,}/g,
       description: "Detects Replicate API tokens.",
       examples: ["r8_<37 chars>"],
+      enabled: true,
+    },
+    {
+      id: "slack-token",
+      name: "Slack Token",
+      category: "Authentication Tokens",
+      // Bot (xoxb-), user (xoxp-), legacy (xoxa-, xoxr-, xoxo-, xoxs-) tokens: numeric ids, then the
+      // secret part. Configuration (xoxe.xoxp-), refresh (xoxe-) and app-level (xapp-) tokens.
+      // "xoxb-your-token" has no ids, so it is no match.
+      regex: /(?<![A-Za-z0-9-])(?:xox[bpaors]-(?:\d+-)+[A-Za-z0-9]{16,}(?:-[A-Za-z0-9]+)*|xoxe\.xox[bp]-\d-[A-Za-z0-9]{100,}|xoxe-\d-[A-Za-z0-9]{100,}|xapp-\d-[A-Z0-9]{8,}-\d{8,}-[a-f0-9]{32,})/g,
+      description: "Detects Slack bot, user, app-level and configuration tokens.",
+      examples: ["xoxb-<team id>-<bot id>-<24 chars>", "xapp-1-<app id>-<id>-<64 hex>"],
+      enabled: true,
+    },
+    {
+      id: "slack-webhook-url",
+      name: "Slack Webhook URL",
+      category: "Webhook URLs",
+      // hooks.slack.com/services/T…/B…/<secret> (and /workflows/, /triggers/). Only the part after
+      // the path is hidden, so the code still reads as a Slack webhook.
+      regex: /(?<=hooks\.slack\.com\/(?:services|workflows|triggers)\/)[A-Z][A-Z0-9]{6,}(?:\/[A-Za-z0-9]{6,}){0,2}\/[A-Za-z0-9]{16,}/g,
+      description: "Detects Slack incoming webhook URLs.",
+      examples: ["https://hooks.slack.com/services/T…/B…/…"],
       enabled: true,
     },
     {

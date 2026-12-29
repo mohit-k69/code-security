@@ -397,7 +397,8 @@ const SECRET_PATTERNS: RegExp[] = [
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
   /\bglpat-[A-Za-z0-9_-]{16,}/g,
-  /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
+  /\bxox[a-z](?:\.xox[a-z])?-[A-Za-z0-9-]{10,}/g,
+  /\bxapp-\d-[A-Za-z0-9-]{20,}/g,
   /\bAIza[0-9A-Za-z_-]{30,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
   /\b(?:gsk|hf|r8)_[A-Za-z0-9]{20,}/g,
@@ -415,6 +416,8 @@ export function maskSecrets(text: string): string {
   for (const re of SECRET_PATTERNS) {
     out = out.replace(re, (m) => `${m.slice(0, Math.min(8, Math.floor(m.length / 3)))}••••••••`);
   }
+  // The secret part of a webhook address, keeping the service's own part readable.
+  out = out.replace(/(hooks\.slack\.com\/(?:services|workflows|triggers)\/)(?!<REDACTED)[A-Za-z0-9/]{16,}/g, '$1••••••••');
   // A password inside a connection string: postgres://user:password@host.
   out = out.replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^:\s/@"'`<]*:)(?!<REDACTED)([^@\s"'`<]{3,})(@)/gi, '$1••••••••$3');
   return out;
@@ -536,6 +539,9 @@ function secretStep(secret: FoundSecret, file: string | null): string {
     .filter(Boolean).join(', ');
   const label = `${capName(secret.name)}${which ? ` (${which})` : ''}`;
   const signIn = /jwt|session|nextauth|auth\.js/i.test(secret.name) ? ' (everyone will need to sign in again)' : '';
+  if (/webhook url/i.test(secret.name)) {
+    return `${label}: ${secret.owner ? `in ${secret.owner}, ` : ''}make a new webhook, then delete the old one so it stops working`;
+  }
   if (/service_role/.test(secret.name)) {
     return `${label}: in your Supabase project's API settings, create a new secret key and turn off the old service_role key`;
   }

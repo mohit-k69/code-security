@@ -74,6 +74,9 @@ test('"Do this yourself" names each secret, whose it is and how to replace it', 
   assert(steps.includes('JWT signing secret (src/auth.ts): replace it with a new long random value (everyone will need to sign in again)'), steps);
   assert(steps.includes("Supabase service_role key (project qwhkzpbrtlmvxnyd, ends in …m-LK): in your Supabase project's API settings, create a new secret key and turn off the old service_role key"), steps);
   equal(task.steps[task.steps.length - 1], "Put the new values in your hosting provider's settings (not in the code), then redeploy", 'last step');
+  const hook = found('h', 'src/alerts.ts', 6, { name: 'Slack webhook URL', owner: 'Slack', ending: 'I9lT', rotate: 'service' });
+  const hookSteps = buildReportModel(report, [hook], 'FAIL', { kind: 'pr' }).fix!.humanTasks[0].steps;
+  equal(hookSteps[0], 'Slack webhook URL (ends in …I9lT): in Slack, make a new webhook, then delete the old one so it stops working', 'webhook step');
   const single = buildReportModel(report, [openai], 'FAIL', { kind: 'pr' }).fix!.humanTasks[0];
   equal(single.title, 'Replace the leaked OpenAI API key (.env)', 'one secret is named in the title');
 });
@@ -108,6 +111,9 @@ test('the second guard masks new key shapes and connection-string passwords', ()
   const whsec = 'wh' + 'sec_' + 'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2';
   for (const key of [groq, hf, whsec]) assert(!maskSecrets(`k = "${key}"`).includes(key), key.slice(0, 6));
   equal(maskSecrets('postgres://app:Vt8kQ2xPz7mR@db.example.com/app'), 'postgres://app:••••••••@db.example.com/app', 'password masked');
+  const slack = 'xox' + 'b-' + '384021957312-4810295736481-Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0';
+  assert(!maskSecrets(`token: "${slack}"`).includes(slack.slice(12)), 'Slack token masked');
+  equal(maskSecrets('https://hooks.slack.com/services/' + 'T0A1B2C3D/B0A1B2C3D4E/Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0'), 'https://hooks.slack.com/services/••••••••', 'Slack webhook masked, host kept');
   equal(maskSecrets('url = "<REDACTED_DATABASE_PASSWORD>"'), 'url = "<REDACTED_DATABASE_PASSWORD>"', 'a placeholder stays');
 });
 

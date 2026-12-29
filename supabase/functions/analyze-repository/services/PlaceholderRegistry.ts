@@ -65,6 +65,13 @@ export class PlaceholderRegistry {
       enabled: true
     },
     {
+      id: "ph-webhook-url",
+      secretType: "Webhook URLs",
+      placeholder: "<REDACTED_WEBHOOK>",
+      description: "Placeholder for the secret part of a webhook URL (Slack, Discord).",
+      enabled: true
+    },
+    {
       id: "ph-cert",
       secretType: "Certificates",
       placeholder: "<REDACTED_CERTIFICATE>",
