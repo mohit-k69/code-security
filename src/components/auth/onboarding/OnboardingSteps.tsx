@@ -342,13 +342,6 @@ export function OnboardingEmailStep({
                 <ArrowLeft className="w-4 h-4" />
                 <span>Back</span>
               </button>
-
-              <p className="text-[12.5px] lg:text-[11px] text-gray-400 text-center leading-relaxed mt-4 lg:mt-2 max-w-[300px] lg:max-w-none mx-auto">
-                By continuing, you agree to our{' '}
-                <a href="#" className="text-gray-500 underline hover:text-gray-700">Terms of Service</a>{' '}
-                and{' '}
-                <a href="#" className="text-gray-500 underline hover:text-gray-700">Privacy Policy</a>.
-              </p>
             </motion.div>
           )}
         </AnimatePresence>

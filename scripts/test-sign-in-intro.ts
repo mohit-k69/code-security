@@ -7,7 +7,7 @@
  *  4. An option can't be clicked or reached by Tab until it starts to show; finishing or cancelling
  *     the opening frees them all at once.
  *  5. The screen is wired to it (skipped when it opens with an error, ended by a later error), and
- *     the sign-in options carry no Terms note.
+ *     neither the sign-in options nor the email form carry a Terms note.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -195,6 +195,7 @@ test('11. the screen is wired to the intro, and the options carry no Terms note'
   const optionsView = steps.slice(steps.indexOf('key="auth-options"'), steps.indexOf('key="auth-form"'));
   assert((optionsView.match(/data-intro-rise/g) || []).length >= 5, 'subtitle, GitHub, Google, OR and email rise in');
   assert(!optionsView.includes('Terms of Service'), 'no Terms note under Continue with email');
+  assert(!steps.includes('Terms of Service') && !steps.includes('By continuing'), 'no Terms note on the email form either');
 });
 
 console.log(`\nSign-in intro: ${passed} passed, ${failed} failed`);
