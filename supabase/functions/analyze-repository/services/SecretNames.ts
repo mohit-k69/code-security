@@ -135,7 +135,9 @@ export function variableBefore(lineText: string, startIndex: number): string | u
   const assigned = /([A-Za-z_$][\w$.-]{0,63})["'`\]]?\s*(?:===?|!==?|:=|=>|[:=])\s*["'`]?\s*$/.exec(before);
   if (assigned) return assigned[1].replace(/^\$/, "").replace(/^.*\./, "") || undefined;
   const argument = /\(\s*["']([A-Za-z_][A-Za-z0-9_]{1,63})["']\s*,\s*["']?\s*$/.exec(before);
-  return argument ? argument[1] : undefined;
+  // A setting's name (setdefault("TOKEN", "…")), not an id passed first (twilio("AC0f3…", "…")):
+  // words with at most a short number at the end.
+  return argument && /^[A-Za-z_]+\d{0,2}$/.test(argument[1]) ? argument[1] : undefined;
 }
 
 export function ownerFromVariable(variable?: string): string | undefined {
@@ -294,6 +296,14 @@ export function identifySecret(patternId: string, value: string, lineText: strin
       return service("Discord bot token", "Discord");
     case "telegram-bot-token":
       return service("Telegram bot token", "Telegram", { detail: `bot ${value.split(":")[0]}` });
+    case "sendgrid-api-key":
+      return service("SendGrid API key", "SendGrid");
+    case "resend-api-key":
+      return service("Resend API key", "Resend");
+    case "mailgun-api-key":
+      return service("Mailgun API key", "Mailgun");
+    case "twilio-auth-token":
+      return service("Twilio auth token", "Twilio");
     case "github-token": {
       const kind = value.startsWith("github_pat_") ? "GitHub fine-grained personal access token"
         : value.startsWith("gho_") ? "GitHub OAuth access token"

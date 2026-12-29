@@ -1,5 +1,5 @@
 import { isEnvFile } from "./ReviewFiles.ts";
-import { jwtPayload } from "./SecretNames.ts";
+import { jwtPayload, variableBefore } from "./SecretNames.ts";
 
 export interface DetectionPattern {
   id: string;
@@ -186,9 +186,66 @@ export class PatternRegistry {
       name: "Telegram Bot Token",
       category: "Authentication Tokens",
       // <bot id>:<35 characters starting with A>, also right after "bot" in api.telegram.org/bot<token>/.
-      regex: /(?:(?<=bot)|(?<![A-Za-z0-9_:-]))\d{6,12}:A[A-Za-z0-9_-]{34}(?![A-Za-z0-9_-])/g,
+      // The check on what comes before the id is in accept: a regex that starts with it is slow.
+      regex: /(?<!\d)\d{6,12}:A[A-Za-z0-9_-]{34}(?![A-Za-z0-9_-])/g,
+      accept: (_value, { lineText, startIndex }) => {
+        const before = lineText.slice(Math.max(0, startIndex - 3), startIndex);
+        return before.endsWith("bot") || !/[A-Za-z_:-]$/.test(before);
+      },
       description: "Detects Telegram bot tokens.",
       examples: ["123456789:AA<33 chars>"],
+      enabled: true,
+    },
+    {
+      id: "sendgrid-api-key",
+      name: "SendGrid API Key",
+      category: "API Keys",
+      regex: /(?<![A-Za-z0-9_-])SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g,
+      description: "Detects SendGrid API keys.",
+      examples: ["SG.<22 chars>.<43 chars>"],
+      enabled: true,
+    },
+    {
+      id: "resend-api-key",
+      name: "Resend API Key",
+      category: "API Keys",
+      // re_<id>_<secret>. A snake_case code name such as re_compile_patternForSomething has the
+      // same outline, so a secret part made only of words is no match.
+      regex: /(?<![A-Za-z0-9_])re_[A-Za-z0-9]{6,12}_[A-Za-z0-9]{16,40}(?![A-Za-z0-9_])/g,
+      accept: (value) => !value.split("_").slice(1).every((part) => /^(?:[A-Z]?[a-z]+)+$/.test(part)),
+      description: "Detects Resend API keys.",
+      examples: ["re_<8 chars>_<24 chars>"],
+      enabled: true,
+    },
+    {
+      id: "mailgun-api-key",
+      name: "Mailgun API Key",
+      category: "API Keys",
+      // key-<32 hex> (older keys; "pubkey-" is the public one and is no match), and the newer
+      // <32 hex>-<8 hex>-<8 hex> keys, which count only near the word Mailgun.
+      regex: /(?<![A-Za-z0-9-])(?:key-[0-9a-f]{32}|[0-9a-f]{32}-[0-9a-f]{8}-[0-9a-f]{8})(?![A-Za-z0-9-])/g,
+      accept: (value, { nearbyText }) => value.startsWith("key-") || /mailgun/i.test(nearbyText),
+      description: "Detects Mailgun API keys.",
+      examples: ["key-<32 hex>"],
+      enabled: true,
+    },
+    {
+      id: "twilio-auth-token",
+      name: "Twilio Auth Token",
+      category: "Authentication Tokens",
+      // 32 hex characters: a Twilio auth token only next to Twilio. On a line that names Twilio;
+      // in a variable named like a token near Twilio code; or as a bare argument near it
+      // (twilio(accountSid, "<token>")). Another 32-hex value nearby (an md5, a session secret
+      // in TWILIO's .env neighbour) keeps its own name.
+      regex: /(?<![A-Za-z0-9])[0-9a-f]{32}(?![A-Za-z0-9])/g,
+      accept: (_value, { lineText, startIndex, nearbyText }) => {
+        if (/twilio/i.test(lineText)) return true;
+        if (!/twilio/i.test(nearbyText)) return false;
+        const variable = variableBefore(lineText, startIndex);
+        return variable ? /auth_?token|^token$/i.test(variable) : true;
+      },
+      description: "Detects Twilio auth tokens.",
+      examples: ["twilio(accountSid, \"<32 hex>\")"],
       enabled: true,
     },
     {

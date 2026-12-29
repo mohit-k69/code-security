@@ -82,6 +82,14 @@ const discordHookPath = discordId + "/" + rand(URL64, 68);
 const discordBot = btoa(rand("123456789", 1) + rand(DIGITS, 18)).replace(/=+$/, "") + "." + rand(URL64, 6) + "." + rand(URL64, 38);
 const telegramBot = rand("123456789", 1) + rand(DIGITS, 9) + ":A" + rand(URL64, 34);
 
+// ── Group 3: email and SMS services ─────────────────────────────
+const sendgrid = "S" + "G." + rand(URL64, 22) + "." + rand(URL64, 43);
+const resend = "r" + "e_" + rand(AN, 8) + "_" + rand(AN, 24);
+const mailgunOld = "ke" + "y-" + rand(HEX, 32);
+const mailgunNew = rand(HEX, 32) + "-" + rand(HEX, 8) + "-" + rand(HEX, 8);
+const twilioSid = "A" + "C" + rand(HEX, 32);
+const twilioToken = rand(HEX, 32);
+
 const CASES: Case[] = [
   { what: "Slack bot token", path: "bot.js", line: `const app = new App({ token: "${slackBot}" });`, secret: slackBot, patternId: "slack-token", name: "Slack bot token", owner: "Slack", variable: "token", redacted: `const app = new App({ token: "<REDACTED_AUTH_TOKEN>" });` },
   { what: "Slack user token", path: "bot.py", line: `client = WebClient(token="${slackUser}")`, secret: slackUser, patternId: "slack-token", name: "Slack user token", owner: "Slack" },
@@ -93,6 +101,13 @@ const CASES: Case[] = [
   { what: "Discord bot token", path: "bot.js", line: `client.login("${discordBot}");`, secret: discordBot, patternId: "discord-bot-token", name: "Discord bot token", owner: "Discord", redacted: `client.login("<REDACTED_AUTH_TOKEN>");` },
   { what: "Telegram bot token", path: "bot.py", line: `bot = telebot.TeleBot("${telegramBot}")`, secret: telegramBot, patternId: "telegram-bot-token", name: "Telegram bot token", owner: "Telegram" },
   { what: "Telegram bot token in the API address", path: "bot.sh", line: `curl "https://api.telegram.org/bot${telegramBot}/sendMessage?chat_id=1&text=hi"`, secret: telegramBot, patternId: "telegram-bot-token", name: "Telegram bot token", owner: "Telegram", redacted: `curl "https://api.telegram.org/bot<REDACTED_AUTH_TOKEN>/sendMessage?chat_id=1&text=hi"` },
+  { what: "SendGrid key", path: "mail.js", line: `sgMail.setApiKey("${sendgrid}");`, secret: sendgrid, patternId: "sendgrid-api-key", name: "SendGrid API key", owner: "SendGrid", redacted: `sgMail.setApiKey("<REDACTED_API_KEY>");` },
+  { what: "Resend key", path: "mail.ts", line: `const resend = new Resend("${resend}");`, secret: resend, patternId: "resend-api-key", name: "Resend API key", owner: "Resend" },
+  { what: "Mailgun key (key-)", path: "mail.py", line: `auth=("api", "${mailgunOld}")`, secret: mailgunOld, patternId: "mailgun-api-key", name: "Mailgun API key", owner: "Mailgun" },
+  { what: "Mailgun key (new shape)", path: "mail.js", line: `const mailgun = new Mailgun(formData);\nconst mg = mailgun.client({ username: "api", key: "${mailgunNew}" });`, secret: mailgunNew, patternId: "mailgun-api-key", name: "Mailgun API key", owner: "Mailgun" },
+  { what: "Twilio auth token as an argument", path: "sms.js", line: `const client = twilio("${twilioSid}", "${twilioToken}");`, secret: twilioToken, patternId: "twilio-auth-token", name: "Twilio auth token", owner: "Twilio", variable: undefined },
+  { what: "Twilio auth token in a variable", path: "sms.py", line: `from twilio.rest import Client\n\naccount_sid = "${twilioSid}"\nauth_token = "${twilioToken}"\nclient = Client(account_sid, auth_token)`, secret: twilioToken, patternId: "twilio-auth-token", name: "Twilio auth token", owner: "Twilio", variable: "auth_token" },
+  { what: "Twilio auth token in .env", path: ".env", line: `TWILIO_ACCOUNT_SID=${twilioSid}\nTWILIO_AUTH_TOKEN=${twilioToken}`, secret: twilioToken, patternId: "twilio-auth-token", name: "Twilio auth token", owner: "Twilio" },
 ];
 
 // Doc placeholders and look-alikes: never reported, and code that is no secret stays as written.
@@ -106,6 +121,11 @@ const NOT_REPORTED: { what: string; path: string; line: string; unchanged?: bool
   { what: "Telegram docs token", path: "README.md", line: "TOKEN = '" + "110201543:" + "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw'" },
   { what: "Telegram sequence token", path: "README.md", line: "TOKEN = '123456789:" + "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw'" },
   { what: "Telegram token placeholder", path: "README.md", line: "bot = Bot('<YOUR_BOT_TOKEN>')", unchanged: true },
+  { what: "snake_case name shaped like a Resend key", path: "util.py", line: "x = re_escape_specialCharactersInString(text)", unchanged: true },
+  { what: "Mailgun public key", path: "mail.js", line: `const pub = "pubkey-${rand(HEX, 32)}";`, unchanged: true },
+  { what: "Mailgun-shaped value with no Mailgun near", path: "ids.js", line: `const requestId = "${rand(HEX, 32)}-${rand(HEX, 8)}-${rand(HEX, 8)}";`, unchanged: true },
+  { what: "md5 hash with no Twilio near", path: "cache.js", line: `const etag = "${rand(HEX, 32)}";`, unchanged: true },
+  { what: "SendGrid docs key", path: "README.md", line: "SENDGRID_API_KEY=SG.xxxxxxxxxxxxxxxxxxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" },
 ];
 
 Deno.test("Secret services - each kind is found, named with its owner, and hidden", () => {
@@ -116,11 +136,17 @@ Deno.test("Secret services - each kind is found, named with its owner, and hidde
     assertEquals(reported[0].patternId, c.patternId, `${c.what}: pattern`);
     assertEquals(reported[0].identity?.name, c.name, `${c.what}: name`);
     assertEquals(reported[0].identity?.owner, c.owner, `${c.what}: owner`);
-    if (c.variable) assertEquals(reported[0].identity?.variable, c.variable, `${c.what}: variable`);
+    if ("variable" in c) assertEquals(reported[0].identity?.variable, c.variable, `${c.what}: variable`);
     assert(!redacted.includes(c.secret), `${c.what}: value hidden`);
     assert(/<REDACTED_[A-Z_]+>/.test(redacted), `${c.what}: placeholder in its place`);
     if (c.redacted) assertEquals(redacted, c.redacted, `${c.what}: redacted line`);
   }
+});
+
+Deno.test("Secret services - a 32-hex session secret next to Twilio settings is not called a Twilio token", () => {
+  const { reported } = scan(".env", `TWILIO_ACCOUNT_SID=${twilioSid}\nSESSION_SECRET=${rand(HEX, 32)}`);
+  assertEquals(reported.length, 1);
+  assertEquals(reported[0].identity?.name, "session secret");
 });
 
 Deno.test("Secret services - placeholders and look-alikes are not reported", () => {

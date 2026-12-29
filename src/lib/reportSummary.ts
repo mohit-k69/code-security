@@ -399,6 +399,9 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bglpat-[A-Za-z0-9_-]{16,}/g,
   /\bxox[a-z](?:\.xox[a-z])?-[A-Za-z0-9-]{10,}/g,
   /\bxapp-\d-[A-Za-z0-9-]{20,}/g,
+  /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g,
+  /\bre_[A-Za-z0-9]{6,12}_[A-Za-z0-9]{16,}/g,
+  /\bkey-[0-9a-f]{32}\b/g,
   /\b\d{6,12}:A[A-Za-z0-9_-]{34}(?![A-Za-z0-9_-])/g,
   /\bAIza[0-9A-Za-z_-]{30,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
@@ -543,6 +546,9 @@ function secretStep(secret: FoundSecret, file: string | null): string {
   const signIn = /jwt|session|nextauth|auth\.js/i.test(secret.name) ? ' (everyone will need to sign in again)' : '';
   if (/^discord bot token/i.test(secret.name)) {
     return `${label}: in the Discord Developer Portal, reset the bot's token; the old one stops working`;
+  }
+  if (/^twilio auth token/i.test(secret.name)) {
+    return `${label}: in the Twilio Console, create a secondary auth token and promote it; the old one stops working`;
   }
   if (/^telegram bot token/i.test(secret.name)) {
     return `${label}: send /revoke to @BotFather in Telegram to get a new token; the old one stops working`;

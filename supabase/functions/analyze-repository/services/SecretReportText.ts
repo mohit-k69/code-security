@@ -12,6 +12,9 @@ const PAID_BY_USE = new Set([
   "Mistral", "Cohere", "DeepSeek", "Perplexity", "ElevenLabs", "xAI", "AWS", "Google Cloud",
 ]);
 
+/** Services that send email for the app: a leaked key sends mail as you. */
+const EMAIL_SERVICES = new Set(["SendGrid", "Resend", "Mailgun", "Postmark", "Brevo"]);
+
 /** Initialisms said with a leading vowel sound: an RSA key, an SSH key, an MFA code. */
 const VOWEL_SOUND_INITIAL = /^[AEFHILMNORSX][A-Z]+\b/;
 
@@ -36,6 +39,12 @@ function riskSentence(s: SecretIdentity): string {
   const name = s.name.toLowerCase();
   if (/service_role|supabase secret key/.test(name)) {
     return "Anyone who has it can read, change or delete everything in your Supabase database, past every access rule.";
+  }
+  if (s.owner && EMAIL_SERVICES.has(s.owner) && s.rotate === "service") {
+    return `Anyone who has it can send email as you through ${s.owner}, such as phishing that looks like it comes from your domain.`;
+  }
+  if (s.owner === "Twilio" && s.rotate === "service") {
+    return "Anyone who has it can send texts and make calls from your Twilio numbers, charged to your account.";
   }
   if (/bot token/.test(name)) {
     return `Anyone who has it can take over your ${s.owner ?? ""} bot: read what people send it and send messages as it.`.replace("your  bot", "your bot");
