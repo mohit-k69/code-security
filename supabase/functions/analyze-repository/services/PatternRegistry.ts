@@ -485,6 +485,25 @@ export class PatternRegistry {
       appliesTo: isEnvFile,
     },
     {
+      id: "config-file-secret",
+      name: "Secret in a Config File",
+      category: "App Secrets",
+      // Unquoted values in YAML (docker-compose included), .properties, .ini, .cfg, .conf and
+      // .cnf files, by the setting's name: `password: …`, `spring.datasource.password=…`,
+      // `  - POSTGRES_PASSWORD=…` (a compose list), `api_key = …`. Quoted values are left to the
+      // rules for code. Not values: templates (${VAR}, {{ }}, %(name)s, <…>), YAML tags (!secret,
+      // !Ref), anchors and aliases (&name, *name), block markers (|, >) and lists ([…]).
+      // The name starts with a letter (a --flag in help text is no setting), and a colon needs a
+      // space after it, as YAML asks (module.api_key.hooks:Name is one plain value).
+      // The first character is checked before the look back, and every part of the name has a
+      // length cap, so a long line costs a fixed amount per character.
+      regex: /(?=[^$<{%!&*|>"'`\[\s])(?<=^[\t ]{0,40}(?:-[\t ]{1,4})?["']?(?:[A-Za-z_][A-Za-z0-9_.-]{0,80})?(?:password|passwd|passphrase|pwd|secret|token|api[_.-]?key|apikey|access[_.-]?key|private[_.-]?key|credentials?)[A-Za-z0-9_.-]{0,80}["']?[\t ]{0,20}(?:=[\t ]{0,20}|:[\t ]{1,20}))[^\s"'`]{6,}/gi,
+      description: "Detects secret values written unquoted in YAML, .properties and .ini-style config files.",
+      examples: ["password: …", "spring.datasource.password=…", "- POSTGRES_PASSWORD=…"],
+      enabled: true,
+      appliesTo: isConfigFile,
+    },
+    {
       id: "npm-auth-token",
       name: "npm Registry Token",
       category: "Authentication Tokens",
@@ -503,6 +522,11 @@ export class PatternRegistry {
   public getEnabledPatterns(): DetectionPattern[] {
     return this.patterns.filter(p => p.enabled);
   }
+}
+
+/** YAML (docker-compose included), .properties and .ini-style settings files. */
+export function isConfigFile(path: string): boolean {
+  return /\.(?:ya?ml|properties|ini|cfg|conf|cnf)$/i.test(path.split("?")[0]);
 }
 
 /** A Discord token's first part: the bot's numeric id, base64-encoded. */

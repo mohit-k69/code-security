@@ -182,7 +182,7 @@ export function nameFromVariable(variable: string | undefined, fallback: string)
   const own = (name: string): SecretIdentity => ({ name, ...(variable ? { variable } : {}), rotate: "own" });
 
   if (/password|passwd|passphrase|pwd|(?:^|_)pass(?:_|$)/i.test(v) || /[a-z]Pass$/.test(v)) {
-    if (/db|database|postgres|pg_|mysql|mongo|redis|sql/i.test(v)) {
+    if (/db|database|datasource|postgres|pg_|mysql|mariadb|mongo|redis|sql/i.test(v)) {
       return { ...withOwner("database password", "database"), rotate: "database" };
     }
     if (/smtp|mail|email|imap/i.test(v)) return withOwner("email password", "password");
@@ -221,6 +221,32 @@ const URL_EMBEDDED = new Set(["slack-webhook-url", "discord-webhook-url", "url-p
 /** Secrets inside an Azure connection string (Name=value;Name=value): named by the setting the string is in. */
 const CONNECTION_STRING = new Set(["azure-storage-key", "azure-shared-access-key"]);
 
+/**
+ * The keys a config line sits under, outermost first: YAML parent keys (lines above with less
+ * indentation and no value of their own, at most 3) or an .ini [section].
+ */
+function configParents(lineText: string, linesBefore: string[]): string[] {
+  const parents: string[] = [];
+  let indent = /^[\t ]*(?:-[\t ]+)?/.exec(lineText)![0].replace(/-[\t ]+$/, "").length;
+  for (let i = linesBefore.length - 1; i >= 0 && parents.length < 3; i--) {
+    const line = linesBefore[i];
+    if (!line.trim() || /^\s*[#;]/.test(line)) continue;
+    const section = /^\s*\[([A-Za-z0-9_. -]{1,40})\]\s*$/.exec(line);
+    if (section) {
+      if (parents.length === 0) parents.push(section[1].trim().replace(/\s+/g, "_"));
+      break;
+    }
+    const lineIndent = /^[\t ]*/.exec(line)![0].length;
+    if (lineIndent >= indent) continue;
+    const parent = /^[\t ]*(?:-[\t ]+)?["']?([A-Za-z0-9_.-]{1,40})["']?[\t ]*:[\t ]*(?:#.*)?$/.exec(line);
+    if (!parent) break;
+    parents.unshift(parent[1]);
+    indent = lineIndent;
+    if (indent === 0) break;
+  }
+  return parents;
+}
+
 /** Where an Azure connection string starts on the line, or -1. */
 function connectionStringStart(lineText: string, startIndex: number): number {
   const before = lineText.slice(0, startIndex);
@@ -256,7 +282,14 @@ export function jwtPayload(token: string): Record<string, unknown> | null {
  * What the match is and whose: from the pattern that matched, the value's own
  * prefix, and the variable it is assigned to.
  */
-export function identifySecret(patternId: string, value: string, lineText: string, startIndex: number): SecretIdentity {
+export function identifySecret(
+  patternId: string,
+  value: string,
+  lineText: string,
+  startIndex: number,
+  /** The lines above, nearest last: a config file's sections and parent keys say whose a value is. */
+  linesBefore: string[] = [],
+): SecretIdentity {
   // A secret inside a web address (a webhook's path, a password before @host): the variable
   // is the one the whole address is assigned to.
   const urlStart = URL_EMBEDDED.has(patternId) ? lineText.lastIndexOf("://", startIndex) : -1;
@@ -454,6 +487,15 @@ export function identifySecret(patternId: string, value: string, lineText: strin
     case "hardcoded-secret":
       if (/^GOCSPX-/.test(value)) return service("Google OAuth client secret", "Google Cloud");
       return fromVar("secret");
+    case "config-file-secret": {
+      const key = /^[\t ]*(?:-[\t ]+)?["']?([A-Za-z0-9_.-]+)["']?[\t ]*[:=]/.exec(lineText)?.[1] ?? variable ?? "";
+      const parents = configParents(lineText, linesBefore);
+      // An environment variable (POSTGRES_PASSWORD) is found by its own name; a nested key by its path.
+      const shown = /^[A-Z][A-Z0-9_]*$/.test(key) ? key : [...parents.slice(-2), key].join(".");
+      const named = nameFromVariable([...parents, key].join("_").replace(/[.-]/g, "_"), "secret");
+      const ending = named.rotate === "service" || named.rotate === "unknown" ? endingOf(value) : undefined;
+      return { ...named, variable: shown, ...(ending ? { ending } : {}) };
+    }
     case "env-file-secret":
     default:
       return fromVar("secret");

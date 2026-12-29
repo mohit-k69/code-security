@@ -112,6 +112,11 @@ const azureBusKey = rand(B64, 43) + "=";
 const azureSig = rand(AN, 30) + "%2B" + rand(AN, 10) + "%3D";
 const azureClientSecret = rand(AN, 3) + "8" + "Q~" + rand(AN + "_~.-", 34).replace(/^[-~._]/, "a");
 
+// ── Group 7: unquoted values in config files ────────────────────
+const configPassword = rand(AN, 10) + "7" + rand(AN, 4);
+const configKey = rand(AN, 32);
+const k8sValue = btoa(rand(AN, 18));
+
 const CASES: Case[] = [
   { what: "Slack bot token", path: "bot.js", line: `const app = new App({ token: "${slackBot}" });`, secret: slackBot, patternId: "slack-token", name: "Slack bot token", owner: "Slack", variable: "token", redacted: `const app = new App({ token: "<REDACTED_AUTH_TOKEN>" });` },
   { what: "Slack user token", path: "bot.py", line: `client = WebClient(token="${slackUser}")`, secret: slackUser, patternId: "slack-token", name: "Slack user token", owner: "Slack" },
@@ -150,6 +155,15 @@ const CASES: Case[] = [
   { what: "Azure SAS link", path: "upload.js", line: `const url = "https://shopfiles.blob.core.windows.net/photos?sv=2022-11-02&ss=b&srt=co&sp=rwdlac&se=2027-01-01T00:00:00Z&sig=${azureSig}";`, secret: azureSig, patternId: "azure-sas-signature", name: "Azure SAS token", owner: "Azure", variable: "url" },
   { what: "Azure storage connection string in .env", path: ".env", line: `AZURE_STORAGE_CONNECTION_STRING=DefaultEndpointsProtocol=https;AccountName=shopfiles;AccountKey=${azureStorageKey};EndpointSuffix=core.windows.net`, secret: azureStorageKey, patternId: "azure-storage-key", name: "Azure storage account key", owner: "Azure", variable: "AZURE_STORAGE_CONNECTION_STRING" },
   { what: "Azure app client secret", path: "auth.ts", line: `const clientSecret = "${azureClientSecret}";`, secret: azureClientSecret, patternId: "azure-client-secret", name: "Azure app client secret", owner: "Azure", variable: "clientSecret" },
+  { what: "docker-compose environment list", path: "docker-compose.yml", line: `services:\n  db:\n    image: postgres:16\n    environment:\n      - POSTGRES_PASSWORD=${configPassword}`, secret: configPassword, patternId: "config-file-secret", name: "database password", variable: "POSTGRES_PASSWORD" },
+  { what: "docker-compose environment map", path: "compose.yaml", line: `services:\n  mysql:\n    environment:\n      MYSQL_ROOT_PASSWORD: ${configPassword}`, secret: configPassword, patternId: "config-file-secret", name: "database password", variable: "MYSQL_ROOT_PASSWORD" },
+  { what: "Spring .properties", path: "src/main/resources/application.properties", line: `spring.datasource.url=jdbc:postgresql://db:5432/shop\nspring.datasource.password=${configPassword}`, secret: configPassword, patternId: "config-file-secret", name: "database password", variable: "spring.datasource.password", redacted: "spring.datasource.url=jdbc:postgresql://db:5432/shop\nspring.datasource.password=<REDACTED_SECRET>" },
+  { what: "Spring YAML, nested", path: "src/main/resources/application.yml", line: `spring:\n  datasource:\n    username: shop\n    password: ${configPassword}`, secret: configPassword, patternId: "config-file-secret", name: "database password", variable: "spring.datasource.password" },
+  { what: ".ini section", path: "config.ini", line: `[database]\nhost = db.internal\npassword = ${configPassword}`, secret: configPassword, patternId: "config-file-secret", name: "database password", variable: "database.password" },
+  { what: "mail password under its section", path: "config/settings.yaml", line: `mail:\n  smtp:\n    host: smtp.mycompany.com\n    password: ${configPassword}   # prod`, secret: configPassword, patternId: "config-file-secret", name: "email password", variable: "mail.smtp.password" },
+  { what: "API key under a service's name", path: "config.yml", line: `stripe:\n  api_key: ${configKey}`, secret: configKey, patternId: "config-file-secret", name: "Stripe API key", owner: "Stripe", variable: "stripe.api_key" },
+  { what: "OpenSSL literal password", path: "openssl.cnf", line: `secret = pass:${configPassword}`, secret: "pass:" + configPassword, patternId: "config-file-secret", name: "secret", variable: "secret" },
+  { what: "Kubernetes Secret data", path: "k8s/secret.yaml", line: `kind: Secret\ndata:\n  password: ${k8sValue}`, secret: k8sValue, patternId: "config-file-secret", name: "password", variable: "data.password" },
 ];
 
 // Doc placeholders and look-alikes: never reported, and code that is no secret stays as written.
@@ -188,6 +202,27 @@ const NOT_REPORTED: { what: string; path: string; line: string; unchanged?: bool
   { what: "Azure storage emulator's published key", path: "local.settings.json", line: '"AzureWebJobsStorage": "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/' + 'K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1"' },
   { what: "lockfile hash next to an Azure package", path: "package-lock.json", line: `    "node_modules/@azure/storage-blob": {\n      "version": "12.17.0",\n      "integrity": "sha512-${rand(B64, 86)}==",`, unchanged: true },
   { what: "88-character value in a variable not named like a key", path: "fixtures.js", line: `// Azure upload test\nconst payload = "${rand(B64, 86)}==";`, unchanged: true },
+  // Group 7
+  { what: "config value from a setting", path: "application.yml", line: "  password: ${DB_PASSWORD}", unchanged: true },
+  { what: "GitHub Actions secret", path: ".github/workflows/deploy.yml", line: "          token: ${{ secrets.GITHUB_TOKEN }}", unchanged: true },
+  { what: "Home Assistant !secret", path: "configuration.yaml", line: "  password: !secret mqtt_password", unchanged: true },
+  { what: "Kubernetes secretName", path: "k8s/ingress.yaml", line: "    - secretName: shop-tls-cert", unchanged: true },
+  { what: "token lifetime", path: "config.yml", line: "  access_token_lifetime: 3600", unchanged: true },
+  { what: "token lifetime with a unit", path: "config.yml", line: "  refresh_token_ttl: 86400s", unchanged: true },
+  { what: "Jasypt encrypted value", path: "application.properties", line: "spring.datasource.password=ENC(G6N718UuyPE5bHyWKyuLQSm02auQPUtm)", unchanged: true },
+  { what: "token address", path: "config.yml", line: "  tokenUrl: https://auth.mycompany.com/oauth/token", unchanged: true },
+  { what: "default database password", path: "docker-compose.yml", line: "      - POSTGRES_PASSWORD=postgres", unchanged: true },
+  { what: "translation of the word password", path: "locales/de.yml", line: "  password: Passwort", unchanged: true },
+  { what: "placeholder password", path: "config.yml", line: "  password: <your-password>", unchanged: true },
+  { what: "YAML anchor", path: "config.yml", line: "  api_key: &default_key", unchanged: true },
+  { what: "OpenSSL sample password", path: "openssl.cnf", line: "secret = pass:insta # can be used for both client and server side", unchanged: true },
+  { what: "OpenSSL password kept in a setting", path: "openssl.cnf", line: "secret = env:CA_PASSPHRASE", unchanged: true },
+  { what: "help text with a command-line flag", path: "surface/create.yaml", line: "      --authorizer-token-secret-version=projects/myproj/secrets/api-pat/versions/1 \\", unchanged: true },
+  { what: "module path with a colon and no space", path: "surface/create.yaml", line: "- googlecloudsdk.command_lib.api_key.hooks:ConstructServiceAccountName", unchanged: true },
+  { what: "table format", path: "surface/list.yaml", line: "      token:label=TOKEN,", unchanged: true },
+  { what: "where a secret is kept", path: "config.yaml", line: "  secret: projects/my-app/secrets/api-key/versions/3", unchanged: true },
+  { what: "made-up config password", path: "config.yml", line: "  password: changeme123" },
+  { what: "unquoted name in code is a variable", path: "app.js", line: "const opts = { password: userPasswordFromForm1 };", unchanged: true },
   { what: "sig= in a link that is not Azure's", path: "share.js", line: `const link = "https://cdn.example.org/file?expires=1700000000&sig=${rand(AN, 44)}";`, unchanged: true },
 ];
 

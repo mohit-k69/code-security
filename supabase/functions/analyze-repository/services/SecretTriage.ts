@@ -48,7 +48,7 @@ const DEFAULT_PASSWORDS = new Set([
 const TOKEN_PATTERNS = new Set(["env-bearer-token", "generic-api-key", "npm-auth-token"]);
 
 /** Patterns that match a value by the name it is assigned to. */
-const NAMED_PATTERNS = new Set(["hardcoded-password", "hardcoded-secret"]);
+const NAMED_PATTERNS = new Set(["hardcoded-password", "hardcoded-secret", "config-file-secret"]);
 
 /**
  * Names that hold a setting about a secret, not the secret: secretName, passwordRegex,
@@ -154,6 +154,21 @@ export function notASecret(input: TriageInput): string | null {
   if (/^arn:/i.test(matchedValue)) return "a resource name";
   if (/^\^|\(\?[=!:<]|\\[dwsb]|\[[^\]]*-[^\]]*\]|\{\d+,?\d*\}/.test(matchedValue)) return "a pattern";
   if (looksLikeWords(matchedValue)) return "words";
+  if (patternId === "config-file-secret") {
+    // A config file's other settings about secrets: lifetimes, sizes, encrypted values.
+    if (/^\d+(?:\.\d+)?(?:ms|[smhdwy])?,?$/i.test(matchedValue)) return "a number or duration";
+    if (/^ENC[([]/.test(matchedValue)) return "an encrypted value";
+    if (/^\d+(?:\.\d+){1,3}(?:[-+.][\w.]+)?$/.test(matchedValue)) return "a version";
+    // projects/my-app/secrets/api-pat/versions/1: where a secret is kept, not the secret.
+    if (/^[a-z0-9_.-]+(?:\/[a-z0-9_.-]+){2,}\/?$/.test(matchedValue)) return "a resource path";
+    // label=TOKEN, or name(arg): a format or markup, with no digit a key would carry.
+    if (/[=(),]/.test(matchedValue) && !/\d/.test(matchedValue)) return "a format or markup";
+    // OpenSSL-style sources: env:VAR and file:path say where the secret is; pass:<word> is a sample.
+    if (/^(?:env|file|fd):/i.test(matchedValue)) return "a reference to where it is kept";
+    if (/^pass:/i.test(matchedValue) && looksLikeWords(matchedValue.slice(5))) return "words";
+    // ConstructServiceAccountName: a name in CamelCase words.
+    if (/^(?:[A-Z][a-z]+){3,}$/.test(matchedValue)) return "words";
+  }
   return null;
 }
 

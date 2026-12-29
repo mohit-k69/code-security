@@ -123,7 +123,7 @@ export class SensitiveDataDetector implements SecretScanner {
               startColumn: match.index + 1, // 1-indexed
               endColumn: match.index + match[0].length, // 1-indexed
               ...(notReported ? { notReported } : {}),
-              identity: identifySecret(pattern.id, match[0], lineText, match.index),
+              identity: identifySecret(pattern.id, match[0], lineText, match.index, lines.slice(Math.max(0, lineIndex - 40), lineIndex)),
             });
           }
         }
