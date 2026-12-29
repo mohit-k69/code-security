@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
+import { keepSignInError, signInErrorFromAddress } from '../lib/signInReturnError';
 
 export interface User {
   id: string;
@@ -392,6 +393,7 @@ export function useAuth() {
 
     if (oauthError) {
       isOAuthCallbackPendingRef.current = false;
+      const returnedError = signInErrorFromAddress();
       cleanOAuthCallbackUrl();
 
       let decodedError = oauthError;
@@ -403,6 +405,12 @@ export function useAuth() {
 
       const isAccessDenied = decodedError.toLowerCase().includes('denied') || decodedError.toLowerCase().includes('access_denied');
       const flowProv = resolveFlowProvider();
+
+      // No repo connection in progress: this came back from a sign-in. The sign-in screen isn't
+      // open yet (the app is still loading), so keep the error for it to show when it opens.
+      if (!flowProv && returnedError) {
+        keepSignInError(returnedError);
+      }
       const providerLabel = flowProv === 'gitlab' ? 'GitLab'
         : flowProv === 'bitbucket' ? 'Bitbucket'
         : flowProv === 'github' ? 'GitHub'

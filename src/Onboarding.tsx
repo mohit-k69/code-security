@@ -14,6 +14,7 @@ import {
 
 import { CodeVibeIcon } from './components/common/CodeVibeLogo';
 import { INTRO_CSS_TIMING, playSignInIntro, type SignInIntro } from './lib/signInIntro';
+import { clearSignInError, pendingSignInError, signInErrorMessage } from './lib/signInReturnError';
 import { type User } from './hooks/useAuth';
 
 interface OnboardingProps {
@@ -22,20 +23,16 @@ interface OnboardingProps {
   initialEmail?: string;
 }
 
-/** A sign-in error the OAuth provider sent back in the address, worded for people ('' if none). */
-function readOAuthError(): string {
-  const searchParams = new URLSearchParams(window.location.search);
-  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-  const oauthError = searchParams.get('error_description') || hashParams.get('error_description') || searchParams.get('error') || hashParams.get('error');
-  if (!oauthError) return '';
-  const isAccessDenied = oauthError.toLowerCase().includes('denied') || oauthError.toLowerCase().includes('access_denied');
-  return isAccessDenied ? 'Sign-in was cancelled.' : `Authentication error: ${oauthError}`;
+/** A sign-in error the provider sent back (e.g. the person cancelled), worded for people ('' if none). */
+function readSignInError(): string {
+  const error = pendingSignInError();
+  return error ? signInErrorMessage(error) : '';
 }
 
 export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingProps) {
   // Read before the first paint: someone coming back from a failed sign-in sees the message at
   // once, without the screen's opening.
-  const [loadError] = useState(readOAuthError);
+  const [loadError] = useState(readSignInError);
 
   // Form state
   const [email, setEmail] = useState(initialEmail);
@@ -60,6 +57,7 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
     trackPageView('/onboarding', 'Cody - Welcome');
 
     if (loadError) {
+      clearSignInError();
       window.history.replaceState({}, document.title, window.location.pathname);
     }
 
