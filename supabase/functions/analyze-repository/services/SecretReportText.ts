@@ -52,6 +52,13 @@ function riskSentence(s: SecretIdentity): string {
   if (s.owner === "Twilio" && s.rotate === "service") {
     return "Anyone who has it can send texts and make calls from your Twilio numbers, charged to your account.";
   }
+  if (s.owner === "Azure" && s.rotate === "service") {
+    if (/storage account key/.test(name)) return "Anyone who has it can read, change and delete everything in your Azure storage account.";
+    if (/sas token/.test(name)) return "Anyone who has the whole link can use your Azure storage as it allows, until it expires.";
+    if (/iot hub/.test(name)) return "Anyone who has it can control your Azure IoT Hub and the devices on it.";
+    if (/service bus|event hubs|shared access/.test(name)) return "Anyone who has it can read and send messages on your Azure queues and event streams.";
+    if (/client secret/.test(name)) return "Anyone who has it can sign in to Azure as your app and do whatever the app is allowed to.";
+  }
   if (/bot token/.test(name)) {
     return `Anyone who has it can take over your ${s.owner ?? ""} bot: read what people send it and send messages as it.`.replace("your  bot", "your bot");
   }

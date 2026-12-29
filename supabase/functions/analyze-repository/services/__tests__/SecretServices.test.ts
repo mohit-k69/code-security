@@ -25,6 +25,7 @@ function rand(alphabet: string, n: number): string {
 }
 const AN = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
 const UP = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const HEX = "0123456789abcdef";
 const DIGITS = "0123456789";
 const URL64 = AN + "-_";
@@ -105,6 +106,12 @@ const smtpPassword = rand(URL64, 30);
 const ftpPassword = rand(AN, 12) + "!";
 const proxyPassword = rand(AN, 16);
 
+// ── Group 6: Azure ──────────────────────────────────────────────
+const azureStorageKey = rand(B64, 86) + "==";
+const azureBusKey = rand(B64, 43) + "=";
+const azureSig = rand(AN, 30) + "%2B" + rand(AN, 10) + "%3D";
+const azureClientSecret = rand(AN, 3) + "8" + "Q~" + rand(AN + "_~.-", 34).replace(/^[-~._]/, "a");
+
 const CASES: Case[] = [
   { what: "Slack bot token", path: "bot.js", line: `const app = new App({ token: "${slackBot}" });`, secret: slackBot, patternId: "slack-token", name: "Slack bot token", owner: "Slack", variable: "token", redacted: `const app = new App({ token: "<REDACTED_AUTH_TOKEN>" });` },
   { what: "Slack user token", path: "bot.py", line: `client = WebClient(token="${slackUser}")`, secret: slackUser, patternId: "slack-token", name: "Slack user token", owner: "Slack" },
@@ -136,6 +143,13 @@ const CASES: Case[] = [
   { what: "password in an FTP address", path: "deploy.py", line: `ftp = urlopen("ftp://admin:${ftpPassword}@files.mycompany.com/backup")`, secret: ftpPassword, patternId: "url-password", name: "FTP password", redacted: `ftp = urlopen("ftp://admin:<REDACTED_PASSWORD>@files.mycompany.com/backup")` },
   { what: "word-and-number password that does not count", path: "app.py", line: 'MQ = "https://svc:winter2931@mq.mycompany.com"', secret: "winter2931", patternId: "url-password", name: "password in a web address" },
   { what: "password in a proxy address", path: "client.py", line: `PROXY = "http://bob:${proxyPassword}@proxy.corp.net:3128"`, secret: proxyPassword, patternId: "url-password", name: "password in a web address", variable: "PROXY" },
+  { what: "Azure storage connection string", path: "appsettings.json", line: `"Storage": "DefaultEndpointsProtocol=https;AccountName=shopfiles;AccountKey=${azureStorageKey};EndpointSuffix=core.windows.net"`, secret: azureStorageKey, patternId: "azure-storage-key", name: "Azure storage account key", owner: "Azure", variable: "Storage", redacted: `"Storage": "DefaultEndpointsProtocol=https;AccountName=shopfiles;AccountKey=<REDACTED_CLOUD_CREDENTIAL>;EndpointSuffix=core.windows.net"` },
+  { what: "Azure storage key on its own", path: ".env", line: `AZURE_STORAGE_ACCOUNT=shopfiles\nAZURE_STORAGE_KEY=${azureStorageKey}`, secret: azureStorageKey, patternId: "azure-storage-key", name: "Azure storage account key", owner: "Azure", variable: "AZURE_STORAGE_KEY" },
+  { what: "Azure Service Bus connection string", path: "worker.cs", line: `var conn = "Endpoint=sb://shop-bus.servicebus.windows.net/;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=${azureBusKey}";`, secret: azureBusKey, patternId: "azure-shared-access-key", name: "Azure Service Bus key", owner: "Azure", variable: "conn" },
+  { what: "Azure IoT Hub connection string", path: "device.py", line: `CONN = "HostName=shop-hub.azure-devices.net;DeviceId=door1;SharedAccessKey=${azureBusKey}"`, secret: azureBusKey, patternId: "azure-shared-access-key", name: "Azure IoT Hub key", owner: "Azure" },
+  { what: "Azure SAS link", path: "upload.js", line: `const url = "https://shopfiles.blob.core.windows.net/photos?sv=2022-11-02&ss=b&srt=co&sp=rwdlac&se=2027-01-01T00:00:00Z&sig=${azureSig}";`, secret: azureSig, patternId: "azure-sas-signature", name: "Azure SAS token", owner: "Azure", variable: "url" },
+  { what: "Azure storage connection string in .env", path: ".env", line: `AZURE_STORAGE_CONNECTION_STRING=DefaultEndpointsProtocol=https;AccountName=shopfiles;AccountKey=${azureStorageKey};EndpointSuffix=core.windows.net`, secret: azureStorageKey, patternId: "azure-storage-key", name: "Azure storage account key", owner: "Azure", variable: "AZURE_STORAGE_CONNECTION_STRING" },
+  { what: "Azure app client secret", path: "auth.ts", line: `const clientSecret = "${azureClientSecret}";`, secret: azureClientSecret, patternId: "azure-client-secret", name: "Azure app client secret", owner: "Azure", variable: "clientSecret" },
 ];
 
 // Doc placeholders and look-alikes: never reported, and code that is no secret stays as written.
@@ -154,6 +168,27 @@ const NOT_REPORTED: { what: string; path: string; line: string; unchanged?: bool
   { what: "Mailgun-shaped value with no Mailgun near", path: "ids.js", line: `const requestId = "${rand(HEX, 32)}-${rand(HEX, 8)}-${rand(HEX, 8)}";`, unchanged: true },
   { what: "md5 hash with no Twilio near", path: "cache.js", line: `const etag = "${rand(HEX, 32)}";`, unchanged: true },
   { what: "SendGrid docs key", path: "README.md", line: "SENDGRID_API_KEY=SG.xxxxxxxxxxxxxxxxxxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" },
+  // Group 4
+  { what: "GitLab token placeholder", path: "README.md", line: "export GITLAB_TOKEN=glpat-xxxxxxxxxxxxxxxxxxxx" },
+  { what: "npm token placeholder", path: "README.md", line: "NPM_TOKEN=npm_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX" },
+  { what: "npm package name", path: "package.json", line: '"dependencies": { "npm_config_userconfig_resolver": "1.0.0" }', unchanged: true },
+  { what: "DigitalOcean docs token", path: "README.md", line: "DIGITALOCEAN_TOKEN=do" + "p_v1_" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" },
+  // Group 5
+  { what: "docs address with a made-up password", path: "README.md", line: "git clone https://user:password@example.com/repo.git" },
+  { what: "address built from settings", path: "ci.sh", line: "git push https://${GIT_USER}:${GIT_TOKEN}@github.com/me/app.git", unchanged: true },
+  { what: "address with a shell variable", path: ".gitlab-ci.yml", line: "  - git clone https://oauth2:$CI_JOB_TOKEN@gitlab.com/me/app.git", unchanged: true },
+  { what: "address with a placeholder", path: "README.md", line: "https://<user>:<token>@github.com/me/app.git", unchanged: true },
+  { what: "token named only by a placeholder word", path: "README.md", line: "https://x-access-token:TOKEN@github.com/me/app.git" },
+  { what: "address on this computer", path: "test.js", line: `fetch("http://admin:${rand(AN, 12)}@localhost:8080/api")` },
+  { what: "port and path with an @ later on", path: "vite.config.js", line: 'const url = "http://localhost:3000/@vite/client";', unchanged: true },
+  { what: "ssh address with a user only", path: "deploy.sh", line: "git clone ssh://git@github.com:22/me/app.git", unchanged: true },
+  { what: "docs key made of a word and counting digits", path: "README.md", line: 'DOTENV_KEY="dotenv://:key_1234@dotenvx.com/vault/.env.vault?environment=prod"' },
+  { what: "docs key counting past 9", path: "README.md", line: 'DOTENV_KEY="dotenv://:key_7890@dotenvx.com/vault/.env.vault"' },
+  // Group 6
+  { what: "Azure storage emulator's published key", path: "local.settings.json", line: '"AzureWebJobsStorage": "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/' + 'K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1"' },
+  { what: "lockfile hash next to an Azure package", path: "package-lock.json", line: `    "node_modules/@azure/storage-blob": {\n      "version": "12.17.0",\n      "integrity": "sha512-${rand(B64, 86)}==",`, unchanged: true },
+  { what: "88-character value in a variable not named like a key", path: "fixtures.js", line: `// Azure upload test\nconst payload = "${rand(B64, 86)}==";`, unchanged: true },
+  { what: "sig= in a link that is not Azure's", path: "share.js", line: `const link = "https://cdn.example.org/file?expires=1700000000&sig=${rand(AN, 44)}";`, unchanged: true },
 ];
 
 Deno.test("Secret services - each kind is found, named with its owner, and hidden", () => {

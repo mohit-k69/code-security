@@ -299,6 +299,59 @@ export class PatternRegistry {
       enabled: true,
     },
     {
+      id: "azure-storage-key",
+      name: "Azure Storage Account Key",
+      category: "Cloud Credentials",
+      // 64 bytes in base64: 86 characters and "==". In a connection string (AccountKey=...), or
+      // in a variable named like a key near the word Azure or storage (AZURE_STORAGE_KEY=...).
+      // sha512- hashes in lockfiles have the same shape and sit next to @azure/... packages.
+      regex: /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{86}==(?![A-Za-z0-9+/=])/g,
+      accept: (_value, { lineText, startIndex, nearbyText }) => {
+        const before = lineText.slice(Math.max(0, startIndex - 11), startIndex);
+        if (/AccountKey=$/i.test(before)) return true;
+        if (/sha\d{3}-$/i.test(before)) return false;
+        const variable = variableBefore(lineText, startIndex) ?? "";
+        return /key|secret|credential/i.test(variable) && /azure|storage|accountkey/i.test(variable + "\n" + nearbyText);
+      },
+      description: "Detects Azure storage account keys.",
+      examples: ["AccountKey=<86 chars>=="],
+      enabled: true,
+    },
+    {
+      id: "azure-shared-access-key",
+      name: "Azure Shared Access Key",
+      category: "Cloud Credentials",
+      // Service Bus, Event Hubs and IoT Hub connection strings: SharedAccessKey=<32 bytes in base64>.
+      regex: /(?<=SharedAccessKey=)[A-Za-z0-9+/]{42,43}=/g,
+      description: "Detects Azure Service Bus, Event Hubs and IoT Hub shared access keys.",
+      examples: ["SharedAccessKey=<43 chars>="],
+      enabled: true,
+    },
+    {
+      id: "azure-sas-signature",
+      name: "Azure SAS Token",
+      category: "Cloud Credentials",
+      // The signature of a shared access signature link (...?sv=2022-11-02&...&sig=<signature>):
+      // only near Azure's own parts of it (sv=<date>, core.windows.net, SharedAccessSignature).
+      regex: /(?<=[?&;]sig=)[A-Za-z0-9%+/=]{40,120}/g,
+      accept: (_value, { lineText, nearbyText }) =>
+        /[?&;]sv=\d{4}-\d{2}-\d{2}|\.core\.windows\.net|SharedAccessSignature/i.test(lineText) ||
+        /\.core\.windows\.net|SharedAccessSignature/i.test(nearbyText),
+      description: "Detects Azure shared access signature (SAS) tokens.",
+      examples: ["?sv=2022-11-02&ss=b&sig=<signature>"],
+      enabled: true,
+    },
+    {
+      id: "azure-client-secret",
+      name: "Azure App Client Secret",
+      category: "Cloud Credentials",
+      // Microsoft Entra (Azure AD) app secrets: three characters, a digit, "Q~", then 31-34 more.
+      regex: /(?<![A-Za-z0-9_~.-])[A-Za-z0-9_~.-]{3}\dQ~[A-Za-z0-9_~.-]{31,34}(?![A-Za-z0-9_~.-])/g,
+      description: "Detects Microsoft Entra (Azure AD) application client secrets.",
+      examples: ["abc8Q~<34 chars>"],
+      enabled: true,
+    },
+    {
       id: "github-token",
       name: "GitHub Token",
       category: "Authentication Tokens",

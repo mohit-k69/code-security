@@ -141,7 +141,8 @@ const DB_ENGINES: [RegExp, string, string][] = [
 
 /** Last 4 characters, to tell keys apart; only for long random values. */
 function endingOf(value: string): string | undefined {
-  const v = value.replace(/[="'\s]+$/, "");
+  // A link's %-encoded padding (%3D is "=") is no part of the key to recognise it by.
+  const v = value.replace(/(?:%3D)+$/i, "").replace(/[="'\s]+$/, "");
   return v.length >= 24 ? v.slice(-4) : undefined;
 }
 
@@ -215,7 +216,18 @@ export function nameFromVariable(variable: string | undefined, fallback: string)
 }
 
 /** Patterns that match a part of a web address rather than the whole of it. */
-const URL_EMBEDDED = new Set(["slack-webhook-url", "discord-webhook-url", "url-password"]);
+const URL_EMBEDDED = new Set(["slack-webhook-url", "discord-webhook-url", "url-password", "azure-sas-signature"]);
+
+/** Secrets inside an Azure connection string (Name=value;Name=value): named by the setting the string is in. */
+const CONNECTION_STRING = new Set(["azure-storage-key", "azure-shared-access-key"]);
+
+/** Where an Azure connection string starts on the line, or -1. */
+function connectionStringStart(lineText: string, startIndex: number): number {
+  const before = lineText.slice(0, startIndex);
+  const opening = Math.max(before.lastIndexOf('"'), before.lastIndexOf("'"), before.lastIndexOf("`"), before.search(/\S+$/) - 1);
+  const first = /(?:DefaultEndpointsProtocol|Endpoint|HostName|BlobEndpoint|AccountName|SharedAccessKeyName)=/i.exec(before.slice(opening + 1));
+  return first ? opening + 1 + first.index : -1;
+}
 
 const PRIVATE_KEY_TYPES: Record<string, string> = {
   RSA: "RSA private key",
@@ -248,7 +260,8 @@ export function identifySecret(patternId: string, value: string, lineText: strin
   // A secret inside a web address (a webhook's path, a password before @host): the variable
   // is the one the whole address is assigned to.
   const urlStart = URL_EMBEDDED.has(patternId) ? lineText.lastIndexOf("://", startIndex) : -1;
-  const addressStart = urlStart > 0 ? lineText.slice(0, urlStart).search(/[a-z][a-z0-9+.-]*$/i) : -1;
+  const addressStart = urlStart > 0 ? lineText.slice(0, urlStart).search(/[a-z][a-z0-9+.-]*$/i)
+    : CONNECTION_STRING.has(patternId) ? connectionStringStart(lineText, startIndex) : -1;
   const variable = variableBefore(lineText, addressStart >= 0 ? addressStart : startIndex);
   const v = variable ? { variable } : {};
   const fromVar = (fallback: string) => nameFromVariable(variable, fallback);
@@ -349,6 +362,23 @@ export function identifySecret(patternId: string, value: string, lineText: strin
         "Shopify",
       );
     }
+    case "azure-storage-key": {
+      const account = /AccountName=([a-z0-9]{3,24})/i.exec(lineText)?.[1];
+      return { ...service("Azure storage account key", "Azure"), ...(account ? { detail: `account ${account}` } : {}) };
+    }
+    case "azure-shared-access-key": {
+      const namespace = /sb:\/\/([a-z0-9-]+)\.servicebus\.windows\.net/i.exec(lineText)?.[1];
+      const iotHub = /HostName=([a-z0-9-]+)\.azure-devices\.net/i.exec(lineText)?.[1];
+      const name = iotHub ? "Azure IoT Hub key" : /EntityPath=|eventhub/i.test(lineText) ? "Azure Event Hubs key" : namespace ? "Azure Service Bus key" : "Azure shared access key";
+      const where = iotHub ? `hub ${iotHub}` : namespace ? `namespace ${namespace}` : undefined;
+      return { ...service(name, "Azure"), ...(where ? { detail: where } : {}) };
+    }
+    case "azure-sas-signature": {
+      const account = /https?:\/\/([a-z0-9]{3,24})\.(?:blob|file|queue|table|dfs)\.core\.windows\.net/i.exec(lineText)?.[1];
+      return { ...service("Azure SAS token", "Azure"), ...(account ? { detail: `account ${account}` } : {}) };
+    }
+    case "azure-client-secret":
+      return service("Azure app client secret", "Azure");
     case "github-token": {
       const kind = value.startsWith("github_pat_") ? "GitHub fine-grained personal access token"
         : value.startsWith("gho_") ? "GitHub OAuth access token"

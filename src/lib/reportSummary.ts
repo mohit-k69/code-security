@@ -403,6 +403,7 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bshp(?:at|ca|pa|ss)_[a-fA-F0-9]{24,}/g,
   /\bxox[a-z](?:\.xox[a-z])?-[A-Za-z0-9-]{10,}/g,
   /\bxapp-\d-[A-Za-z0-9-]{20,}/g,
+  /(?<![A-Za-z0-9_~.-])[A-Za-z0-9_~.-]{3}\dQ~[A-Za-z0-9_~.-]{31,34}/g,
   /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g,
   /\bre_[A-Za-z0-9]{6,12}_[A-Za-z0-9]{16,}/g,
   /\bkey-[0-9a-f]{32}\b/g,
@@ -427,6 +428,9 @@ export function maskSecrets(text: string): string {
   // The secret part of a webhook address, keeping the service's own part readable.
   out = out.replace(/(hooks\.slack\.com\/(?:services|workflows|triggers)\/)(?!<REDACTED)[A-Za-z0-9/]{16,}/g, '$1••••••••');
   out = out.replace(/(discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/)(?!<REDACTED)[A-Za-z0-9_/-]{40,}/g, '$1••••••••');
+  // Azure keys inside connection strings and links, keeping the names around them readable.
+  out = out.replace(/((?:AccountKey|SharedAccessKey)=)(?!<REDACTED)[A-Za-z0-9+/]{30,}={0,2}/g, '$1••••••••');
+  out = out.replace(/([?&;]sig=)(?!<REDACTED)[A-Za-z0-9%+/=]{30,}/g, '$1••••••••');
   // A password inside a connection string: postgres://user:password@host.
   out = out.replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^:\s/@"'`<]*:)(?!<REDACTED)([^@\s"'`<]{3,})(@)/gi, '$1••••••••$3');
   return out;
@@ -553,6 +557,18 @@ function secretStep(secret: FoundSecret, file: string | null): string {
   }
   if (/^twilio auth token/i.test(secret.name)) {
     return `${label}: in the Twilio Console, create a secondary auth token and promote it; the old one stops working`;
+  }
+  if (/^azure storage account key/i.test(secret.name)) {
+    return `${label}: in the Azure portal, open the storage account's Access keys and rotate this key; the old one stops working`;
+  }
+  if (/^azure sas token/i.test(secret.name)) {
+    return `${label}: to stop the old link, rotate the storage account key it was signed with, then make a new link that expires soon`;
+  }
+  if (/^azure (?:service bus|event hubs|iot hub|shared access) key/i.test(secret.name)) {
+    return `${label}: in the Azure portal, regenerate this shared access policy's key; the old one stops working`;
+  }
+  if (/^azure app client secret/i.test(secret.name)) {
+    return `${label}: in the Azure portal (App registrations, Certificates & secrets), add a new client secret, then delete this one`;
   }
   if (/^telegram bot token/i.test(secret.name)) {
     return `${label}: send /revoke to @BotFather in Telegram to get a new token; the old one stops working`;

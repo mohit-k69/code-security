@@ -20,6 +20,8 @@ const MARKERS = [
 const PUBLISHED_EXAMPLE_KEYS = new Set([
   "sk_test_4eC39HqLyjWDarjtT1zdp7dc", // Stripe's documentation test key
   "110201543:" + "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw", // Telegram's Bot API docs (in two parts, so it is no key-shaped literal)
+  // The Azure Storage emulator's fixed key (Azurite, account devstoreaccount1), published by Microsoft.
+  "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/" + "K1SZFPTOtr/KBHBeksoGMGw==",
 ]);
 
 /** Templating and elision: the real value is somewhere else, or was cut short. */

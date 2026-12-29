@@ -122,6 +122,15 @@ test('the second guard masks new key shapes and connection-string passwords', ()
   for (const key of ['np' + 'm_Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4', 'do' + 'p_v1_' + '3f9a0c8e1b7d4a6f'.repeat(4), 'sh' + 'pat_' + '3f9a0c8e1b7d4a6f'.repeat(2), 'gl' + 'rt-Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0']) {
     assert(!maskSecrets(`t("${key}")`).includes(key), key.slice(0, 4));
   }
+  {
+    const key = 'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5Ab6Cd7Ef8Gh9Ij0Kl1Mn2Op3Qr4St5Uv6Wx7Yz8Ab9Cd0Ef1G+h2/==';
+    const masked = maskSecrets(`AccountName=shop;AccountKey=${key};EndpointSuffix=core.windows.net`);
+    assert(!masked.includes(key) && masked.includes('AccountName=shop'), 'Azure AccountKey');
+    const sig = 'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx%2B4Yz%3D';
+    assert(!maskSecrets(`https://shop.blob.core.windows.net/x?sv=2022-11-02&sig=${sig}`).includes(sig), 'Azure SAS');
+    const clientSecret = 'Ab3' + '8Q~' + 'Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz';
+    assert(!maskSecrets(`secret: "${clientSecret}"`).includes(clientSecret), 'Azure client secret');
+  }
   const tgToken = '6012839471:A' + 'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3W';
   assert(!maskSecrets(`Bot("${tgToken}")`).includes(tgToken), 'Telegram token masked');
   equal(maskSecrets('https://hooks.slack.com/services/' + 'T0A1B2C3D/B0A1B2C3D4E/Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0'), 'https://hooks.slack.com/services/••••••••', 'Slack webhook masked, host kept');
