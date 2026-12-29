@@ -128,6 +128,10 @@ export function fakeSecretReason(input: TriageInput): string | null {
     if (LOCAL_OR_DOC_HOST.test(host)) return "local or example address";
     if (/^[A-Z][A-Z0-9_]*$/.test(matchedValue)) return "a placeholder name (TOKEN, PASSWORD)";
     if (isWordAndCount(matchedValue)) return "a word and counting digits (key_1234)";
+    // https://username:password@github.com, https://oauth2:token@gitlab.com: a README's stand-in.
+    if (/^(?:password|passwd|pass|pwd|secret|token|access[_-]?token|api[_-]?key|apikey|key|pat|my_?(?:password|token))$/i.test(matchedValue)) {
+      return "a placeholder word (password, token)";
+    }
     if (DEFAULT_PASSWORDS.has(matchedValue.toLowerCase()) && isCommentLine(lineText)) return "default password in a comment";
     return null;
   }

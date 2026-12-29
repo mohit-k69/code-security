@@ -182,7 +182,8 @@ export function nameFromVariable(variable: string | undefined, fallback: string)
   const own = (name: string): SecretIdentity => ({ name, ...(variable ? { variable } : {}), rotate: "own" });
 
   if (/password|passwd|passphrase|pwd|(?:^|_)pass(?:_|$)/i.test(v) || /[a-z]Pass$/.test(v)) {
-    if (/db|database|datasource|postgres|pg_|mysql|mariadb|mongo|redis|sql/i.test(v)) {
+    // "db" as its own part (DB_PASSWORD, dbPass, mongoDbPassword), not inside a word (feedback).
+    if (/(?:^|[_.-])db|db(?:[_.-]|$)|database|datasource|postgres|pg_|mysql|mariadb|mongo|redis|sql/i.test(v) || /[a-z]D[Bb](?:[A-Z_]|$)/.test(v)) {
       return { ...withOwner("database password", "database"), rotate: "database" };
     }
     if (/smtp|mail|email|imap/i.test(v)) return withOwner("email password", "password");
