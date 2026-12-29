@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { supabase } from './lib/supabase';
 import { isValidEmailFormat, isValidEmailDomain, normalizeEmail } from './components/auth/onboarding/emailUtils';
@@ -13,6 +13,7 @@ import {
 } from './components/auth/onboarding/OnboardingSteps';
 
 import { CodeVibeIcon } from './components/common/CodeVibeLogo';
+import { INTRO_CSS_TIMING, playSignInIntro, type SignInIntro } from './lib/signInIntro';
 import { type User } from './hooks/useAuth';
 
 interface OnboardingProps {
@@ -21,11 +22,25 @@ interface OnboardingProps {
   initialEmail?: string;
 }
 
+/** A sign-in error the OAuth provider sent back in the address, worded for people ('' if none). */
+function readOAuthError(): string {
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const oauthError = searchParams.get('error_description') || hashParams.get('error_description') || searchParams.get('error') || hashParams.get('error');
+  if (!oauthError) return '';
+  const isAccessDenied = oauthError.toLowerCase().includes('denied') || oauthError.toLowerCase().includes('access_denied');
+  return isAccessDenied ? 'Sign-in was cancelled.' : `Authentication error: ${oauthError}`;
+}
+
 export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingProps) {
+  // Read before the first paint: someone coming back from a failed sign-in sees the message at
+  // once, without the screen's opening.
+  const [loadError] = useState(readOAuthError);
+
   // Form state
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
-  const [emailError, setEmailError] = useState('');
+  const [emailError, setEmailError] = useState(loadError);
   const [isLoading, setIsLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
@@ -44,15 +59,7 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
   useEffect(() => {
     trackPageView('/onboarding', 'Cody - Welcome');
 
-    const searchParams = new URLSearchParams(window.location.search);
-    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-    const oauthError = searchParams.get('error_description') || hashParams.get('error_description') || searchParams.get('error') || hashParams.get('error');
-    if (oauthError) {
-      const isAccessDenied = oauthError.toLowerCase().includes('denied') || oauthError.toLowerCase().includes('access_denied');
-      const userFriendlyError = isAccessDenied
-        ? 'Sign-in was cancelled.'
-        : `Authentication error: ${oauthError}`;
-      setEmailError(userFriendlyError);
+    if (loadError) {
       window.history.replaceState({}, document.title, window.location.pathname);
     }
 
@@ -406,8 +413,28 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
     );
   };
 
+  // The screen's opening (src/lib/signInIntro.ts): measured and started before the first paint,
+  // once per visit to this screen. Skipped when there is an error to show from the start.
+  const pageRef = useRef<HTMLDivElement>(null);
+  const introRef = useRef<SignInIntro | null>(null);
+  useLayoutEffect(() => {
+    if (!pageRef.current || loadError) return;
+    const intro = playSignInIntro(pageRef.current);
+    introRef.current = intro;
+    return () => {
+      intro.cancel();
+      introRef.current = null;
+    };
+  }, [loadError]);
+
+  // An error that turns up while the opening plays ends it at once, so nothing covers the message
+  // or moves around it.
+  useEffect(() => {
+    if (emailError) introRef.current?.finish();
+  }, [emailError]);
+
   return (
-    <div className="flex h-screen w-full font-sans antialiased">
+    <div ref={pageRef} className="flex h-screen w-full font-sans antialiased">
       <div className="hidden lg:flex w-[580px] bg-[#3A2722] flex-col justify-between p-16 relative overflow-hidden shrink-0">
         <div className="absolute inset-0 opacity-30" style={{
           backgroundImage: `url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M30 5L5 30l25 25 25-25z' fill='none' stroke='%2349332D' stroke-width='0.75'/%3E%3C/svg%3E")`,
@@ -415,7 +442,7 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
 
         <div className="relative z-10" />
 
-        <div className="relative z-10">
+        <div data-intro-rise className="relative z-10">
           <h1 className="text-[#F7F4F0] text-[36px] font-bold leading-tight mb-4">
             Check the security<br />of your code.
           </h1>
@@ -424,24 +451,30 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
           </p>
         </div>
 
-        <div className="relative z-10 text-[#8F7D74] text-[13px]">
+        <div data-intro-rise className="relative z-10 text-[#8F7D74] text-[13px]">
           © 2026 Cody
         </div>
       </div>
 
       <div className="flex-1 flex flex-col items-center justify-center bg-white px-6 sm:px-8 py-8 lg:py-0 overflow-y-auto lg:overflow-hidden min-h-[100dvh] lg:min-h-0">
         <div className="w-full max-w-[380px] lg:max-w-[440px] flex flex-col items-center my-auto">
-          {/* Welcome intro: "Welcome to Cody" flips forward and down, then the Cody sign and
-              word drop into its place (index.css, .cody-intro-*). Both share one fixed-size spot,
-              so nothing below moves. With Reduce Motion on, only the logo shows. */}
-          <div className="grid place-items-center w-full h-11 mb-6 lg:mb-[26px]">
+          {/* The opening: "Welcome to Cody" starts mid-screen and glides up into this spot as
+              the options rise in (src/lib/signInIntro.ts, on the outer wrapper); then it flips
+              forward and down and the Cody sign and word drop into its place (index.css,
+              .cody-intro-*). Words and logo share one fixed-size spot, so nothing below moves.
+              With Reduce Motion on, only the logo shows. */}
+          <div
+            data-intro-slot
+            data-intro-off={loadError ? '' : undefined}
+            className="grid place-items-center w-full h-11 mb-6 lg:mb-[26px]"
+            style={INTRO_CSS_TIMING as CSSProperties}
+          >
             <h2 className="sr-only">Welcome to Cody</h2>
-            <p
-              aria-hidden="true"
-              className="cody-intro-welcome col-start-1 row-start-1 text-[34px] lg:text-[26px] font-bold lg:font-semibold text-gray-900 tracking-tight leading-none whitespace-nowrap pointer-events-none select-none"
-            >
-              Welcome to Cody
-            </p>
+            <div data-intro-welcome aria-hidden="true" className="col-start-1 row-start-1 pointer-events-none select-none">
+              <p className="cody-intro-welcome text-[34px] lg:text-[26px] font-bold lg:font-semibold text-gray-900 tracking-tight leading-none whitespace-nowrap">
+                Welcome to Cody
+              </p>
+            </div>
             <div className="col-start-1 row-start-1 flex items-center gap-3">
               <span className="cody-intro-mark inline-flex">
                 <CodeVibeIcon size={34} variant="dark" className="shrink-0" />

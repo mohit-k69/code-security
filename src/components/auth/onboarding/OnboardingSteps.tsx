@@ -54,7 +54,9 @@ export function OnboardingEmailStep({
   return (
     <div className="w-full flex flex-col items-center">
       {/* ── Content & Buttons ── */}
-      <div className="w-full relative overflow-hidden min-h-0">
+      {/* The bottom padding (taken back by the negative margin) leaves room below the last
+          button for it to rise in at the screen's opening without being cut off. */}
+      <div className="w-full relative overflow-hidden min-h-0 pb-8 -mb-8">
         <AnimatePresence custom={slideDirection} initial={false} mode="popLayout">
           {!showEmailForm ? (
             <motion.div
@@ -86,8 +88,9 @@ export function OnboardingEmailStep({
               }}
               className="w-full flex flex-col items-center"
             >
-              {/* "Welcome to Cody" is shown above, in the sign-in screen's intro (Onboarding.tsx). */}
-              <p className="text-[17px] lg:text-[14px] text-gray-500 mb-8 lg:mb-[30px] text-center leading-relaxed">
+              {/* "Welcome to Cody" is shown above, in the sign-in screen's intro (Onboarding.tsx).
+                  Items marked data-intro-rise rise in during that intro (src/lib/signInIntro.ts). */}
+              <p data-intro-rise className="text-[17px] lg:text-[14px] text-gray-500 mb-8 lg:mb-[30px] text-center leading-relaxed">
                 Sign in or create your account to continue
               </p>
 
@@ -108,6 +111,7 @@ export function OnboardingEmailStep({
               <div className="w-full flex flex-col gap-3 lg:gap-3">
                 {/* 1. Continue with GitHub */}
                 <button
+                  data-intro-rise
                   id="github-signin-btn"
                   onClick={handleGithubSignIn}
                   disabled={isLoading || isGoogleLoading}
@@ -121,6 +125,7 @@ export function OnboardingEmailStep({
 
                 {/* 2. Continue with Google */}
                 <button
+                  data-intro-rise
                   id="google-signin-btn"
                   onClick={handleGoogleSignIn}
                   disabled={isLoading || isGoogleLoading}
@@ -157,7 +162,7 @@ export function OnboardingEmailStep({
                 </button>
 
                 {/* OR divider */}
-                <div className="relative flex items-center justify-center my-1.5 lg:my-2">
+                <div data-intro-rise className="relative flex items-center justify-center my-1.5 lg:my-2">
                   <div className="w-full border-t border-gray-200" />
                   <span className="absolute bg-white px-3 text-[12px] lg:text-[11px] font-medium tracking-wider text-gray-400 uppercase">
                     OR
@@ -166,6 +171,7 @@ export function OnboardingEmailStep({
 
                 {/* 3. Continue with email */}
                 <button
+                  data-intro-rise
                   id="email-signin-btn"
                   type="button"
                   onClick={() => {
