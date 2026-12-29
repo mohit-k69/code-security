@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { REVIEW_LIST_OPTIONS } from '../lib/reviewsList';
 
 export type WorkflowState = 'none' | 'upload' | 'paste' | 'github' | 'gitlab' | 'bitbucket' | 'sync';
 
@@ -20,7 +21,7 @@ export function useWorkflow() {
   const [activeTab, setActiveTab] = useState('new');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [filterOption, setFilterOption] = useState('Alphabetically');
+  const [filterOption, setFilterOption] = useState<string>(REVIEW_LIST_OPTIONS.alphabetical);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
 
   return {

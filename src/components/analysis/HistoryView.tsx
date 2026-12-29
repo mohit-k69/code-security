@@ -5,6 +5,7 @@ import { formatTimeAgo } from '../../lib/timeAgo';
 import { HistoricalReportView } from './HistoricalReportView';
 import { ErrorBoundary, ReviewCrashFallback } from '../common/ErrorBoundary';
 import { readProjectProgress } from '../../lib/projectScan';
+import { REVIEW_LIST_OPTIONS, listReviews, reviewVerdict } from '../../lib/reviewsList';
 
 interface HistoryViewProps {
   reviewedItems: ReviewedItem[];
@@ -65,6 +66,9 @@ export function HistoryView({
   });
 
   const [searchQuery, setSearchQuery] = useState('');
+  // "Verdict" in the sort menu opens to Pass and Fail (open from the start when one is chosen).
+  const isVerdictChoice = filterOption === REVIEW_LIST_OPTIONS.pass || filterOption === REVIEW_LIST_OPTIONS.fail;
+  const [isVerdictOpen, setIsVerdictOpen] = useState(isVerdictChoice);
 
   // The sort menu closes on a click anywhere outside it.
   const filterMenuRef = useRef<HTMLDivElement>(null);
@@ -164,25 +168,29 @@ export function HistoryView({
     );
   }
 
-  // Filter and sort items
-  const now = Date.now();
-  const query = searchQuery.toLowerCase().trim();
-  const filteredItems = reviewedItems
-    .filter(item => {
-      const itemDate = item.date instanceof Date ? item.date : new Date(item.date || now);
-      return now - itemDate.getTime() <= 30 * 24 * 60 * 60 * 1000;
-    })
-    .filter(item => {
-      if (!query) return true;
-      return [item.name, item.prTitle, item.prBranch, item.pr ? `#${item.pr}` : null]
-        .some(value => typeof value === 'string' && value.toLowerCase().includes(query));
-    })
-    .sort((a, b) => {
-      if (filterOption === 'Alphabetically') return String(a.name ?? '').localeCompare(String(b.name ?? ''));
-      const aTime = a.date instanceof Date ? a.date.getTime() : new Date(a.date || 0).getTime();
-      const bTime = b.date instanceof Date ? b.date.getTime() : new Date(b.date || 0).getTime();
-      return bTime - aTime;
-    });
+  // Filter and sort items (src/lib/reviewsList.ts)
+  const filteredItems = listReviews(reviewedItems, filterOption, searchQuery, Date.now());
+
+  const chooseListOption = (option: string) => {
+    setFilterOption(option);
+    setIsFilterOpen(false);
+  };
+  const menuItemClass = (option: string) =>
+    `w-full text-left px-3.5 py-2 text-[12px] sm:text-[13px] hover:bg-gray-50 transition-colors cursor-pointer ${
+      filterOption === option ? 'text-gray-900 font-medium' : 'text-gray-600 hover:text-gray-900'
+    }`;
+  const verdictItem = (option: string, label: string, dotClass: string) => (
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={filterOption === option}
+      onClick={() => chooseListOption(option)}
+      className={`${menuItemClass(option)} flex items-center gap-2 pl-6`}
+    >
+      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} aria-hidden="true" />
+      {label}
+    </button>
+  );
 
   // Standard Reviews list view
   return (
@@ -240,26 +248,58 @@ export function HistoryView({
           <div className="relative shrink-0" ref={filterMenuRef}>
             <button 
               id="filter-dropdown-btn"
-              onClick={() => setIsFilterOpen(!isFilterOpen)}
+              aria-haspopup="menu"
+              aria-expanded={isFilterOpen}
+              onClick={() => {
+                if (!isFilterOpen) setIsVerdictOpen(isVerdictChoice);
+                setIsFilterOpen(!isFilterOpen);
+              }}
               className="flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 h-[38px] sm:h-[40px] rounded-full bg-white text-gray-900 text-[12px] sm:text-[13px] font-medium hover:bg-gray-50 transition-colors border border-gray-200 shadow-xs focus:outline-none cursor-pointer whitespace-nowrap"
             >
               <span>{filterOption}</span>
               <ChevronDown className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-500 transition-transform duration-200 ${isFilterOpen ? 'rotate-180' : ''}`} />
             </button>
             {isFilterOpen && (
-              <div className="absolute top-full right-0 mt-1.5 w-36 sm:w-40 bg-white border border-gray-200 rounded-xl overflow-hidden z-20 shadow-lg">
+              <div role="menu" className="absolute top-full right-0 mt-1.5 w-36 sm:w-40 bg-white border border-gray-200 rounded-xl overflow-hidden z-20 shadow-lg">
                 <button 
-                  onClick={() => { setFilterOption('Alphabetically'); setIsFilterOpen(false); }}
-                  className="w-full text-left px-3.5 py-2 text-[12px] sm:text-[13px] text-gray-900 hover:bg-gray-50 transition-colors cursor-pointer"
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={filterOption === REVIEW_LIST_OPTIONS.alphabetical}
+                  onClick={() => chooseListOption(REVIEW_LIST_OPTIONS.alphabetical)}
+                  className={menuItemClass(REVIEW_LIST_OPTIONS.alphabetical)}
                 >
                   Alphabetically
                 </button>
                 <button 
-                  onClick={() => { setFilterOption('By date'); setIsFilterOpen(false); }}
-                  className="w-full text-left px-3.5 py-2 text-[12px] sm:text-[13px] text-gray-600 hover:bg-gray-50 hover:text-gray-900 transition-colors cursor-pointer"
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={filterOption === REVIEW_LIST_OPTIONS.byDate}
+                  onClick={() => chooseListOption(REVIEW_LIST_OPTIONS.byDate)}
+                  className={menuItemClass(REVIEW_LIST_OPTIONS.byDate)}
                 >
                   By date
                 </button>
+                <button
+                  type="button"
+                  id="filter-verdict-btn"
+                  role="menuitem"
+                  aria-haspopup="true"
+                  aria-expanded={isVerdictOpen}
+                  aria-controls="filter-verdict-options"
+                  onClick={() => setIsVerdictOpen(!isVerdictOpen)}
+                  className={`w-full flex items-center justify-between px-3.5 py-2 text-[12px] sm:text-[13px] hover:bg-gray-50 transition-colors cursor-pointer ${
+                    isVerdictChoice ? 'text-gray-900 font-medium' : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  <span>Verdict</span>
+                  <ChevronRight className={`w-3.5 h-3.5 text-gray-400 transition-transform duration-200 ${isVerdictOpen ? 'rotate-90' : ''}`} />
+                </button>
+                {isVerdictOpen && (
+                  <div id="filter-verdict-options" role="group" aria-label="Verdict" className="border-t border-gray-100 bg-gray-50/60 py-1">
+                    {verdictItem(REVIEW_LIST_OPTIONS.pass, 'Pass', 'bg-emerald-500')}
+                    {verdictItem(REVIEW_LIST_OPTIONS.fail, 'Fail', 'bg-red-500')}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -284,11 +324,8 @@ export function HistoryView({
             const formattedDate = formatReviewDate(itemDate);
             // "2h ago" on the row; the exact date shows on hover.
             const timeAgo = formatTimeAgo(itemDate) ?? formattedDate;
-            // The verdict saved with the scan (one rule for every kind of scan). A scan with
-            // no code in it is neither safe nor unsafe.
-            const nothingToCheck = item.verdict === 'PASS' && Boolean(item.result?.limits?.nothingToCheck);
-            const verdictCode = nothingToCheck ? 'NOTHING' : (item.verdict || item.result?.verdict || 'PASS');
-            const displayVerdict = nothingToCheck ? 'NOTHING TO CHECK' : verdictCode === 'NOT_VERIFIED' ? 'NOT VERIFIED' : verdictCode;
+            // The verdict saved with the scan (src/lib/reviewsList.ts; the Verdict menu uses it too).
+            const { code: verdictCode, label: displayVerdict } = reviewVerdict(item);
             const verdictColor = verdictCode === 'FAIL' ? 'bg-red-100 text-red-700'
               : verdictCode === 'NOT_VERIFIED' ? 'bg-orange-100 text-orange-700'
               : verdictCode === 'NOTHING' ? 'bg-gray-100 text-gray-600'
@@ -421,7 +458,11 @@ export function HistoryView({
             <div className="flex flex-col items-center justify-center py-16 sm:py-20 text-gray-500 px-4 text-center">
               <FileText className="w-12 h-12 text-gray-300 mb-4" />
               <p className="text-[14px] font-medium text-gray-700">
-                {searchQuery ? 'No reviews match your search.' : 'No reviews yet.'}
+                {searchQuery
+                  ? 'No reviews match your search.'
+                  : isVerdictChoice
+                    ? `No reviews ${filterOption === REVIEW_LIST_OPTIONS.pass ? 'passed' : 'failed'} in the last 30 days.`
+                    : 'No reviews yet.'}
               </p>
               {searchQuery ? (
                 <button 
@@ -429,6 +470,13 @@ export function HistoryView({
                   className="mt-3 px-4 py-2 bg-white border border-gray-200 rounded-lg text-[13px] font-medium text-gray-700 hover:bg-gray-50 transition-colors cursor-pointer"
                 >
                   Clear Search
+                </button>
+              ) : isVerdictChoice ? (
+                <button
+                  onClick={() => setFilterOption(REVIEW_LIST_OPTIONS.byDate)}
+                  className="mt-3 px-4 py-2 bg-white border border-gray-200 rounded-lg text-[13px] font-medium text-gray-700 hover:bg-gray-50 transition-colors cursor-pointer"
+                >
+                  Show all reviews
                 </button>
               ) : (
                 <button 
