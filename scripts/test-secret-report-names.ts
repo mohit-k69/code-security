@@ -77,6 +77,8 @@ test('"Do this yourself" names each secret, whose it is and how to replace it', 
   const hook = found('h', 'src/alerts.ts', 6, { name: 'Slack webhook URL', owner: 'Slack', ending: 'I9lT', rotate: 'service' });
   const hookSteps = buildReportModel(report, [hook], 'FAIL', { kind: 'pr' }).fix!.humanTasks[0].steps;
   equal(hookSteps[0], 'Slack webhook URL (ends in …I9lT): in Slack, make a new webhook, then delete the old one so it stops working', 'webhook step');
+  const tg = found('t', 'bot.py', 2, { name: 'Telegram bot token', owner: 'Telegram', detail: 'bot 1361733153', rotate: 'service' });
+  equal(buildReportModel(report, [tg], 'FAIL', { kind: 'pr' }).fix!.humanTasks[0].steps[0], 'Telegram bot token (bot 1361733153, bot.py): send /revoke to @BotFather in Telegram to get a new token; the old one stops working', 'Telegram step');
   const single = buildReportModel(report, [openai], 'FAIL', { kind: 'pr' }).fix!.humanTasks[0];
   equal(single.title, 'Replace the leaked OpenAI API key (.env)', 'one secret is named in the title');
 });
@@ -113,6 +115,9 @@ test('the second guard masks new key shapes and connection-string passwords', ()
   equal(maskSecrets('postgres://app:Vt8kQ2xPz7mR@db.example.com/app'), 'postgres://app:••••••••@db.example.com/app', 'password masked');
   const slack = 'xox' + 'b-' + '384021957312-4810295736481-Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0';
   assert(!maskSecrets(`token: "${slack}"`).includes(slack.slice(12)), 'Slack token masked');
+  equal(maskSecrets('https://discord.com/api/webhooks/' + '1184023917364019283/Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5Ab6Cd7Ef8Gh9Ij0Kl1Mn2Op3Q'), 'https://discord.com/api/webhooks/••••••••', 'Discord webhook masked, host kept');
+  const tgToken = '6012839471:A' + 'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3W';
+  assert(!maskSecrets(`Bot("${tgToken}")`).includes(tgToken), 'Telegram token masked');
   equal(maskSecrets('https://hooks.slack.com/services/' + 'T0A1B2C3D/B0A1B2C3D4E/Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0'), 'https://hooks.slack.com/services/••••••••', 'Slack webhook masked, host kept');
   equal(maskSecrets('url = "<REDACTED_DATABASE_PASSWORD>"'), 'url = "<REDACTED_DATABASE_PASSWORD>"', 'a placeholder stays');
 });

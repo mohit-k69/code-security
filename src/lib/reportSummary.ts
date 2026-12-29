@@ -399,6 +399,7 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bglpat-[A-Za-z0-9_-]{16,}/g,
   /\bxox[a-z](?:\.xox[a-z])?-[A-Za-z0-9-]{10,}/g,
   /\bxapp-\d-[A-Za-z0-9-]{20,}/g,
+  /\b\d{6,12}:A[A-Za-z0-9_-]{34}(?![A-Za-z0-9_-])/g,
   /\bAIza[0-9A-Za-z_-]{30,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
   /\b(?:gsk|hf|r8)_[A-Za-z0-9]{20,}/g,
@@ -418,6 +419,7 @@ export function maskSecrets(text: string): string {
   }
   // The secret part of a webhook address, keeping the service's own part readable.
   out = out.replace(/(hooks\.slack\.com\/(?:services|workflows|triggers)\/)(?!<REDACTED)[A-Za-z0-9/]{16,}/g, '$1••••••••');
+  out = out.replace(/(discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/)(?!<REDACTED)[A-Za-z0-9_/-]{40,}/g, '$1••••••••');
   // A password inside a connection string: postgres://user:password@host.
   out = out.replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^:\s/@"'`<]*:)(?!<REDACTED)([^@\s"'`<]{3,})(@)/gi, '$1••••••••$3');
   return out;
@@ -539,6 +541,12 @@ function secretStep(secret: FoundSecret, file: string | null): string {
     .filter(Boolean).join(', ');
   const label = `${capName(secret.name)}${which ? ` (${which})` : ''}`;
   const signIn = /jwt|session|nextauth|auth\.js/i.test(secret.name) ? ' (everyone will need to sign in again)' : '';
+  if (/^discord bot token/i.test(secret.name)) {
+    return `${label}: in the Discord Developer Portal, reset the bot's token; the old one stops working`;
+  }
+  if (/^telegram bot token/i.test(secret.name)) {
+    return `${label}: send /revoke to @BotFather in Telegram to get a new token; the old one stops working`;
+  }
   if (/webhook url/i.test(secret.name)) {
     return `${label}: ${secret.owner ? `in ${secret.owner}, ` : ''}make a new webhook, then delete the old one so it stops working`;
   }

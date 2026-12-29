@@ -76,12 +76,23 @@ const slackApp = "xap" + "p-1-A" + rand(UP, 10) + "-" + rand(DIGITS, 13) + "-" +
 const slackConfig = "xoxe.xox" + "p-1-" + rand(AN, 163);
 const slackHookPath = "T" + rand(UP, 8) + "/B" + rand(UP, 10) + "/" + rand(AN, 24);
 
+// ── Group 2: Discord and Telegram ───────────────────────────────
+const discordId = "1" + rand(DIGITS, 18);
+const discordHookPath = discordId + "/" + rand(URL64, 68);
+const discordBot = btoa(rand("123456789", 1) + rand(DIGITS, 18)).replace(/=+$/, "") + "." + rand(URL64, 6) + "." + rand(URL64, 38);
+const telegramBot = rand("123456789", 1) + rand(DIGITS, 9) + ":A" + rand(URL64, 34);
+
 const CASES: Case[] = [
   { what: "Slack bot token", path: "bot.js", line: `const app = new App({ token: "${slackBot}" });`, secret: slackBot, patternId: "slack-token", name: "Slack bot token", owner: "Slack", variable: "token", redacted: `const app = new App({ token: "<REDACTED_AUTH_TOKEN>" });` },
   { what: "Slack user token", path: "bot.py", line: `client = WebClient(token="${slackUser}")`, secret: slackUser, patternId: "slack-token", name: "Slack user token", owner: "Slack" },
   { what: "Slack app-level token", path: "bot.js", line: `appToken: '${slackApp}',`, secret: slackApp, patternId: "slack-token", name: "Slack app-level token", owner: "Slack" },
   { what: "Slack configuration token", path: "deploy.sh", line: `SLACK_CONFIG_TOKEN=${slackConfig} slack deploy`, secret: slackConfig, patternId: "slack-token", name: "Slack configuration token", owner: "Slack" },
   { what: "Slack webhook URL", path: "alerts.ts", line: `const SLACK_WEBHOOK = "https://hooks.slack.com/services/${slackHookPath}";`, secret: slackHookPath, patternId: "slack-webhook-url", name: "Slack webhook URL", owner: "Slack", variable: "SLACK_WEBHOOK", redacted: `const SLACK_WEBHOOK = "https://hooks.slack.com/services/<REDACTED_WEBHOOK>";` },
+  { what: "Discord webhook URL", path: "notify.py", line: `DISCORD_WEBHOOK_URL = "https://discord.com/api/webhooks/${discordHookPath}"`, secret: discordHookPath, patternId: "discord-webhook-url", name: "Discord webhook URL", owner: "Discord", variable: "DISCORD_WEBHOOK_URL", redacted: `DISCORD_WEBHOOK_URL = "https://discord.com/api/webhooks/<REDACTED_WEBHOOK>"` },
+  { what: "Discord webhook URL (old host, versioned API)", path: "notify.js", line: `fetch('https://discordapp.com/api/v10/webhooks/${discordHookPath}')`, secret: discordHookPath, patternId: "discord-webhook-url", name: "Discord webhook URL", owner: "Discord" },
+  { what: "Discord bot token", path: "bot.js", line: `client.login("${discordBot}");`, secret: discordBot, patternId: "discord-bot-token", name: "Discord bot token", owner: "Discord", redacted: `client.login("<REDACTED_AUTH_TOKEN>");` },
+  { what: "Telegram bot token", path: "bot.py", line: `bot = telebot.TeleBot("${telegramBot}")`, secret: telegramBot, patternId: "telegram-bot-token", name: "Telegram bot token", owner: "Telegram" },
+  { what: "Telegram bot token in the API address", path: "bot.sh", line: `curl "https://api.telegram.org/bot${telegramBot}/sendMessage?chat_id=1&text=hi"`, secret: telegramBot, patternId: "telegram-bot-token", name: "Telegram bot token", owner: "Telegram", redacted: `curl "https://api.telegram.org/bot<REDACTED_AUTH_TOKEN>/sendMessage?chat_id=1&text=hi"` },
 ];
 
 // Doc placeholders and look-alikes: never reported, and code that is no secret stays as written.
@@ -90,6 +101,11 @@ const NOT_REPORTED: { what: string; path: string; line: string; unchanged?: bool
   { what: "Slack docs token", path: "README.md", line: "token: xox" + "b-1234567890-1234567890123-abcdefghijklmnopqrstuvwx" },
   { what: "Slack docs webhook", path: "README.md", line: "https://hooks.slack.com/services/" + "T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX" },
   { what: "Slack webhook base URL", path: "alerts.ts", line: 'const base = "https://hooks.slack.com/services/";', unchanged: true },
+  { what: "Discord docs webhook", path: "README.md", line: "https://discord.com/api/webhooks/" + "123456789012345678/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab" },
+  { what: "Dotted code name shaped like a Discord token", path: "app.js", line: "x = MyApplicationComponentRegistry.render.someVeryLongPropertyNameForTesting1;", unchanged: true },
+  { what: "Telegram docs token", path: "README.md", line: "TOKEN = '" + "110201543:" + "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw'" },
+  { what: "Telegram sequence token", path: "README.md", line: "TOKEN = '123456789:" + "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw'" },
+  { what: "Telegram token placeholder", path: "README.md", line: "bot = Bot('<YOUR_BOT_TOKEN>')", unchanged: true },
 ];
 
 Deno.test("Secret services - each kind is found, named with its owner, and hidden", () => {

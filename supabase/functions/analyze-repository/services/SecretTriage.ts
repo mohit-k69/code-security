@@ -19,6 +19,7 @@ const MARKERS = [
 /** Keys that vendors publish in their own docs, so they never work. */
 const PUBLISHED_EXAMPLE_KEYS = new Set([
   "sk_test_4eC39HqLyjWDarjtT1zdp7dc", // Stripe's documentation test key
+  "110201543:" + "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw", // Telegram's Bot API docs (in two parts, so it is no key-shaped literal)
 ]);
 
 /** Templating and elision: the real value is somewhere else, or was cut short. */

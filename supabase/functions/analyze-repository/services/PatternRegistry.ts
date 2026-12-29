@@ -159,6 +159,39 @@ export class PatternRegistry {
       enabled: true,
     },
     {
+      id: "discord-webhook-url",
+      name: "Discord Webhook URL",
+      category: "Webhook URLs",
+      // discord.com/api/webhooks/<id>/<token> (also discordapp.com, ptb./canary., /api/v10/).
+      // The id and token are hidden; the address before them stays.
+      regex: /(?<=discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/)\d{16,21}\/[A-Za-z0-9_-]{50,}/g,
+      description: "Detects Discord webhook URLs.",
+      examples: ["https://discord.com/api/webhooks/<id>/<token>"],
+      enabled: true,
+    },
+    {
+      id: "discord-bot-token",
+      name: "Discord Bot Token",
+      category: "Authentication Tokens",
+      // <bot id in base64>.<timestamp>.<signature>. The first part must decode to a numeric id,
+      // so dotted code names of the same length are no match.
+      regex: /(?<![A-Za-z0-9_.-])[MNO][A-Za-z0-9_-]{22,27}\.[A-Za-z0-9_-]{6,7}\.[A-Za-z0-9_-]{27,40}(?![A-Za-z0-9_.-])/g,
+      accept: (value) => isDiscordBotId(value.split(".")[0]),
+      description: "Detects Discord bot tokens.",
+      examples: ["<base64 id>.<6 chars>.<27-38 chars>"],
+      enabled: true,
+    },
+    {
+      id: "telegram-bot-token",
+      name: "Telegram Bot Token",
+      category: "Authentication Tokens",
+      // <bot id>:<35 characters starting with A>, also right after "bot" in api.telegram.org/bot<token>/.
+      regex: /(?:(?<=bot)|(?<![A-Za-z0-9_:-]))\d{6,12}:A[A-Za-z0-9_-]{34}(?![A-Za-z0-9_-])/g,
+      description: "Detects Telegram bot tokens.",
+      examples: ["123456789:AA<33 chars>"],
+      enabled: true,
+    },
+    {
       id: "github-token",
       name: "GitHub Token",
       category: "Authentication Tokens",
@@ -296,5 +329,15 @@ export class PatternRegistry {
    */
   public getEnabledPatterns(): DetectionPattern[] {
     return this.patterns.filter(p => p.enabled);
+  }
+}
+
+/** A Discord token's first part: the bot's numeric id, base64-encoded. */
+function isDiscordBotId(part: string): boolean {
+  try {
+    const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    return /^\d{16,21}$/.test(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)));
+  } catch {
+    return false;
   }
 }

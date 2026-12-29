@@ -194,7 +194,7 @@ export function nameFromVariable(variable: string | undefined, fallback: string)
 }
 
 /** Patterns that match a part of a web address rather than the whole of it. */
-const URL_EMBEDDED = new Set(["slack-webhook-url"]);
+const URL_EMBEDDED = new Set(["slack-webhook-url", "discord-webhook-url"]);
 
 const PRIVATE_KEY_TYPES: Record<string, string> = {
   RSA: "RSA private key",
@@ -288,6 +288,12 @@ export function identifySecret(patternId: string, value: string, lineText: strin
     }
     case "slack-webhook-url":
       return service("Slack webhook URL", "Slack");
+    case "discord-webhook-url":
+      return service("Discord webhook URL", "Discord");
+    case "discord-bot-token":
+      return service("Discord bot token", "Discord");
+    case "telegram-bot-token":
+      return service("Telegram bot token", "Telegram", { detail: `bot ${value.split(":")[0]}` });
     case "github-token": {
       const kind = value.startsWith("github_pat_") ? "GitHub fine-grained personal access token"
         : value.startsWith("gho_") ? "GitHub OAuth access token"
