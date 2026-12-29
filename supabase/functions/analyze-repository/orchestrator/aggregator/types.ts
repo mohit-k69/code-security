@@ -1,5 +1,6 @@
 import { VulnerabilityClass } from "../types/VulnerabilityClass.ts";
 import type { Location, CheckpointEvidence } from "../../services/CheckpointRunner.ts";
+import type { SecretIdentity } from "../../services/SecretNames.ts";
 
 export interface AggregatedFinding {
   /** The deterministic hash grouping these findings */
@@ -31,6 +32,9 @@ export interface AggregatedFinding {
 
   /** True when the highest-confidence finding's quoted code was not found in its file */
   quoteNotFound?: boolean;
+
+  /** For a secret the detector found: which secret it is and whose (never the value) */
+  secret?: SecretIdentity;
 
   /** The canonical actionable fix (drawn from the highest-confidence finding) */
   suggestion: string;

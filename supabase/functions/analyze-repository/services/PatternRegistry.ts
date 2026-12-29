@@ -1,4 +1,5 @@
 import { isEnvFile } from "./ReviewFiles.ts";
+import { jwtPayload } from "./SecretNames.ts";
 
 export interface DetectionPattern {
   id: string;
@@ -10,13 +11,148 @@ export interface DetectionPattern {
   enabled: boolean;
   /** Only scan files this returns true for. Omit to scan every file. */
   appliesTo?: (path: string) => boolean;
+  /** Keep a match only when this returns true (e.g. a JWT whose role is service_role). */
+  accept?: (value: string) => boolean;
 }
 
 export class PatternRegistry {
-  public readonly version: string = "1.0";
+  public readonly version: string = "2.0";
 
-  // High precision patterns to minimize false positives
+  // High precision patterns to minimize false positives.
+  // Order matters: when two matches overlap on a line, the earlier pattern wins, so
+  // the patterns that name a service come before the broad ones (40-character AWS
+  // secret, named variables, .env lines). Every category here must have a
+  // placeholder in PlaceholderRegistry, or the match would not be hidden.
   private readonly patterns: DetectionPattern[] = [
+    {
+      id: "private-key",
+      name: "Private Key",
+      category: "Private Keys",
+      // Any PEM private key: RSA, EC, DSA, OPENSSH, PGP, ENCRYPTED or plain PKCS #8
+      // (the one in Google/Firebase service-account files). On a JSON line the key's
+      // escaped body (\n...) and END marker are part of the match, so all of it is
+      // hidden; in a .pem file the detector also hides the body lines that follow.
+      regex: /-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY(?: BLOCK)?-----(?:\\[nr](?:\\[nr]|[A-Za-z0-9+\/=: \t-])*)?/g,
+      description: "Detects private key blocks of every type.",
+      examples: ["-----BEGIN PRIVATE KEY-----", "-----BEGIN OPENSSH PRIVATE KEY-----"],
+      enabled: true,
+    },
+    {
+      id: "supabase-service-role-key",
+      name: "Supabase service_role Key",
+      category: "API Keys",
+      // A JWT whose payload says role "service_role": full access to the database,
+      // past every row-level rule. The public anon key (role "anon") is left alone.
+      regex: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g,
+      accept: (value) => jwtPayload(value)?.role === "service_role",
+      description: "Detects Supabase service_role keys.",
+      examples: ["eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.sig"],
+      enabled: true,
+    },
+    {
+      id: "supabase-token",
+      name: "Supabase Token",
+      category: "API Keys",
+      regex: /(?<![A-Za-z0-9])(?:sbp_(?:v0_)?[A-Za-z0-9]{32,}|sb_secret_[A-Za-z0-9_-]{20,})/g,
+      description: "Detects Supabase personal access tokens and secret keys.",
+      examples: ["sbp_<40 hex>", "sb_secret_<key>"],
+      enabled: true,
+    },
+    {
+      id: "anthropic-api-key",
+      name: "Anthropic API Key",
+      category: "API Keys",
+      regex: /(?<![A-Za-z0-9])sk-ant-[a-z]{2,8}\d{0,2}-[A-Za-z0-9_-]{32,}/g,
+      description: "Detects Anthropic (Claude) API keys.",
+      examples: ["sk-ant-api03-<key>"],
+      enabled: true,
+    },
+    {
+      id: "openrouter-api-key",
+      name: "OpenRouter API Key",
+      category: "API Keys",
+      regex: /(?<![A-Za-z0-9])sk-or-v1-[A-Za-z0-9]{32,}/g,
+      description: "Detects OpenRouter API keys.",
+      examples: ["sk-or-v1-<64 hex>"],
+      enabled: true,
+    },
+    {
+      id: "openai-api-key",
+      name: "OpenAI API Key",
+      category: "API Keys",
+      // Project, service-account, admin and older user keys; the old 48-character
+      // form only when nothing but letters and digits follow "sk-".
+      regex: /(?<![A-Za-z0-9])sk-(?:(?:proj|svcacct|admin|None)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}|[A-Za-z0-9]{48}(?![A-Za-z0-9_-]))/g,
+      description: "Detects OpenAI API keys.",
+      examples: ["sk-proj-<key>"],
+      enabled: true,
+    },
+    {
+      id: "google-api-key",
+      name: "Google API Key",
+      category: "API Keys",
+      regex: /(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])/g,
+      description: "Detects Google API keys (Gemini, Maps, Firebase...).",
+      examples: ["AIza<35 chars>"],
+      enabled: true,
+    },
+    {
+      id: "groq-api-key",
+      name: "Groq API Key",
+      category: "API Keys",
+      regex: /(?<![A-Za-z0-9])gsk_[A-Za-z0-9]{40,}/g,
+      description: "Detects Groq API keys.",
+      examples: ["gsk_<52 chars>"],
+      enabled: true,
+    },
+    {
+      id: "huggingface-token",
+      name: "Hugging Face Token",
+      category: "Authentication Tokens",
+      regex: /(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,}/g,
+      description: "Detects Hugging Face access tokens.",
+      examples: ["hf_<34 chars>"],
+      enabled: true,
+    },
+    {
+      id: "replicate-api-token",
+      name: "Replicate API Token",
+      category: "API Keys",
+      regex: /(?<![A-Za-z0-9])r8_[A-Za-z0-9]{30,}/g,
+      description: "Detects Replicate API tokens.",
+      examples: ["r8_<37 chars>"],
+      enabled: true,
+    },
+    {
+      id: "github-token",
+      name: "GitHub Token",
+      category: "Authentication Tokens",
+      // Classic (ghp_), fine-grained (github_pat_), OAuth (gho_), app (ghu_, ghs_) and refresh (ghr_) tokens.
+      regex: /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})/g,
+      description: "Detects GitHub tokens of every kind.",
+      examples: ["ghp_<36 chars>", "github_pat_<82 chars>"],
+      enabled: true,
+    },
+    {
+      id: "stripe-secret-key",
+      name: "Stripe Secret Key",
+      category: "API Keys",
+      // Secret (sk_) and restricted (rk_) keys, live or test mode.
+      regex: /(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[0-9a-zA-Z_\-]{14,}/g,
+      description: "Detects Stripe secret and restricted keys.",
+      examples: ["sk_live_1234567890abcdefghijklmn", "sk_live_TEST_SECRET_123456789"],
+      enabled: true,
+    },
+    {
+      id: "webhook-signing-secret",
+      name: "Webhook Signing Secret",
+      category: "App Secrets",
+      // whsec_: Stripe, and Svix (which Clerk and Resend use).
+      regex: /(?<![A-Za-z0-9])whsec_[A-Za-z0-9+\/=]{24,}/g,
+      description: "Detects webhook signing secrets (whsec_).",
+      examples: ["whsec_<32 chars>"],
+      enabled: true,
+    },
     {
       id: "aws-access-key",
       name: "AWS Access Key ID",
@@ -39,24 +175,6 @@ export class PatternRegistry {
       enabled: true,
     },
     {
-      id: "github-pat",
-      name: "GitHub Personal Access Token",
-      category: "Authentication Tokens",
-      regex: /ghp_[a-zA-Z0-9]{36}/g,
-      description: "Detects standard GitHub Personal Access Tokens.",
-      examples: ["ghp_16C7e42k292c1cd5EXAMPLE"],
-      enabled: true,
-    },
-    {
-      id: "stripe-secret-key",
-      name: "Stripe Secret Key",
-      category: "API Keys",
-      regex: /sk_(live|test)_[0-9a-zA-Z_\-]{14,}/g,
-      description: "Detects Stripe Secret Keys.",
-      examples: ["sk_live_1234567890abcdefghijklmn", "sk_live_TEST_SECRET_123456789"],
-      enabled: true,
-    },
-    {
       id: "generic-api-key",
       name: "Hardcoded API Key",
       category: "API Keys",
@@ -66,24 +184,42 @@ export class PatternRegistry {
       enabled: true,
     },
     {
-      id: "rsa-private-key",
-      name: "RSA Private Key",
-      category: "Private Keys",
-      regex: /-----BEGIN RSA PRIVATE KEY-----/g,
-      description: "Detects the header of an RSA Private Key block.",
-      examples: ["-----BEGIN RSA PRIVATE KEY-----"],
-      enabled: true,
-    },
-    {
       id: "generic-db-uri-password",
       name: "Database URI with Password",
       category: "Database Credentials",
-      // Matches standard connection strings (e.g., postgres://user:password@host...)
-      // Precision favored: must have the exact URL structure
-      regex: /(?:postgres|mysql|mongodb|redis|amqp|postgresql):\/\/[^:\s]+:([^@\s]+)@[^\s]+/g,
+      // Connection strings with a password: postgres://user:password@host...,
+      // mongodb+srv://, rediss://, postgresql+psycopg2:// (a driver after +), and
+      // redis://:password@host (no user name). Ends at a quote, so the code around it stays.
+      regex: /(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|mssql|sqlserver|cockroachdb|clickhouse)(?:\+[a-z0-9]+)?:\/\/[^:\s\/@"'`]*:([^@\s"'`]+)@[^\s"'`]+/g,
       description: "Detects embedded passwords in database connection URIs.",
       examples: ["postgres://admin:secret123@localhost:5432/db"],
       enabled: true,
+    },
+    {
+      id: "hardcoded-password",
+      name: "Hardcoded Password",
+      category: "Passwords",
+      // A password written into code: `password = "…"`, `dbPassword: '…'`, `pwd := "…"`,
+      // and `password === "…"` (a login that compares with a fixed password).
+      // Not in .env files (their own rule covers them). Hashes ($2b$...),
+      // placeholders (<...>) and text with spaces are not values.
+      regex: /(?<=(?:password|passwd|passphrase|pwd)[A-Za-z0-9_]*["']?\s*(?:===?|!==?|:=|[:=])\s*["'`])(?![<$])[^"'`\s<>]{6,}(?=["'`])/gi,
+      description: "Detects passwords written into code.",
+      examples: ['const password = "…"'],
+      enabled: true,
+      appliesTo: (path) => !isEnvFile(path),
+    },
+    {
+      id: "hardcoded-secret",
+      name: "Hardcoded Secret",
+      category: "App Secrets",
+      // A secret written into code by name: JWT_SECRET, clientSecret, SESSION_SECRET,
+      // encryptionKey, signingKey, PRIVATE_KEY (a wallet's hex key)... Values of 8+ characters.
+      regex: /(?<=(?:secret|encryption_?key|signing_?key|master_?key|private_?key)[A-Za-z0-9_]*["']?\s*(?:===?|!==?|:=|[:=])\s*["'`])(?![<$])[^"'`\s<>]{8,}(?=["'`])/gi,
+      description: "Detects secrets written into code by name.",
+      examples: ['const JWT_SECRET = "…"'],
+      enabled: true,
+      appliesTo: (path) => !isEnvFile(path),
     },
     {
       id: "env-bearer-token",

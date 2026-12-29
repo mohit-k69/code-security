@@ -13,7 +13,9 @@ const SEVERITIES = ["critical", "warning", "info"] as const;
  * detector reads every .env file in each part, so its findings come back.
  */
 function findingKey(f: ReportFinding): string {
-  return `${f.vulnerabilityClass}|${f.primaryLocation?.file ?? ""}|${f.primaryLocation?.line ?? ""}`;
+  // Two secrets on one line are two findings.
+  const secret = f.secret ? `|${f.secret.name}|${f.secret.ending ?? ""}` : "";
+  return `${f.vulnerabilityClass}|${f.primaryLocation?.file ?? ""}|${f.primaryLocation?.line ?? ""}${secret}`;
 }
 
 function byFileThenLine(a: ReportFinding, b: ReportFinding): number {

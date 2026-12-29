@@ -7,6 +7,8 @@
 // The decision looks at the value, never at the file's folder: a real key
 // pasted into a test file leaks just as badly, so it is still reported.
 
+import { jwtPayload, variableBefore } from "./SecretNames.ts";
+
 /** Words that only appear in made-up values. Matched case-insensitively. */
 const MARKERS = [
   "example", "fake", "mock", "dummy", "placeholder", "sample", "test", "bogus", "invalid",
@@ -27,7 +29,7 @@ const SEQUENCES = ["0123456", "123456", "234567", "345678", "456789", "abcdef", 
 
 /** Prefixes that name the kind of key; the rest is the key itself. */
 const VENDOR_PREFIX =
-  /^(?:(?:sk|pk|rk)_(?:live|test)_|sk-proj-|sk-ant-|github_pat_|gh[pousr]_|glpat-|xox[bpas]-|npm_|sbp_|whsec_|sk-|AKIA|ASIA)/i;
+  /^(?:(?:sk|pk|rk)_(?:live|test)_|sk-(?:proj|svcacct|admin|None)-|sk-ant-[a-z]+\d*-|sk-or-v1-|sk-ant-|github_pat_|gh[pousr]_|glpat-|xox[bpas]-|npm_|sbp_(?:v0_)?|sb_secret_|whsec_|gsk_|hf_|r8_|sk-|AKIA|ASIA|AIza)/i;
 
 /** Hosts that only exist on a developer's machine or in docs. */
 const LOCAL_OR_DOC_HOST =
@@ -42,6 +44,16 @@ const DEFAULT_PASSWORDS = new Set([
 /** Patterns whose matches are free-form tokens, where English words mean "not a key". */
 const TOKEN_PATTERNS = new Set(["env-bearer-token", "generic-api-key", "npm-auth-token"]);
 
+/** Patterns that match a value by the name it is assigned to. */
+const NAMED_PATTERNS = new Set(["hardcoded-password", "hardcoded-secret"]);
+
+/**
+ * Names that hold a setting about a secret, not the secret: secretName, passwordRegex,
+ * PASSWORD_FIELD, secretArn, passwordResetUrl, passwordLabel...
+ */
+const SETTING_NAME =
+  /(?:[a-z0-9]|_)(?:regexp?|pattern|rules?|label|placeholder|hint|message|msg|text|title|error|field|name|id|arn|ref|path|file|url|uri|endpoint|route|version|type|length|count|policy|prompt|selector|header|prefix|env|var|column|param|input|key_?id|hash|hashed|digest|salt)$/i;
+
 export interface TriageInput {
   patternId: string;
   matchedValue: string;
@@ -50,6 +62,10 @@ export interface TriageInput {
   startIndex: number;
   /** The line after it, when there is one: a private key's body starts there. */
   nextLine?: string;
+  /** Up to 3 lines after it (a PGP key's body can start after a "Version:" line). */
+  nextLines?: string[];
+  /** The lines around it, to tell a Firebase web config apart from other Google keys. */
+  nearbyText?: string;
 }
 
 /**
@@ -69,13 +85,27 @@ export function fakeSecretReason(input: TriageInput): string | null {
     return "file path, not a key";
   }
 
-  if (patternId === "rsa-private-key") {
-    const after = lineText.slice(startIndex + matchedValue.length) + "\n" + (input.nextLine ?? "");
-    return /^(?:\\n|\s|["'`+,])*[A-Za-z0-9+/=]{40,}/.test(after) ? null : "key header with no key";
+  if (patternId === "private-key") {
+    // The key's body: escaped on the same line (JSON), or on the lines below.
+    const header = /^-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/.exec(matchedValue)?.[0] ?? "";
+    const following = input.nextLines ?? (input.nextLine !== undefined ? [input.nextLine] : []);
+    const after = [matchedValue.slice(header.length) + lineText.slice(startIndex + matchedValue.length), ...following].join("\n");
+    return /^(?:\\[nr]|\s|["'`+,]|[A-Za-z-]+: [^\n]*\n)*[A-Za-z0-9+/=]{40,}/.test(after) ? null : "key header with no key";
+  }
+
+  if (patternId === "supabase-service-role-key") {
+    const payload = jwtPayload(matchedValue);
+    if (payload?.iss === "supabase-demo") return "Supabase's published local development key";
+    const ref = typeof payload?.ref === "string" ? payload.ref : "";
+    return ref ? madeUpReason(ref) : null;
+  }
+
+  if (patternId === "google-api-key" && isFirebaseWebKey(lineText, startIndex, input.nearbyText ?? lineText)) {
+    return "public Firebase web key (meant to be in app code)";
   }
 
   if (patternId === "generic-db-uri-password") {
-    const uri = /:\/\/[^:\s]+:([^@\s]+)@([^\s/:?#]+)/.exec(matchedValue);
+    const uri = /:\/\/[^:\s/@]*:([^@\s]+)@([^\s/:?#"'`]+)/.exec(matchedValue);
     if (uri) {
       const [, password, host] = uri;
       const reason = madeUpReason(password);
@@ -93,6 +123,23 @@ export function fakeSecretReason(input: TriageInput): string | null {
   if (reason) return reason;
 
   if (TOKEN_PATTERNS.has(patternId) && looksLikeWords(body)) return "words, not a key";
+  return null;
+}
+
+/**
+ * For the patterns that find a value by its name (password = "…", clientSecret: "…"):
+ * why the value is no secret at all, or null. Such a match is dropped, not hidden, so
+ * code the review needs stays as written: a password rule's pattern, a label, a path.
+ */
+export function notASecret(input: TriageInput): string | null {
+  const { patternId, matchedValue, lineText, startIndex } = input;
+  if (!NAMED_PATTERNS.has(patternId)) return null;
+  const name = variableBefore(lineText, startIndex) ?? "";
+  if (SETTING_NAME.test(name)) return "a setting's name or format";
+  if (/^(?:[./~]|[a-z][a-z0-9+.-]*:\/\/)|:\/\//i.test(matchedValue)) return "a path or address";
+  if (/^arn:/i.test(matchedValue)) return "a resource name";
+  if (/^\^|\(\?[=!:<]|\\[dwsb]|\[[^\]]*-[^\]]*\]|\{\d+,?\d*\}/.test(matchedValue)) return "a pattern";
+  if (looksLikeWords(matchedValue)) return "words";
   return null;
 }
 
@@ -137,6 +184,19 @@ function insideRegexLiteral(line: string, start: number, length: number): boolea
   const open = /(?:^|[=(:,[!&|?;{}]|return|\s)\s*\/(?![/*])(?:[^/\\\n]|\\.)*$/.test(before);
   const close = /^(?:[^/\\\n]|\\.)*\/[dgimsuyv]*\s*(?:[,;)\].}]|$|\.(?:test|exec)\b)/.test(after);
   return open && close;
+}
+
+/**
+ * A Google key in a Firebase web config: assigned to apiKey next to authDomain or
+ * firebase settings, or to a variable that names Firebase. Firebase publishes these
+ * keys in every web app on purpose, so they are not a leak. A key named for Gemini or
+ * another Google AI service is never one of these.
+ */
+function isFirebaseWebKey(lineText: string, startIndex: number, nearby: string): boolean {
+  const name = variableBefore(lineText, startIndex) ?? "";
+  if (/gemini|genai|generative|google_?ai|aistudio|vertex/i.test(name)) return false;
+  if (/firebase/i.test(name)) return true;
+  return /^apiKey$/i.test(name) && /authDomain|firebaseapp\.com|firebaseConfig|messagingSenderId|initializeApp/i.test(nearby);
 }
 
 function isCommentLine(line: string): boolean {

@@ -75,8 +75,8 @@ Deno.test("SecretTriage - reasons for made-up values", () => {
   assertEquals(reason("generic-api-key", "access_token: 'old-access-token-1111'", "old-access-token-1111"), "words, not a key");
   assertEquals(reason("env-bearer-token", "// used as a Bearer token.", "Bearer token."), "words, not a key");
   assertEquals(reason("env-bearer-token", 'description: "Detects Bearer authorization tokens."', "Bearer authorization"), "words, not a key");
-  assertEquals(reason("rsa-private-key", "const re = /-----BEGIN RSA PRIVATE KEY-----/g;", "-----BEGIN RSA PRIVATE KEY-----"), "part of a search pattern, not a value");
-  assertEquals(reason("rsa-private-key", '"-----BEGIN RSA PRIVATE KEY-----"', "-----BEGIN RSA PRIVATE KEY-----"), "key header with no key");
+  assertEquals(reason("private-key", "const re = /-----BEGIN RSA PRIVATE KEY-----/g;", "-----BEGIN RSA PRIVATE KEY-----"), "part of a search pattern, not a value");
+  assertEquals(reason("private-key", '"-----BEGIN RSA PRIVATE KEY-----"', "-----BEGIN RSA PRIVATE KEY-----"), "key header with no key");
   assertEquals(
     reason("aws-secret-access-key", "readFileSync('src/components/auth/AccountSwitcherModal.tsx')", "src/components/auth/AccountSwitcherModal"),
     "file path, not a key",
@@ -86,8 +86,8 @@ Deno.test("SecretTriage - reasons for made-up values", () => {
 
 Deno.test("SecretTriage - real-looking values get no reason", () => {
   const pem = "MIIEowIBAAKCAQEA3Tz2mGQ7pXn8Lk4vR9sWb1Jc6Hq0Yd5Fe7Ug2Ai8Ko3Mp";
-  assertEquals(reason("rsa-private-key", "-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----", pem), null);
-  assertEquals(reason("github-pat", `t = '${REAL_GITHUB}'`, REAL_GITHUB), null);
+  assertEquals(reason("private-key", "-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----", pem), null);
+  assertEquals(reason("github-token", `t = '${REAL_GITHUB}'`, REAL_GITHUB), null);
   assertEquals(reason("generic-api-key", "api_key = 'Zk82LqP0xV7mTr3NcW5b'", "Zk82LqP0xV7mTr3NcW5b"), null);
   // A real AWS secret can contain slashes; random parts are not plain words
   const awsSecret = "kQ7/x9Lm2Rp+Vt4Wz8" + "Nc1Hb6Jd3Fg5Ys0Ae7Uo2I";

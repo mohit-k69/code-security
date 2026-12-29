@@ -1,3 +1,4 @@
+import type { SecretIdentity } from "../../services/SecretNames.ts";
 import type { ImpactSummary } from "../../services/ImpactSummary.ts";
 // ─── Report Generator Types ─────────────────────────────────────
 // Output schema for the final security review report.
@@ -87,6 +88,8 @@ export interface ReportFinding {
   codeExcerpt?: string;
   /** True when the scanner's quoted code was not found in the file */
   quoteNotFound?: boolean;
+  /** For a secret the detector found: which secret it is and whose (never the value) */
+  secret?: SecretIdentity;
   suggestion: string;
   cwes: string[];
   contributingCheckpoints: string[];

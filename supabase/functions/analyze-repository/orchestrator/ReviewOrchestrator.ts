@@ -18,6 +18,8 @@
 import type { SanitizedContextPackage } from "../services/types.ts";
 import type { ILLMProvider, TokenUsage } from "./providers/ILLMProvider.ts";
 import { writeImpactSummary } from "../services/ImpactSummary.ts";
+import { secretFindingText, capFirst } from "../services/SecretReportText.ts";
+import type { SecretIdentity } from "../services/SecretNames.ts";
 import type { CheckpointResult } from "../services/CheckpointRunner.ts";
 import type { RegisteredCheckpoint } from "./registry/types.ts";
 import type { SecurityReport, RepositoryContext, ScanScope } from "./report/types.ts";
@@ -120,7 +122,8 @@ export class ReviewOrchestrator {
     // 3. Resolve selected checkpoint implementations
     const selectedCheckpointIds = new Set(routingDecision.selectedCheckpointIds);
     // Made-up values (examples, fixtures) are redacted but neither reported nor a reason to run checks
-    const secretFindings = (sanitizedPackage.metadata.secretFindings ?? []).filter((f: any) => !f.notReported);
+    // A private key's body lines are hidden with its first line and reported once, with it.
+    const secretFindings = (sanitizedPackage.metadata.secretFindings ?? []).filter((f: any) => !f.notReported && !f.partOf);
     if (secretFindings.length > 0) {
       selectedCheckpointIds.add("SEC-SECRET-001");
     }
@@ -159,28 +162,37 @@ export class ReviewOrchestrator {
       const realSecretFindings = secretFindings.filter((f: any) => scannedFiles.has(String(f.file ?? "")));
 
       if (realSecretFindings.length > 0) {
+        // The redacted copy of each file, to show the flagged line with the secret hidden.
+        const redactedText = new Map<string, string>();
+        for (const file of [...sanitizedPackage.changedFiles, ...(sanitizedPackage.fullRepositoryFiles ?? []), ...sanitizedPackage.dependencies]) {
+          if (file.content && !redactedText.has(file.path)) redactedText.set(file.path, file.content);
+        }
         const syntheticFindings: import("../services/CheckpointRunner.ts").CheckpointFinding[] = realSecretFindings.map((f: any) => {
-          const committedEnvFile = isEnvFile(String(f.file ?? ""));
+          const file = String(f.file ?? "");
+          const line = Number(f.line) || 1;
+          const identity: SecretIdentity = f.identity ?? { name: "secret", rotate: "unknown" };
+          const text = secretFindingText(identity, file, line, isEnvFile(file));
+          const redactedLine = (redactedText.get(file) ?? "").split("\n")[line - 1];
+          const shownLine = redactedLine === undefined ? undefined
+            : redactedLine.length > 200 ? redactedLine.slice(0, 200) + " …" : redactedLine;
           return {
           findingId: f.id,
           criterionId: "SECRET-C1",
           vulnerabilityClass: VulnerabilityClass.SECRET_EXPOSURE,
           cwes: ["CWE-798"],
-          primaryLocation: { file: f.file, line: f.line },
-          title: committedEnvFile ? `Secret committed in ${f.file}` : `Hardcoded Secret Detected: ${f.category}`,
+          primaryLocation: { file, line },
+          title: text.title,
           severity: "critical",
-          description: committedEnvFile
-            ? "A secret value is saved in a settings file that is committed to the repository. Anyone who can read the repository can use it. It has been redacted for security."
-            : `A hardcoded secret matching the pattern for ${f.category} was detected in the source code. It has been redacted for security.`,
-          suggestion: committedEnvFile
-            ? "Delete this file from the repository and add it to .gitignore. Then replace the key with a new one at the provider: the old one stays in the git history."
-            : "Move this secret to a secure environment variable or secrets manager.",
+          description: text.description,
+          suggestion: text.suggestion,
+          secret: identity,
+          ...(shownLine !== undefined && shownLine.trim() ? { codeExcerpt: `${line}| ${shownLine}` } : {}),
           evidence: [
             {
-              file: f.file,
-              line: f.line,
-              snippet: "***REDACTED***",
-              explanation: "Deterministic heuristic detection confirmed the presence of a secret."
+              file,
+              line,
+              snippet: shownLine?.trim() ? shownLine.trim() : "***REDACTED***",
+              explanation: `${capFirst(identity.name)} is written on this line.`,
             }
           ]
           };

@@ -44,6 +44,13 @@ export function classFromCwes(vulnerabilityClass: string, cwes: string[] | undef
   return vulnerabilityClass;
 }
 
+/** The same found secret: same line, same kind, same ending. */
+function sameSecret(a: CheckpointFinding, b: CheckpointFinding): boolean {
+  return a.primaryLocation?.line === b.primaryLocation?.line
+    && a.secret?.name === b.secret?.name
+    && a.secret?.ending === b.secret?.ending;
+}
+
 export class FindingAggregator {
   
   /**
@@ -101,6 +108,11 @@ export class FindingAggregator {
         const f2File = normalizeFile(f2.primaryLocation?.file);
         const isSameFile = f1File === f2File || !f1File || !f2File || f1File.endsWith(f2File) || f2File.endsWith(f1File);
         if (!isSameFile) continue;
+
+        // Two different secrets the detector found are two problems, however close they sit
+        // (their evidence would otherwise look alike). The detector's secret and the AI's
+        // finding about the same line still merge below.
+        if (f2.secret && cluster.some(c => c.finding.secret && !sameSecret(c.finding, f2))) continue;
 
         const f1Snippet = (f1.evidence?.[0]?.snippet || "").trim();
         const f2Snippet = (f2.evidence?.[0]?.snippet || "").trim();
@@ -258,7 +270,9 @@ export class FindingAggregator {
       // (BUSINESS_LOGIC_FLAW), so it wins first; then the most confident checker.
       const isCatchAll = (item: { finding: CheckpointFinding }) => CATCH_ALL_CLASSES.has(item.finding.vulnerabilityClass);
       let highestConfidenceFinding = group[0];
-      for (const item of group) {
+      // The detector's entry names the secret exactly, so it speaks for the group.
+      const detected = group.find(item => item.finding.secret);
+      for (const item of detected ? [] : group) {
         const best = highestConfidenceFinding;
         if (isCatchAll(best) !== isCatchAll(item)
           ? isCatchAll(best)
@@ -267,6 +281,7 @@ export class FindingAggregator {
         }
       }
 
+      if (detected) highestConfidenceFinding = detected;
       const canonicalFinding = highestConfidenceFinding.finding;
       
       // The chosen finding's own CWE ids come first, so they name the merged problem.
@@ -323,6 +338,7 @@ export class FindingAggregator {
         ...(canonicalFinding.impact ? { impact: canonicalFinding.impact } : {}),
         ...(canonicalFinding.codeExcerpt ? { codeExcerpt: canonicalFinding.codeExcerpt } : {}),
         ...(canonicalFinding.quoteNotFound ? { quoteNotFound: true } : {}),
+        ...(canonicalFinding.secret ? { secret: canonicalFinding.secret } : {}),
         suggestion: canonicalFinding.suggestion,
         evidence: Array.from(uniqueEvidence.values()),
         contributingCheckpoints: Array.from(contributingCheckpoints),

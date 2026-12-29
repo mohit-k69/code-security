@@ -188,6 +188,7 @@ export class ReportGenerator {
         ...(f.impact ? { impact: f.impact } : {}),
         ...(f.codeExcerpt ? { codeExcerpt: f.codeExcerpt } : {}),
         ...(f.quoteNotFound ? { quoteNotFound: true } : {}),
+        ...(f.secret ? { secret: f.secret } : {}),
         suggestion: f.suggestion,
         cwes: f.cwes,
         contributingCheckpoints: f.contributingCheckpoints,

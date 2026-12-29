@@ -19,6 +19,7 @@ import type { ReviewSpecification } from "../prompts/specifications/ReviewSpecif
 import type { ILLMProvider, TokenUsage, ProviderResponse } from "../orchestrator/providers/ILLMProvider.ts";
 import { FindingGuardrail } from "./FindingGuardrail.ts";
 import { preciseCwes, quoteInFile, codeExcerpt } from "./FindingText.ts";
+import type { SecretIdentity } from "./SecretNames.ts";
 import { VulnerabilityClass } from "../orchestrator/types/VulnerabilityClass.ts";
 import { ProviderError } from "../orchestrator/providers/ProviderError.ts";
 import { SECURITY_REVIEW_FRAMEWORK } from "../prompts/SecurityReviewFramework.ts";
@@ -101,6 +102,8 @@ export interface CheckpointFinding {
   codeExcerpt?: string;
   /** Set when none of the model's quoted code can be found in the file it names. */
   quoteNotFound?: boolean;
+  /** For a secret the detector found: which secret it is and whose (never the value). */
+  secret?: SecretIdentity;
   suggestion: string;
   evidence: CheckpointEvidence[];
 }

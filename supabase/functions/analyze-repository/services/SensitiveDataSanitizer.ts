@@ -61,11 +61,12 @@ export class SensitiveDataSanitizer {
             continue; // Already mutated this section
           }
 
+          // Every match is hidden: a category without its own placeholder gets the general one
+          // (counted, so a missing entry in PlaceholderRegistry shows up in the metadata).
           let placeholder = this.registry.getPlaceholder(finding.category);
-
           if (!placeholder) {
             ignoredReplacements++;
-            continue; // Unknown secret type -> Skip replacement
+            placeholder = "<REDACTED_SECRET>";
           }
 
           // Ensure the string actually matches what we expect (sanity check)
@@ -79,9 +80,14 @@ export class SensitiveDataSanitizer {
           const syntheticMarkers = ["EXAMPLE", "FAKE", "MOCK", "DUMMY", "PLACEHOLDER", "TEST-ONLY", "DO-NOT-USE", "***REDACTED***"];
           const upperValue = finding.matchedValue.toUpperCase();
           const marker = syntheticMarkers.find((m) => upperValue.includes(m));
-          if (marker) {
+          if (finding.partOf) {
+            // A line of a private key's body: hidden like its first line, no marker.
+          } else if (marker) {
             // Append the marker to the placeholder, e.g. <REDACTED_CLOUD_CREDENTIAL> -> <REDACTED_CLOUD_CREDENTIAL_EXAMPLE>
             placeholder = placeholder.replace('>', `_${marker}>`);
+          } else if (finding.notReported?.startsWith("public")) {
+            // Meant to be public (a Firebase web key): still hidden, and the AI is told it is public.
+            placeholder = placeholder.replace('>', '_PUBLIC>');
           } else if (finding.notReported) {
             // Made up in another way (a sequence, words, a local address): still hidden,
             // but the AI is told it is an example so it does not report it either.

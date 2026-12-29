@@ -51,6 +51,20 @@ export class PlaceholderRegistry {
       enabled: true
     },
     {
+      id: "ph-password",
+      secretType: "Passwords",
+      placeholder: "<REDACTED_PASSWORD>",
+      description: "Placeholder for passwords written into code.",
+      enabled: true
+    },
+    {
+      id: "ph-app-secret",
+      secretType: "App Secrets",
+      placeholder: "<REDACTED_SECRET>",
+      description: "Placeholder for signing, session, webhook and encryption secrets.",
+      enabled: true
+    },
+    {
       id: "ph-cert",
       secretType: "Certificates",
       placeholder: "<REDACTED_CERTIFICATE>",

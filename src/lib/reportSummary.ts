@@ -275,7 +275,24 @@ export interface ReportIssue {
   quoteNotFound: boolean;
   /** The scanner's own name for the issue. */
   technicalName: string;
+  /** For a secret the secret detector found: which one and whose. */
+  secret: FoundSecret | null;
   finding: any;
+}
+
+/** A secret the scanner's secret detector found: never the value, at most its last 4 characters. */
+export interface FoundSecret {
+  /** Plain name that sits inside a sentence: "OpenAI API key", "password". */
+  name: string;
+  /** Whose: the service or host that issued it ("OpenAI", "Neon"). */
+  owner: string | null;
+  /** The variable or setting it is assigned to ("apiKey"). */
+  variable: string | null;
+  /** Last 4 characters of a long key, to find it in a dashboard. */
+  ending: string | null;
+  /** "project abcdefghij", "host db.example.com". */
+  detail: string | null;
+  rotate: 'service' | 'database' | 'own' | 'password' | 'privateKey' | 'unknown';
 }
 
 /** A piece of a "What this means for you" paragraph: words, or the number of the issue they are about. */
@@ -383,6 +400,9 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
   /\bAIza[0-9A-Za-z_-]{30,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+  /\b(?:gsk|hf|r8)_[A-Za-z0-9]{20,}/g,
+  /\b(?:sbp_(?:v0_)?|sb_secret_)[A-Za-z0-9_-]{16,}/g,
+  /\bwhsec_[A-Za-z0-9+/=]{16,}/g,
 ];
 
 /**
@@ -395,6 +415,8 @@ export function maskSecrets(text: string): string {
   for (const re of SECRET_PATTERNS) {
     out = out.replace(re, (m) => `${m.slice(0, Math.min(8, Math.floor(m.length / 3)))}••••••••`);
   }
+  // A password inside a connection string: postgres://user:password@host.
+  out = out.replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^:\s/@"'`<]*:)(?!<REDACTED)([^@\s"'`<]{3,})(@)/gi, '$1••••••••$3');
   return out;
 }
 
@@ -478,6 +500,75 @@ export function readableName(name: string): string {
 
 // ─── Issues ──────────────────────────────────────────────────────────────────
 
+const ROTATE_KINDS = new Set(['service', 'database', 'own', 'password', 'privateKey', 'unknown']);
+
+/** The scanner's description of a found secret (report.findings[].secret); null for anything else. */
+export function readFoundSecret(finding: any): FoundSecret | null {
+  const s = finding?.secret;
+  if (!s || typeof s !== 'object' || typeof s.name !== 'string' || !s.name.trim()) return null;
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+  return {
+    name: s.name.trim().slice(0, 80),
+    owner: text(s.owner, 40),
+    variable: text(s.variable, 64),
+    ending: typeof s.ending === 'string' && /^[A-Za-z0-9+/=_-]{1,4}$/.test(s.ending) ? s.ending : null,
+    detail: text(s.detail, 80),
+    rotate: ROTATE_KINDS.has(s.rotate) ? s.rotate : 'unknown',
+  };
+}
+
+/** "OpenAI API key", "npm token": a capital, except for names that are written lower case. */
+function capName(name: string): string {
+  return /^npm\b/.test(name) ? name : name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+const SETTINGS_FILE = /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.envrc|[^/]+\.env|\.npmrc|\.pypirc|\.netrc)$/i;
+
+/** Card title for a found secret: "OpenAI API key found in your code", "Stripe live secret key found in .env". */
+function secretTitle(secret: FoundSecret, file: string | null): string {
+  const settings = file && SETTINGS_FILE.test(file) ? file.split('/').pop() : null;
+  return `${capName(secret.name)} found in ${settings ?? 'your code'}`;
+}
+
+/** How to make one leaked secret useless, as one "Do this yourself" step. */
+function secretStep(secret: FoundSecret, file: string | null): string {
+  const which = [secret.detail, secret.ending ? `ends in …${secret.ending}` : null, !secret.ending && file ? file : null]
+    .filter(Boolean).join(', ');
+  const label = `${capName(secret.name)}${which ? ` (${which})` : ''}`;
+  const signIn = /jwt|session|nextauth|auth\.js/i.test(secret.name) ? ' (everyone will need to sign in again)' : '';
+  if (/service_role/.test(secret.name)) {
+    return `${label}: in your Supabase project's API settings, create a new secret key and turn off the old service_role key`;
+  }
+  switch (secret.rotate) {
+    case 'service':
+      return secret.owner
+        ? `${label}: make a new one in your ${secret.owner} account, then delete the old one so it stops working`
+        : `${label}: make a new one where it came from, then delete the old one`;
+    case 'database':
+      return `${label}: change the password ${secret.owner ? `in ${secret.owner}` : 'in your database settings'}, then update your connection string`;
+    case 'own':
+      return `${label}: replace it with a new long random value${signIn}`;
+    case 'password':
+      return `${label}: change this password everywhere it is used`;
+    case 'privateKey':
+      return `${label}: make a new key pair, and remove the old public key wherever it is trusted`;
+    default:
+      return `${label}: make a new one where it came from, then delete the old one`;
+  }
+}
+
+/**
+ * The leaked secrets in a phrase after "the" or "your": "leaked OpenAI API key",
+ * "leaked OpenAI API key and Stripe live secret key", "3 leaked secrets (OpenAI API key, … and 1 more)".
+ */
+function leakedList(secrets: FoundSecret[]): string {
+  const names = Array.from(new Set(secrets.map(s => s.name)));
+  if (names.length === 1) return `leaked ${names[0]}`;
+  if (names.length === 2) return `leaked ${names[0]} and ${names[1]}`;
+  const rest = names.length - 2;
+  return `${names.length} leaked secrets (${names[0]}, ${names[1]} and ${rest} more)`;
+}
+
 export function buildIssues(findings: any[]): ReportIssue[] {
   const security = (Array.isArray(findings) ? findings : [])
     .filter((f) => f !== null && typeof f === 'object' && isSecurity(f));
@@ -505,11 +596,12 @@ export function buildIssues(findings: any[]): ReportIssue[] {
       .filter((o: any) => o && (o.file || o.line) && !((o.file || file) === file && Number(o.line) === line))
       .map((o: any) => `${o.file || file || 'line'}${o.line ? `:${o.line}` : ''}`);
     const plain = key ? PLAIN_ISSUES[key] : fallbackPlain(finding, technicalName);
+    const secret = readFoundSecret(finding);
     return {
       n: i + 1,
       tier,
       key,
-      title: plain.title,
+      title: secret ? secretTitle(secret, file) : plain.title,
       tag: `${plain.tag}${cwe ? ` · ${cwe}` : ''}`,
       why: maskSecrets(sentences(description, 2, 300)),
       file,
@@ -518,6 +610,7 @@ export function buildIssues(findings: any[]): ReportIssue[] {
       alsoAt,
       quoteNotFound: finding.quoteNotFound === true,
       technicalName,
+      secret,
       finding,
     };
   });
@@ -632,7 +725,12 @@ function buildFixItems(issues: ReportIssue[]): FixItem[] {
   for (const item of groups) {
     const plain = item.issues[0].key ? PLAIN_ISSUES[item.issues[0].key] : undefined;
     const own = item.issues.map(i => i.finding.suggestion || i.finding.remediation).find(s => typeof s === 'string' && s.trim());
-    item.change = maskSecrets(changeText(own || plain?.change || 'Fix the problem described above.'));
+    const leakedIn = item.issues[0].key === 'secret' && item.issues.length > 1 ? secretPlaces(item.issues) : null;
+    item.change = leakedIn
+      // Several leaked secrets: one fix that fits each place, not the first secret's own.
+      ? [leakedIn.code ? plain!.change : null, leakedIn.settings.length ? `Delete ${leakedIn.settings.join(', ')} from the repository and add ${leakedIn.settings.length === 1 ? 'it' : 'them'} to .gitignore.` : null]
+        .filter(Boolean).join(' ')
+      : maskSecrets(changeText(own || plain?.change || 'Fix the problem described above.'));
     if (item.issues.length > 1) item.change += ' Apply the same fix in each place listed.';
   }
   return groups;
@@ -665,10 +763,42 @@ function renderItem(item: FixItem, index: number, kind: ScanKind): string[] {
   return out;
 }
 
+/** Where leaked secrets sit: in code, and/or in committed settings files (by file name). */
+function secretPlaces(issues: ReportIssue[]): { code: boolean; settings: string[] } {
+  const settings = new Set<string>();
+  let code = false;
+  for (const issue of issues) {
+    if (issue.file && SETTINGS_FILE.test(issue.file)) settings.add(issue.file);
+    else code = true;
+  }
+  return { code, settings: Array.from(settings) };
+}
+
+/** Most leaked secrets named one by one in "Do this yourself". */
+const MAX_SECRET_STEPS = 6;
+
 function buildHumanTasks(issues: ReportIssue[]): HumanTask[] {
   const tasks: HumanTask[] = [];
-  if (issues.some(i => i.key === 'secret')) {
-    const files = Array.from(new Set(issues.filter(i => i.key === 'secret').map(i => i.file).filter(Boolean))) as string[];
+  const leaked = issues.filter(i => i.key === 'secret');
+  const named = leaked.filter(i => i.secret);
+  if (named.length) {
+    // The detector said exactly which secrets leaked: one step for each, named, then where the new ones go.
+    const files = Array.from(new Set(leaked.map(i => i.file).filter(Boolean))) as string[];
+    const where = files.length ? ` (${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''})` : '';
+    const steps = Array.from(new Set(named.map(i => secretStep(i.secret!, i.file))));
+    const shown = steps.slice(0, MAX_SECRET_STEPS);
+    if (steps.length > shown.length) shown.push(`${steps.length - shown.length} more: see the list of issues above`);
+    if (leaked.length > named.length) shown.push("Any other leaked key: make a new one where it came from, then delete the old one");
+    tasks.push({
+      // Up to two secrets are named in the title with their files; more are named in the steps.
+      title: new Set(named.map(i => i.secret!.name)).size > 2
+        ? `Replace the ${new Set(named.map(i => i.secret!.name)).size} leaked secrets${where}`
+        : `Replace the ${leakedList(named.map(i => i.secret!))}${where}`,
+      why: "It was in your code, so assume someone already has it. Moving it out of the code doesn't undo the leak.",
+      steps: [...shown, "Put the new values in your hosting provider's settings (not in the code), then redeploy"],
+    });
+  } else if (leaked.length) {
+    const files = Array.from(new Set(leaked.map(i => i.file).filter(Boolean))) as string[];
     const where = files.length ? ` (${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''})` : '';
     tasks.push({
       title: `Replace the leaked secret key${where}`,
@@ -964,9 +1094,7 @@ export function buildReportModel(
     otherNotes,
     impact: buildImpact(report, issues),
     fix,
-    urgent: issues.some(i => i.key === 'secret')
-      ? "Replace your leaked secret key. Fixing the code doesn't stop someone who already copied it."
-      : null,
+    urgent: urgentSecretLine(issues),
     failedChecks,
     // The bullets under the verdict already say what was missing: no second, general line then.
     caveat: ctx.kind === 'paste' && status !== 'nothing' && !scanLimits.unseen.length
@@ -977,6 +1105,15 @@ export function buildReportModel(
     projectProgress: progress,
     fileLink: ctx.fileLink,
   };
+}
+
+/** The alert near the verdict when a secret leaked, naming the secrets the detector found. */
+function urgentSecretLine(issues: ReportIssue[]): string | null {
+  const leaked = issues.filter(i => i.key === 'secret');
+  if (!leaked.length) return null;
+  const named = leaked.filter(i => i.secret).map(i => i.secret!);
+  const what = named.length && named.length === leaked.length ? leakedList(named) : 'leaked secret key';
+  return `Replace your ${what}. Fixing the code doesn't stop someone who already copied it.`;
 }
 
 const LANGUAGE_BY_EXT: Record<string, string> = {
