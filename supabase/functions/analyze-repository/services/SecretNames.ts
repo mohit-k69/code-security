@@ -304,6 +304,32 @@ export function identifySecret(patternId: string, value: string, lineText: strin
       return service("Mailgun API key", "Mailgun");
     case "twilio-auth-token":
       return service("Twilio auth token", "Twilio");
+    case "gitlab-token": {
+      const kind = /^gl(\w+)-/.exec(value)?.[1] ?? "";
+      const names: Record<string, string> = {
+        pat: "GitLab personal access token", dt: "GitLab deploy token", rt: "GitLab runner token",
+        ptt: "GitLab pipeline trigger token", oas: "GitLab OAuth application secret", cbt: "GitLab CI/CD job token",
+        ft: "GitLab feed token", imt: "GitLab incoming email token", agent: "GitLab agent token",
+        soat: "GitLab SCIM token", ffct: "GitLab feature flags token",
+      };
+      return service(names[kind] ?? "GitLab token", "GitLab");
+    }
+    case "npm-access-token":
+      return service("npm access token", "npm");
+    case "pypi-token":
+      return service(value.startsWith("pypi-AgENdGVzdC5weXBp") ? "TestPyPI API token" : "PyPI API token", "PyPI");
+    case "digitalocean-token":
+      return service(
+        value.startsWith("doo_") ? "DigitalOcean OAuth token" : value.startsWith("dor_") ? "DigitalOcean refresh token" : "DigitalOcean personal access token",
+        "DigitalOcean",
+      );
+    case "shopify-token": {
+      const kind = value.slice(3, 5);
+      return service(
+        kind === "ss" ? "Shopify app shared secret" : kind === "ca" ? "Shopify custom app access token" : kind === "pa" ? "Shopify private app access token" : "Shopify Admin API access token",
+        "Shopify",
+      );
+    }
     case "github-token": {
       const kind = value.startsWith("github_pat_") ? "GitHub fine-grained personal access token"
         : value.startsWith("gho_") ? "GitHub OAuth access token"

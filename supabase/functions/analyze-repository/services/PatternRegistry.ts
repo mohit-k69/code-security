@@ -249,6 +249,56 @@ export class PatternRegistry {
       enabled: true,
     },
     {
+      id: "gitlab-token",
+      name: "GitLab Token",
+      category: "Authentication Tokens",
+      // glpat- (personal), gldt- (deploy), glrt- (runner), glptt- (pipeline trigger), gloas- (OAuth
+      // app secret), glcbt- (CI job), glft- (feed), glimt- (incoming mail), glagent-, glsoat-, glffct-.
+      regex: /(?<![A-Za-z0-9_-])gl(?:pat|dt|rt|ptt|oas|cbt|ft|imt|agent|soat|ffct)-[A-Za-z0-9_.-]{20,}/g,
+      description: "Detects GitLab tokens.",
+      examples: ["glpat-<20+ chars>"],
+      enabled: true,
+    },
+    {
+      id: "npm-access-token",
+      name: "npm Access Token",
+      category: "Authentication Tokens",
+      regex: /(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])/g,
+      description: "Detects npm access tokens anywhere (not only in .npmrc).",
+      examples: ["npm_<36 chars>"],
+      enabled: true,
+    },
+    {
+      id: "pypi-token",
+      name: "PyPI API Token",
+      category: "Authentication Tokens",
+      // A macaroon: pypi-AgEIcHlwaS5vcmc... (pypi.org) or pypi-AgENdGVzdC5weXBp... (test.pypi.org).
+      regex: /(?<![A-Za-z0-9_-])pypi-Ag[A-Za-z0-9_-]{70,}/g,
+      description: "Detects PyPI API tokens.",
+      examples: ["pypi-AgEIcHlwaS5vcmc<…>"],
+      enabled: true,
+    },
+    {
+      id: "digitalocean-token",
+      name: "DigitalOcean Token",
+      category: "Authentication Tokens",
+      // dop_v1_ (personal access), doo_v1_ (OAuth), dor_v1_ (refresh): 64 hex.
+      regex: /(?<![A-Za-z0-9_])do[por]_v1_[a-f0-9]{64}(?![A-Za-z0-9])/g,
+      description: "Detects DigitalOcean tokens.",
+      examples: ["dop_v1_<64 hex>"],
+      enabled: true,
+    },
+    {
+      id: "shopify-token",
+      name: "Shopify Token",
+      category: "API Keys",
+      // shpat_ (Admin API), shpca_ (custom app), shppa_ (private app), shpss_ (shared secret): 32 hex.
+      regex: /(?<![A-Za-z0-9_])shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}(?![A-Za-z0-9])/g,
+      description: "Detects Shopify access tokens and shared secrets.",
+      examples: ["shpat_<32 hex>"],
+      enabled: true,
+    },
+    {
       id: "github-token",
       name: "GitHub Token",
       category: "Authentication Tokens",

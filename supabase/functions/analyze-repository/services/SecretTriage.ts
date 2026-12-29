@@ -30,7 +30,7 @@ const SEQUENCES = ["0123456", "123456", "234567", "345678", "456789", "abcdef", 
 
 /** Prefixes that name the kind of key; the rest is the key itself. */
 const VENDOR_PREFIX =
-  /^(?:(?:sk|pk|rk)_(?:live|test)_|sk-(?:proj|svcacct|admin|None)-|sk-ant-[a-z]+\d*-|sk-or-v1-|sk-ant-|github_pat_|gh[pousr]_|glpat-|xoxe\.xox[bp]-|xox[bpaorse]-|xapp-|SG\.|re_|key-|npm_|sbp_(?:v0_)?|sb_secret_|whsec_|gsk_|hf_|r8_|sk-|AKIA|ASIA|AIza)/i;
+  /^(?:(?:sk|pk|rk)_(?:live|test)_|sk-(?:proj|svcacct|admin|None)-|sk-ant-[a-z]+\d*-|sk-or-v1-|sk-ant-|github_pat_|gh[pousr]_|gl(?:pat|dt|rt|ptt|oas|cbt|ft|imt|agent|soat|ffct)-|pypi-|do[por]_v1_|shp(?:at|ca|pa|ss)_|xoxe\.xox[bp]-|xox[bpaorse]-|xapp-|SG\.|re_|key-|npm_|sbp_(?:v0_)?|sb_secret_|whsec_|gsk_|hf_|r8_|sk-|AKIA|ASIA|AIza)/i;
 
 /** Hosts that only exist on a developer's machine or in docs. */
 const LOCAL_OR_DOC_HOST =

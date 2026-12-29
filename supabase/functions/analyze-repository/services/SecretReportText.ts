@@ -9,7 +9,7 @@ import type { SecretIdentity } from "./SecretNames.ts";
 /** Services billed by use, where a leaked key turns into charges. */
 const PAID_BY_USE = new Set([
   "OpenAI", "Anthropic", "OpenRouter", "Google AI Studio", "Groq", "Replicate", "Hugging Face",
-  "Mistral", "Cohere", "DeepSeek", "Perplexity", "ElevenLabs", "xAI", "AWS", "Google Cloud",
+  "Mistral", "Cohere", "DeepSeek", "Perplexity", "ElevenLabs", "xAI", "AWS", "Google Cloud", "DigitalOcean",
 ]);
 
 /** Services that send email for the app: a leaked key sends mail as you. */
@@ -42,6 +42,12 @@ function riskSentence(s: SecretIdentity): string {
   }
   if (s.owner && EMAIL_SERVICES.has(s.owner) && s.rotate === "service") {
     return `Anyone who has it can send email as you through ${s.owner}, such as phishing that looks like it comes from your domain.`;
+  }
+  if (s.owner === "Shopify" && s.rotate === "service") {
+    return "Anyone who has it can read and change your store: orders, products and customer details.";
+  }
+  if ((s.owner === "npm" || s.owner === "PyPI") && s.rotate === "service") {
+    return `Anyone who has it can publish new versions of your packages on ${s.owner}, which everyone who installs them would run.`;
   }
   if (s.owner === "Twilio" && s.rotate === "service") {
     return "Anyone who has it can send texts and make calls from your Twilio numbers, charged to your account.";

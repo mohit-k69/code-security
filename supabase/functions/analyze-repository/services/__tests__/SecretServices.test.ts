@@ -90,6 +90,15 @@ const mailgunNew = rand(HEX, 32) + "-" + rand(HEX, 8) + "-" + rand(HEX, 8);
 const twilioSid = "A" + "C" + rand(HEX, 32);
 const twilioToken = rand(HEX, 32);
 
+// ── Group 4: developer platforms ────────────────────────────────
+const gitlabPat = "gl" + "pat-" + rand(URL64, 20);
+const gitlabRunner = "gl" + "rt-" + rand(URL64, 24);
+const npmToken = "np" + "m_" + rand(AN, 36);
+const pypiToken = "py" + "pi-AgEIcHlwaS5vcmc" + rand(URL64, 150);
+const doToken = "do" + "p_v1_" + rand(HEX, 64);
+const shopifyToken = "sh" + "pat_" + rand(HEX, 32);
+const shopifySecret = "sh" + "pss_" + rand(HEX, 32);
+
 const CASES: Case[] = [
   { what: "Slack bot token", path: "bot.js", line: `const app = new App({ token: "${slackBot}" });`, secret: slackBot, patternId: "slack-token", name: "Slack bot token", owner: "Slack", variable: "token", redacted: `const app = new App({ token: "<REDACTED_AUTH_TOKEN>" });` },
   { what: "Slack user token", path: "bot.py", line: `client = WebClient(token="${slackUser}")`, secret: slackUser, patternId: "slack-token", name: "Slack user token", owner: "Slack" },
@@ -108,6 +117,14 @@ const CASES: Case[] = [
   { what: "Twilio auth token as an argument", path: "sms.js", line: `const client = twilio("${twilioSid}", "${twilioToken}");`, secret: twilioToken, patternId: "twilio-auth-token", name: "Twilio auth token", owner: "Twilio", variable: undefined },
   { what: "Twilio auth token in a variable", path: "sms.py", line: `from twilio.rest import Client\n\naccount_sid = "${twilioSid}"\nauth_token = "${twilioToken}"\nclient = Client(account_sid, auth_token)`, secret: twilioToken, patternId: "twilio-auth-token", name: "Twilio auth token", owner: "Twilio", variable: "auth_token" },
   { what: "Twilio auth token in .env", path: ".env", line: `TWILIO_ACCOUNT_SID=${twilioSid}\nTWILIO_AUTH_TOKEN=${twilioToken}`, secret: twilioToken, patternId: "twilio-auth-token", name: "Twilio auth token", owner: "Twilio" },
+  { what: "GitLab personal access token", path: "ci.sh", line: `curl --header "PRIVATE-TOKEN: ${gitlabPat}" https://gitlab.com/api/v4/projects`, secret: gitlabPat, patternId: "gitlab-token", name: "GitLab personal access token", owner: "GitLab" },
+  { what: "GitLab runner token", path: "config.toml", line: `  token = "${gitlabRunner}"`, secret: gitlabRunner, patternId: "gitlab-token", name: "GitLab runner token", owner: "GitLab" },
+  { what: "npm token in code", path: "publish.js", line: `const NPM_TOKEN = "${npmToken}";`, secret: npmToken, patternId: "npm-access-token", name: "npm access token", owner: "npm" },
+  { what: "npm token in .npmrc", path: ".npmrc", line: `//registry.npmjs.org/:_authToken=${npmToken}`, secret: npmToken, patternId: "npm-access-token", name: "npm access token", owner: "npm", redacted: "//registry.npmjs.org/:_authToken=<REDACTED_AUTH_TOKEN>" },
+  { what: "PyPI token", path: ".pypirc", line: `password = ${pypiToken}`, secret: pypiToken, patternId: "pypi-token", name: "PyPI API token", owner: "PyPI" },
+  { what: "DigitalOcean token", path: "deploy.py", line: `client = Client(token="${doToken}")`, secret: doToken, patternId: "digitalocean-token", name: "DigitalOcean personal access token", owner: "DigitalOcean" },
+  { what: "Shopify Admin API token", path: "shop.js", line: `headers: { "X-Shopify-Access-Token": "${shopifyToken}" },`, secret: shopifyToken, patternId: "shopify-token", name: "Shopify Admin API access token", owner: "Shopify" },
+  { what: "Shopify shared secret", path: "shop.rb", line: `ShopifyAPI::Context.setup(api_secret_key: "${shopifySecret}")`, secret: shopifySecret, patternId: "shopify-token", name: "Shopify app shared secret", owner: "Shopify" },
 ];
 
 // Doc placeholders and look-alikes: never reported, and code that is no secret stays as written.
