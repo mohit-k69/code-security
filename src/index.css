@@ -45,8 +45,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .cody-mobile-logo-rotate,
-  .cody-logo-rotate {
+  .cody-mobile-logo-rotate {
     transform-box: view-box;
     transform-origin: 50% 50%;
     animation: cody-turn-and-return 1.3s cubic-bezier(0.42, 0, 0.58, 1) 1 forwards;
@@ -54,11 +53,49 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cody-mobile-logo-rotate,
-  .cody-logo-rotate {
+  .cody-mobile-logo-rotate {
     animation: none !important;
     transform: none !important;
   }
+}
+
+/* Sign-in intro (src/Onboarding.tsx). "Welcome to Cody" holds for a second, then flips forward
+   and down around its bottom edge; as it goes, the Cody sign drops in from above, the word a beat
+   later, each settling with a small give. Only transform and opacity change, so the browser runs
+   it on the graphics chip, apart from the page's own loading work. The logo's resting style is
+   its final place: the animation alone hides it at first, so it can never stay hidden. */
+@media (prefers-reduced-motion: no-preference) {
+  .cody-intro-welcome {
+    transform-origin: 50% 100%;
+    backface-visibility: hidden;
+    animation: cody-intro-flip 650ms cubic-bezier(0.3, 0, 0.65, 0.3) 1000ms both;
+  }
+  .cody-intro-mark { animation: cody-intro-drop 850ms linear 1480ms both; }
+  .cody-intro-word { animation: cody-intro-drop 850ms linear 1570ms both; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cody-intro-welcome { visibility: hidden; }
+}
+
+@keyframes cody-intro-flip {
+  0% { transform: perspective(560px) rotateX(0deg); opacity: 1; }
+  65% { opacity: 1; }
+  100% { transform: perspective(560px) rotateX(-90deg); opacity: 0; }
+}
+
+@keyframes cody-intro-drop {
+  0% {
+    transform: translate3d(0, -120px, 0);
+    opacity: 0;
+    animation-timing-function: cubic-bezier(0.22, 0.7, 0.3, 1);
+  }
+  25% { opacity: 1; }
+  62% {
+    transform: translate3d(0, 5px, 0);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.4, 1);
+  }
+  100% { transform: translate3d(0, 0, 0); opacity: 1; }
 }
 
 /* Header logo: a silver 3D "C" that slowly turns left and right. Layers stacked in depth give it

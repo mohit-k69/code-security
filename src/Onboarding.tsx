@@ -431,9 +431,23 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
 
       <div className="flex-1 flex flex-col items-center justify-center bg-white px-6 sm:px-8 py-8 lg:py-0 overflow-y-auto lg:overflow-hidden min-h-[100dvh] lg:min-h-0">
         <div className="w-full max-w-[380px] lg:max-w-[440px] flex flex-col items-center my-auto">
-          <div className="flex items-center gap-3 mb-[28px]">
-            <CodeVibeIcon size={34} variant="dark" className="shrink-0 cody-logo-rotate" />
-            <span className="font-bold text-[31px] text-[#3A2722] tracking-tight leading-none">Cody</span>
+          {/* Welcome intro: "Welcome to Cody" flips forward and down, then the Cody sign and
+              word drop into its place (index.css, .cody-intro-*). Both share one fixed-size spot,
+              so nothing below moves. With Reduce Motion on, only the logo shows. */}
+          <div className="grid place-items-center w-full h-11 mb-6 lg:mb-[26px]">
+            <h2 className="sr-only">Welcome to Cody</h2>
+            <p
+              aria-hidden="true"
+              className="cody-intro-welcome col-start-1 row-start-1 text-[34px] lg:text-[26px] font-bold lg:font-semibold text-gray-900 tracking-tight leading-none whitespace-nowrap pointer-events-none select-none"
+            >
+              Welcome to Cody
+            </p>
+            <div className="col-start-1 row-start-1 flex items-center gap-3">
+              <span className="cody-intro-mark inline-flex">
+                <CodeVibeIcon size={34} variant="dark" className="shrink-0" />
+              </span>
+              <span className="cody-intro-word font-bold text-[31px] text-[#3A2722] tracking-tight leading-none">Cody</span>
+            </div>
           </div>
 
           <div className="w-full relative min-h-0 lg:min-h-0 flex flex-col items-center justify-start lg:justify-center pt-0 lg:pt-0">
