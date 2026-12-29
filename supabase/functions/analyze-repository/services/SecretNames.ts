@@ -108,6 +108,25 @@ const DB_HOSTS: [RegExp, string][] = [
   [/(?:^|\.)prisma\.io$/i, "Prisma"],
 ];
 
+/** Hosts of services that take a password or token in a web address (git remotes, registries, mail). */
+const URL_HOSTS: [RegExp, string][] = [
+  [/(?:^|\.)github\.com$/i, "GitHub"],
+  [/(?:^|\.)gitlab\.com$/i, "GitLab"],
+  [/(?:^|\.)bitbucket\.org$/i, "Bitbucket"],
+  [/(?:^|\.)(?:dev\.azure\.com|visualstudio\.com)$/i, "Azure"],
+  [/(?:^|\.)sendgrid\.net$/i, "SendGrid"],
+  [/(?:^|\.)mailgun\.org$/i, "Mailgun"],
+  [/(?:^|\.)postmarkapp\.com$/i, "Postmark"],
+  [/(?:^|\.)(?:sendinblue|brevo)\.com$/i, "Brevo"],
+  [/(?:^|\.)resend\.com$/i, "Resend"],
+  [/(?:^|\.)(?:gmail|googlemail)\.com$/i, "Google"],
+  [/(?:^|\.)amazonaws\.com$/i, "AWS"],
+  [/(?:^|\.)npmjs\.(?:org|com)$/i, "npm"],
+  [/(?:^|\.)pypi\.org$/i, "PyPI"],
+  [/(?:^|\.)docker\.io$/i, "Docker Hub"],
+  [/(?:^|\.)jfrog\.io$/i, "JFrog"],
+];
+
 const DB_ENGINES: [RegExp, string, string][] = [
   // [scheme, engine, what the password unlocks]
   [/^postgres/i, "PostgreSQL", "database password"],
@@ -196,7 +215,7 @@ export function nameFromVariable(variable: string | undefined, fallback: string)
 }
 
 /** Patterns that match a part of a web address rather than the whole of it. */
-const URL_EMBEDDED = new Set(["slack-webhook-url", "discord-webhook-url"]);
+const URL_EMBEDDED = new Set(["slack-webhook-url", "discord-webhook-url", "url-password"]);
 
 const PRIVATE_KEY_TYPES: Record<string, string> = {
   RSA: "RSA private key",
@@ -373,6 +392,25 @@ export function identifySecret(patternId: string, value: string, lineText: strin
         ...v,
         ...(host ? { detail: `host ${host}` } : {}),
         rotate: "database",
+      };
+    }
+    case "url-password": {
+      const scheme = /([a-z][a-z0-9+.-]*):\/\/[^:\s/@]*:$/i.exec(lineText.slice(0, startIndex))?.[1]?.toLowerCase() ?? "";
+      const host = /^@([^\s/:?#"'`<>]+)/.exec(lineText.slice(startIndex + value.length))?.[1] ?? "";
+      const owner = URL_HOSTS.find(([re]) => re.test(host))?.[1];
+      const byScheme = /^smtps?$/.test(scheme) ? "email (SMTP) password"
+        : /^(?:s?ftps?)$/.test(scheme) ? "FTP password"
+        : scheme === "ssh" ? "SSH password"
+        : undefined;
+      const kind = owner
+        ? `${owner} ${byScheme ?? "password or token"}`
+        : byScheme ?? "password in a web address";
+      return {
+        name: kind,
+        ...(owner ? { owner } : {}),
+        ...v,
+        ...(host ? { detail: `host ${host}` } : {}),
+        rotate: owner ? "service" : "password",
       };
     }
     case "npm-auth-token":

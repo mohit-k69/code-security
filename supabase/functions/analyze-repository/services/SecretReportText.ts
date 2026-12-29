@@ -69,8 +69,12 @@ function riskSentence(s: SecretIdentity): string {
       if (/jwt|session|nextauth|auth\.js/.test(name)) return "Anyone who has it can make their own login tokens and sign in as any user.";
       if (/encryption/.test(name)) return "Anyone who has it can decrypt the data it protects.";
       return "Anyone who has it can forge what your app signs or checks with it.";
-    case "password":
-      return "Anyone who can read this code can use this password.";
+    case "password": {
+      const host = /^host (\S+)$/.exec(s.detail ?? "")?.[1];
+      return host
+        ? `Anyone who can read this code can sign in to ${host} with it.`
+        : "Anyone who can read this code can use this password.";
+    }
     case "privateKey":
       return /ssh/.test(name)
         ? "Anyone who has it can log in wherever this key is trusted."

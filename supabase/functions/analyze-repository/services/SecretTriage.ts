@@ -119,6 +119,17 @@ export function fakeSecretReason(input: TriageInput): string | null {
     return null;
   }
 
+  if (patternId === "url-password") {
+    const host = /^@([^\s/:?#"'`<>]+)/.exec(lineText.slice(startIndex + matchedValue.length))?.[1] ?? "";
+    const reason = madeUpReason(matchedValue);
+    if (reason) return reason;
+    if (LOCAL_OR_DOC_HOST.test(host)) return "local or example address";
+    if (/^[A-Z][A-Z0-9_]*$/.test(matchedValue)) return "a placeholder name (TOKEN, PASSWORD)";
+    if (isWordAndCount(matchedValue)) return "a word and counting digits (key_1234)";
+    if (DEFAULT_PASSWORDS.has(matchedValue.toLowerCase()) && isCommentLine(lineText)) return "default password in a comment";
+    return null;
+  }
+
   const body = matchedValue.replace(/^Bearer\s+/i, "").replace(VENDOR_PREFIX, "");
   const reason = madeUpReason(body);
   if (reason) return reason;
@@ -198,6 +209,20 @@ function isFirebaseWebKey(lineText: string, startIndex: number, nearby: string):
   if (/gemini|genai|generative|google_?ai|aistudio|vertex/i.test(name)) return false;
   if (/firebase/i.test(name)) return true;
   return /^apiKey$/i.test(name) && /authDomain|firebaseapp\.com|firebaseConfig|messagingSenderId|initializeApp/i.test(nearby);
+}
+
+/**
+ * A short word followed by counting digits (key_1234, pass_7890, token-345): how docs write a
+ * stand-in password. Counting wraps after 9, so 7890 counts too.
+ */
+function isWordAndCount(value: string): boolean {
+  const m = /^[A-Za-z]{2,10}[_-]?(\d{3,6})$/.exec(value);
+  if (!m) return false;
+  const digits = m[1];
+  for (let i = 1; i < digits.length; i++) {
+    if (Number(digits[i]) !== (Number(digits[i - 1]) + 1) % 10) return false;
+  }
+  return true;
 }
 
 function isCommentLine(line: string): boolean {

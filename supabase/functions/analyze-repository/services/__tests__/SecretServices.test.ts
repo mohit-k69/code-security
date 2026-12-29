@@ -99,6 +99,12 @@ const doToken = "do" + "p_v1_" + rand(HEX, 64);
 const shopifyToken = "sh" + "pat_" + rand(HEX, 32);
 const shopifySecret = "sh" + "pss_" + rand(HEX, 32);
 
+// ── Group 5: passwords inside web addresses ─────────────────────
+const gitPassword = rand(AN, 14) + "#" + rand(AN, 4);
+const smtpPassword = rand(URL64, 30);
+const ftpPassword = rand(AN, 12) + "!";
+const proxyPassword = rand(AN, 16);
+
 const CASES: Case[] = [
   { what: "Slack bot token", path: "bot.js", line: `const app = new App({ token: "${slackBot}" });`, secret: slackBot, patternId: "slack-token", name: "Slack bot token", owner: "Slack", variable: "token", redacted: `const app = new App({ token: "<REDACTED_AUTH_TOKEN>" });` },
   { what: "Slack user token", path: "bot.py", line: `client = WebClient(token="${slackUser}")`, secret: slackUser, patternId: "slack-token", name: "Slack user token", owner: "Slack" },
@@ -125,6 +131,11 @@ const CASES: Case[] = [
   { what: "DigitalOcean token", path: "deploy.py", line: `client = Client(token="${doToken}")`, secret: doToken, patternId: "digitalocean-token", name: "DigitalOcean personal access token", owner: "DigitalOcean" },
   { what: "Shopify Admin API token", path: "shop.js", line: `headers: { "X-Shopify-Access-Token": "${shopifyToken}" },`, secret: shopifyToken, patternId: "shopify-token", name: "Shopify Admin API access token", owner: "Shopify" },
   { what: "Shopify shared secret", path: "shop.rb", line: `ShopifyAPI::Context.setup(api_secret_key: "${shopifySecret}")`, secret: shopifySecret, patternId: "shopify-token", name: "Shopify app shared secret", owner: "Shopify" },
+  { what: "password in a GitHub remote", path: ".git-credentials", line: `https://deploy:${gitPassword}@github.com`, secret: gitPassword, patternId: "url-password", name: "GitHub password or token", owner: "GitHub", redacted: "https://deploy:<REDACTED_PASSWORD>@github.com" },
+  { what: "password in an SMTP address", path: ".env", line: `SMTP_URL=smtp://apikey:${smtpPassword}@smtp.sendgrid.net:587`, secret: smtpPassword, patternId: "url-password", name: "SendGrid email (SMTP) password", owner: "SendGrid", variable: "SMTP_URL" },
+  { what: "password in an FTP address", path: "deploy.py", line: `ftp = urlopen("ftp://admin:${ftpPassword}@files.mycompany.com/backup")`, secret: ftpPassword, patternId: "url-password", name: "FTP password", redacted: `ftp = urlopen("ftp://admin:<REDACTED_PASSWORD>@files.mycompany.com/backup")` },
+  { what: "word-and-number password that does not count", path: "app.py", line: 'MQ = "https://svc:winter2931@mq.mycompany.com"', secret: "winter2931", patternId: "url-password", name: "password in a web address" },
+  { what: "password in a proxy address", path: "client.py", line: `PROXY = "http://bob:${proxyPassword}@proxy.corp.net:3128"`, secret: proxyPassword, patternId: "url-password", name: "password in a web address", variable: "PROXY" },
 ];
 
 // Doc placeholders and look-alikes: never reported, and code that is no secret stays as written.

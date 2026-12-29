@@ -371,6 +371,19 @@ export class PatternRegistry {
       enabled: true,
     },
     {
+      id: "url-password",
+      name: "Password in a Web Address",
+      category: "Passwords",
+      // scheme://user:password@host for any scheme the database rule above does not cover
+      // (https, smtp, ftp, ssh, git+https...). Only the password is hidden: the user and host stay.
+      // A password holds no "/" or "@" (they must be %-encoded), which keeps out host:port/path@x.
+      // ${VAR}, <placeholder> and %s are not values.
+      regex: /(?<=\b[a-z][a-z0-9+.-]{1,20}:\/\/[^:\s/@"'`<>]{0,64}:)(?![$<{%])[^@\s/"'`<>]{3,}(?=@[A-Za-z0-9[])/gi,
+      description: "Detects passwords written into web addresses.",
+      examples: ["https://user:…@host"],
+      enabled: true,
+    },
+    {
       id: "hardcoded-password",
       name: "Hardcoded Password",
       category: "Passwords",
