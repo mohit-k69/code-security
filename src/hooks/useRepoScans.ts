@@ -37,7 +37,8 @@ interface Options {
  * scans one PR or the whole project, and opens earlier reports. Scans run on the
  * server, which checks the daily limit and saves each finished scan to history.
  */
-const listRequest = (repo: RepoScanTarget): RepoRequest => ({ ...repo.request, provider: repo.provider });
+/** What the server is asked for a repository's pull request list. */
+export const listRequest = (repo: RepoScanTarget): RepoRequest => ({ ...repo.request, provider: repo.provider });
 
 export function useRepoScans({
   target,

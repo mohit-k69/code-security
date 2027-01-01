@@ -1,8 +1,9 @@
 import React from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
-import { Lock, Globe, Clock, Check, GitBranch, FolderGit, Loader2 } from 'lucide-react';
+import { Lock, Globe, Clock, Check, GitBranch, FolderGit } from 'lucide-react';
 import { BitbucketRepo } from '../../../hooks/useBitbucket';
 import { prefetchIntent } from '../../../lib/prefetchIntent';
+import { RepoListPlaceholder } from '../shared/RepoListPlaceholder';
 
 interface BitbucketRepoListProps {
   repos: BitbucketRepo[];
@@ -30,12 +31,7 @@ export function BitbucketRepoList({
     : { duration: 0.45, ease: [0.16, 1, 0.3, 1] };
 
   if (isFetching && repos.length === 0) {
-    return (
-      <div className="py-20 flex flex-col items-center justify-center text-gray-400 gap-3">
-        <Loader2 className="w-8 h-8 animate-spin text-[#0052CC]" />
-        <p className="text-sm font-medium text-gray-600">Loading your Bitbucket repositories...</p>
-      </div>
-    );
+    return <RepoListPlaceholder viewStyle={viewStyle} label="Loading your Bitbucket repositories..." />;
   }
 
   if (repos.length === 0) {

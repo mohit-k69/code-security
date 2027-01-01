@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, ChevronDown, FileText, ChevronRight, AlertTriangle, ArrowLeft, X, ExternalLink, Loader2 } from 'lucide-react';
+import { Search, ChevronDown, FileText, ChevronRight, AlertTriangle, ArrowLeft, X, ExternalLink } from 'lucide-react';
 import { safePrUrl, type ReviewedItem, peekReviewReport, preloadReviewReport, withFullReport } from '../../lib/reviewsService';
 import { prefetchIntent } from '../../lib/prefetchIntent';
 import { formatTimeAgo } from '../../lib/timeAgo';
@@ -61,10 +61,37 @@ function SavedReview({ review, onBack }: { key?: React.Key; review: ReviewedItem
   }, [review, full, attempt]);
 
   if (full === undefined) {
+    // The report's outline (with a working Back button) while its full text loads.
+    const bar = 'rounded-full bg-gray-100 animate-pulse motion-reduce:animate-none';
     return (
-      <div className="flex-1 flex items-center justify-center bg-white" role="status" aria-live="polite">
-        <Loader2 className="w-5 h-5 text-gray-400 animate-spin" aria-hidden="true" />
+      <div className="flex-1 flex flex-col min-w-0 bg-white overflow-hidden" role="status" aria-live="polite">
         <span className="sr-only">Opening this review</span>
+        <div className="w-full max-w-5xl mx-auto px-3.5 sm:px-6 md:px-8 pt-4 pb-12 space-y-4 text-left">
+          <div>
+            <button
+              onClick={onBack}
+              aria-label="Back to Reviews"
+              title="Back to Reviews"
+              className="p-2 -ml-1 sm:-ml-2 rounded-lg text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition-colors cursor-pointer inline-flex items-center shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          </div>
+          <div aria-hidden="true" className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 sm:p-5 flex flex-col gap-3">
+            <div className={`${bar} bg-white h-5 w-24`} />
+            <p className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight break-words">{review.name}</p>
+            <div className="pt-1 grid grid-cols-2 sm:grid-cols-4 gap-4">
+              {[0, 1, 2, 3].map((i) => <div key={i} className={`${bar} bg-white h-3.5 w-3/4`} />)}
+            </div>
+          </div>
+          {[0, 1].map((i) => (
+            <div key={i} aria-hidden="true" className="border border-gray-200 rounded-xl p-5 flex flex-col gap-3">
+              <div className={`${bar} h-4 w-1/3`} />
+              <div className={`${bar} h-3 w-5/6`} />
+              <div className={`${bar} h-3 w-2/3`} />
+            </div>
+          ))}
+        </div>
       </div>
     );
   }

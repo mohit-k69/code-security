@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import { Upload, Clipboard, Github, Check } from 'lucide-react';
+import { prefetchIntent } from '../../lib/prefetchIntent';
 
 interface WorkflowSelectorProps {
   setActiveWorkflow: (workflow: 'none' | 'upload' | 'paste' | 'github' | 'sync') => void;
@@ -9,6 +10,8 @@ interface WorkflowSelectorProps {
   hasPastedCode: boolean;
   githubConnected: boolean;
   onClearState: () => void;
+  /** The pointer rests on (or presses) Sync Code: the repository lists can start loading. */
+  onAboutToSync?: () => void;
 }
 
 export function WorkflowSelector({
@@ -17,7 +20,8 @@ export function WorkflowSelector({
   uploadedFilesCount,
   hasPastedCode,
   githubConnected,
-  onClearState
+  onClearState,
+  onAboutToSync
 }: WorkflowSelectorProps) {
   return (
     <motion.div 
@@ -110,6 +114,7 @@ export function WorkflowSelector({
           id="sync-code-card-btn"
           type="button"
           onClick={() => setActiveWorkflow('sync')}
+          {...(onAboutToSync ? prefetchIntent(() => { onAboutToSync(); return false; }) : {})}
           className={`w-[142px] min-[360px]:w-[160px] min-[375px]:w-[168px] min-[390px]:w-[176px] min-[414px]:w-[187px] md:w-[145px] h-[78px] min-[360px]:h-[87px] min-[375px]:h-[92px] min-[390px]:h-[96px] min-[414px]:h-[102px] md:h-[110px] flex flex-col items-start justify-end gap-1.5 min-[375px]:gap-2 md:items-center md:justify-center md:gap-3 rounded-2xl md:rounded-3xl border shadow-xs md:shadow-sm hover:shadow-md transition-all group p-3.5 min-[360px]:p-4 min-[375px]:p-4.5 md:p-3 cursor-pointer ${
             githubConnected
               ? 'bg-emerald-50/80 border-emerald-300'

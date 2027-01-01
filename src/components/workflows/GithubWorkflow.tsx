@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { GithubRepo, GithubConnectionStatus } from '../../hooks/useGithub';
 import { type ReviewedItem, reviewedItemFromServerScan, loadReviewReport } from '../../lib/reviewsService';
-import { cachedPullRequestList, loadPullRequestList, type PullRequestList, type PullRequestListItem } from '../../lib/pullRequestList';
+import { cachedPullRequestList, loadPullRequestList, preloadPullRequestLists, type PullRequestList, type PullRequestListItem } from '../../lib/pullRequestList';
 import { DAILY_LIMIT_REACHED_MESSAGE, readFunctionError, isDailyLimitError } from '../../lib/scanQuota';
 import { type User } from '../../hooks/useAuth';
 import { trackEvent } from '../../lib/posthog';
@@ -16,6 +15,7 @@ import { SetupIncompleteError, ConnectionError, GenericError } from './github/Gi
 import { GithubRepoList } from './github/GithubRepoList';
 import { GithubAnalysisModals, AnalysisState } from './github/GithubAnalysisModals';
 import { PullRequestPicker } from './shared/PullRequestPicker';
+import { RepoListPlaceholder } from './shared/RepoListPlaceholder';
 
 /** A GitHub repository as the server identifies it, for its pull request list. */
 const prListRequest = (repo: GithubRepo) => ({ provider: 'github', owner: repo.owner.login, repo: repo.name });
@@ -145,6 +145,15 @@ export function GithubWorkflow({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRepoKey, loadPrList]);
+
+  // With the repository list on screen, the first repositories' pull requests load in the background.
+  const topReposKey = githubRepos.slice(0, 3).map((repo) => repo.id).join(',');
+  const isListShowing = !selectedRepo && githubRepos.length > 0;
+  useEffect(() => {
+    if (!isListShowing) return;
+    return preloadPullRequestLists(userId, githubRepos.slice(0, 3).map(prListRequest));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the first repositories' ids
+  }, [isListShowing, topReposKey, userId]);
 
   const openRepo = (repo: GithubRepo) => {
     setAnalysisResult(null);
@@ -403,10 +412,7 @@ export function GithubWorkflow({
       
       <div className={`flex-1 flex flex-col ${selectedRepoId !== null ? 'max-w-full' : 'max-w-6xl'} mx-auto w-full pt-4 h-[calc(100vh-200px)]`}>
         {githubConnectionStatus === 'checking' ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-gray-400">
-            <Loader2 className="w-8 h-8 animate-spin mb-4 text-emerald-500" />
-            <p className="text-[14px]">Fetching your repositories...</p>
-          </div>
+          <RepoListPlaceholder viewStyle={viewStyle} label="Fetching your repositories..." />
         ) : !isGithubConnected ? (
           <ConnectionError 
             githubReposError={githubReposError} 
@@ -417,10 +423,7 @@ export function GithubWorkflow({
           />
         ) : isFetchingRepos && githubRepos.length === 0 ? (
           // First load only: a refresh keeps the list on screen (the header's icon spins).
-          <div className="flex-1 flex flex-col items-center justify-center text-gray-400">
-            <Loader2 className="w-8 h-8 animate-spin mb-4 text-emerald-500" />
-            <p className="text-[14px]">Fetching your repositories...</p>
-          </div>
+          <RepoListPlaceholder viewStyle={viewStyle} label="Fetching your repositories..." />
         ) : githubRepos.length > 0 ? (
           <div className="flex flex-col h-full">
             {repoBody}

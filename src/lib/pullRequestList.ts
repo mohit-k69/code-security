@@ -154,6 +154,47 @@ export function loadPullRequestList(
   return loadShared(userId, listKey(repoRequest), () => fetchPullRequestList(repoRequest), options);
 }
 
+// Repositories whose list was already loaded ahead this session (tried once, even if it failed).
+const preloaded = new Set<string>();
+
+/**
+ * Loads, one after another in a quiet moment, the lists of the first repositories on screen (the
+ * most recently active, so the likeliest to be opened), so opening one shows its list at once.
+ * Each repository is loaded ahead at most once per session; a failure stops the rest. Returns a
+ * function that stops what has not started yet (the person opened a repository or left).
+ */
+export function preloadPullRequestLists(
+  userId: string | null | undefined,
+  repoRequests: RepoRequest[],
+  limit = 3,
+): () => void {
+  if (!userId || typeof window === 'undefined') return () => {};
+  const todo = repoRequests
+    .slice(0, limit)
+    .filter((request) => !preloaded.has(`${userId}|${listKey(request)}`) && !cachedPullRequestList(userId, request));
+  if (todo.length === 0) return () => {};
+
+  let stopped = false;
+  const run = async () => {
+    for (const request of todo) {
+      if (stopped) return;
+      preloaded.add(`${userId}|${listKey(request)}`);
+      try {
+        await loadPullRequestList(userId, request);
+      } catch {
+        return;
+      }
+    }
+  };
+  const idle = (window as any).requestIdleCallback as ((cb: () => void, opts?: { timeout: number }) => number) | undefined;
+  const handle = idle ? idle(() => void run(), { timeout: 1500 }) : window.setTimeout(() => void run(), 300);
+  return () => {
+    stopped = true;
+    if (idle) (window as any).cancelIdleCallback?.(handle);
+    else window.clearTimeout(handle);
+  };
+}
+
 /** When a PR was last updated, e.g. "2h ago". */
 export function formatUpdatedAgo(value: string | null, now: Date = new Date()): string | null {
   return formatTimeAgo(value, now);

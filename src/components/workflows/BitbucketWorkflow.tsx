@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { Loader2 } from 'lucide-react';
 import { useBitbucket } from '../../hooks/useBitbucket';
-import { useRepoScans, type RepoScanTarget } from '../../hooks/useRepoScans';
+import { useRepoScans, listRequest, type RepoScanTarget } from '../../hooks/useRepoScans';
+import { preloadPullRequestLists } from '../../lib/pullRequestList';
 import { User } from '../../hooks/useAuth';
 import { BitbucketHeader } from './bitbucket/BitbucketHeader';
 import { BitbucketConnectCard } from './bitbucket/BitbucketConnectCard';
 import { BitbucketRepoList } from './bitbucket/BitbucketRepoList';
 import { PullRequestPicker } from './shared/PullRequestPicker';
+import { RepoListPlaceholder } from './shared/RepoListPlaceholder';
 import { ReviewedItem } from '../../lib/reviewsService';
 import type { BitbucketRepo } from '../../hooks/useBitbucket';
 
@@ -102,6 +103,15 @@ export function BitbucketWorkflow({
     return () => onScanPendingReady?.(null);
   }, [onScanPendingReady, scanPending]);
 
+  // With the repository list on screen, the first repositories' pull requests load in the background.
+  const topReposKey = bitbucketRepos.slice(0, 3).map((repoInfo) => repoInfo.full_name).join(',');
+  const isListShowing = !selectedRepoFullName && bitbucketRepos.length > 0;
+  useEffect(() => {
+    if (!isListShowing) return;
+    return preloadPullRequestLists(user?.id, bitbucketRepos.slice(0, 3).map((repoInfo) => listRequest(bitbucketScanTarget(repoInfo))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the first repositories' names
+  }, [isListShowing, topReposKey, user?.id]);
+
   const closeRepo = () => {
     clearBitbucketSelection();
     setAnalysisResult(null);
@@ -169,10 +179,7 @@ export function BitbucketWorkflow({
 
       {/* Flow View Switch */}
       {isCheckingConnection ? (
-        <div className="py-20 flex flex-col items-center justify-center text-gray-400 gap-3 min-h-[400px]">
-          <Loader2 className="w-8 h-8 animate-spin text-[#0052CC]" />
-          <p className="text-sm font-medium text-gray-600">Loading your Bitbucket repositories...</p>
-        </div>
+        <RepoListPlaceholder viewStyle={viewStyle} label="Loading your Bitbucket repositories..." />
       ) : !isBitbucketConnected && bitbucketRepos.length === 0 ? (
         <BitbucketConnectCard
           linkError={linkError}

@@ -215,6 +215,29 @@ function StatusBadge({ item, isRecommended }: { item: PullRequestListItem; isRec
   );
 }
 
+/**
+ * The list's outline while it loads for the first time: the page keeps its shape (project card,
+ * then rows) and fills in, instead of a spinner in an empty page.
+ */
+function ListPlaceholder({ itemLabel }: { itemLabel: string }) {
+  const bar = 'rounded-full bg-gray-100 animate-pulse motion-reduce:animate-none';
+  return (
+    <div role="status" aria-live="polite" className="flex flex-col gap-2.5">
+      <span className="sr-only">Loading {itemLabel}s…</span>
+      {[0, 1, 2].map((row) => (
+        <div key={row} aria-hidden="true" className="bg-white border border-gray-200 rounded-2xl p-4 flex items-center gap-3">
+          <div className="min-w-0 flex-1 flex flex-col gap-2">
+            <div className={`${bar} h-4 w-16`} />
+            <div className={`${bar} h-3.5 ${row === 1 ? 'w-2/5' : 'w-3/5'}`} />
+            <div className={`${bar} h-3 w-1/3`} />
+          </div>
+          <div className={`${bar} h-8 w-20 shrink-0`} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function PullRequestPicker({
   repoName,
   itemLabel = 'pull request',
@@ -341,10 +364,7 @@ export function PullRequestPicker({
           </button>
         </div>
       ) : !list && isLoading ? (
-        <div className="flex flex-col items-center justify-center py-16 text-gray-400">
-          <Loader2 className="w-7 h-7 animate-spin mb-3 text-emerald-500" />
-          <p className="text-[13px]">Loading {itemLabel}s…</p>
-        </div>
+        <ListPlaceholder itemLabel={itemLabel} />
       ) : items.length === 0 ? (
         <div className="bg-white border border-gray-200 rounded-2xl p-8 flex flex-col items-center text-center">
           <div className="w-12 h-12 bg-gray-50 rounded-full flex items-center justify-center mb-3">

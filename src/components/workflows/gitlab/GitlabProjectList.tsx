@@ -1,8 +1,9 @@
 import React from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
-import { Lock, Globe, Clock, Check, GitBranch, FolderGit, Loader2 } from 'lucide-react';
+import { Lock, Globe, Clock, Check, GitBranch, FolderGit } from 'lucide-react';
 import { GitlabProject } from '../../../hooks/useGitlab';
 import { prefetchIntent } from '../../../lib/prefetchIntent';
+import { RepoListPlaceholder } from '../shared/RepoListPlaceholder';
 
 interface GitlabProjectListProps {
   projects: GitlabProject[];
@@ -30,12 +31,7 @@ export function GitlabProjectList({
     : { duration: 0.45, ease: [0.16, 1, 0.3, 1] };
 
   if (isFetching && projects.length === 0) {
-    return (
-      <div className="py-20 flex flex-col items-center justify-center text-gray-400 gap-3">
-        <Loader2 className="w-8 h-8 animate-spin text-[#E24329]" />
-        <p className="text-sm font-medium text-gray-600">Loading your GitLab projects...</p>
-      </div>
-    );
+    return <RepoListPlaceholder viewStyle={viewStyle} label="Loading your GitLab projects..." />;
   }
 
   if (projects.length === 0) {

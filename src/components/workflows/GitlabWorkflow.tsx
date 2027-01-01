@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { Loader2 } from 'lucide-react';
 import { useGitlab } from '../../hooks/useGitlab';
-import { useRepoScans, type RepoScanTarget } from '../../hooks/useRepoScans';
+import { useRepoScans, listRequest, type RepoScanTarget } from '../../hooks/useRepoScans';
+import { preloadPullRequestLists } from '../../lib/pullRequestList';
 import { User } from '../../hooks/useAuth';
 import { GitlabHeader } from './gitlab/GitlabHeader';
 import { GitlabConnectCard } from './gitlab/GitlabConnectCard';
 import { GitlabProjectList } from './gitlab/GitlabProjectList';
 import { PullRequestPicker } from './shared/PullRequestPicker';
+import { RepoListPlaceholder } from './shared/RepoListPlaceholder';
 import { ReviewedItem } from '../../lib/reviewsService';
 import type { GitlabProject } from '../../hooks/useGitlab';
 
@@ -100,6 +101,15 @@ export function GitlabWorkflow({
     return () => onScanPendingReady?.(null);
   }, [onScanPendingReady, scanPending]);
 
+  // With the project list on screen, the first projects' merge requests load in the background.
+  const topProjectsKey = gitlabProjects.slice(0, 3).map((project) => project.id).join(',');
+  const isListShowing = !selectedProjectId && gitlabProjects.length > 0;
+  useEffect(() => {
+    if (!isListShowing) return;
+    return preloadPullRequestLists(user?.id, gitlabProjects.slice(0, 3).map((project) => listRequest(gitlabScanTarget(project))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the first projects' ids
+  }, [isListShowing, topProjectsKey, user?.id]);
+
   const closeProject = () => {
     clearGitlabSelection();
     setAnalysisResult(null);
@@ -167,10 +177,7 @@ export function GitlabWorkflow({
 
       {/* Flow View Switch */}
       {gitlabConnectionStatus === 'checking' ? (
-        <div className="flex-1 flex flex-col items-center justify-center text-gray-400 min-h-[400px]">
-          <Loader2 className="w-8 h-8 animate-spin mb-4 text-emerald-500" />
-          <p className="text-[14px]">Connecting to GitLab...</p>
-        </div>
+        <RepoListPlaceholder viewStyle={viewStyle} label="Connecting to GitLab..." />
       ) : !isGitlabConnected && gitlabProjects.length === 0 ? (
         <GitlabConnectCard
           linkError={linkError}

@@ -94,6 +94,11 @@ export default function App() {
     refreshScanQuota
   } = useAnalysis(user);
 
+  // The pointer resting on Sync Code (or pressing it) on home: the repository lists start loading
+  // as if Sync Code were open, so they are ready by the time a provider is chosen.
+  const [isAboutToSync, setIsAboutToSync] = useState(false);
+  const syncListsWanted = activeWorkflow === 'sync' || (isAboutToSync && activeWorkflow === 'none');
+
   const {
     githubRepos,
     isFetchingRepos,
@@ -110,18 +115,18 @@ export default function App() {
     isDisconnecting,
     clearGithubSelection,
     clearGithubCache
-  } = useGithub(activeWorkflow, user);
+  } = useGithub(syncListsWanted ? 'sync' : activeWorkflow, user);
 
   const {
     gitlabConnectionStatus,
     clearGitlabCache
-  } = useGitlab(activeWorkflow === 'sync' ? 'sync' : 'none', user);
+  } = useGitlab(syncListsWanted ? 'sync' : 'none', user);
 
   const {
     bitbucketConnectionStatus,
     isBitbucketConnected,
     clearBitbucketCache
-  } = useBitbucket(activeWorkflow === 'sync' ? 'sync' : 'none', user);
+  } = useBitbucket(syncListsWanted ? 'sync' : 'none', user);
 
 
   // Automatically switch to the correct workflow if redirected back from OAuth Linking
@@ -398,6 +403,7 @@ export default function App() {
     if (isSignedIn) return;
     clearSessionCache();
     forgetReviewReports();
+    setIsAboutToSync(false);
   }, [isSignedIn]);
 
   const handleOpenProfileModal = () => {
@@ -614,6 +620,7 @@ export default function App() {
                               hasPastedCode={hasPastedCode}
                               githubConnected={githubConnected}
                               onClearState={handleReturnHome}
+                              onAboutToSync={() => setIsAboutToSync(true)}
                             />
                           )}
 
