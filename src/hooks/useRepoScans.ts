@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { fetchPullRequestList, type PullRequestList, type RepoRequest } from '../lib/pullRequestList';
-import { type ReviewedItem, reviewedItemFromServerScan, fetchReviewReport } from '../lib/reviewsService';
+import { cachedPullRequestList, loadPullRequestList, type PullRequestList, type RepoRequest } from '../lib/pullRequestList';
+import { type ReviewedItem, reviewedItemFromServerScan, loadReviewReport } from '../lib/reviewsService';
 import { DAILY_LIMIT_REACHED_MESSAGE, readFunctionError, isDailyLimitError } from '../lib/scanQuota';
 import { trackEvent } from '../lib/posthog';
 import { reportCommit } from '../lib/projectScan';
@@ -21,6 +21,8 @@ export interface RepoScanTarget {
 
 interface Options {
   target: RepoScanTarget | null;
+  /** The signed-in person: each repository's list is kept for them, so reopening it is instant. */
+  userId?: string | null;
   isLimitReached: boolean;
   reviewedItems: ReviewedItem[];
   setReviewedItems: React.Dispatch<React.SetStateAction<ReviewedItem[]>>;
@@ -35,8 +37,11 @@ interface Options {
  * scans one PR or the whole project, and opens earlier reports. Scans run on the
  * server, which checks the daily limit and saves each finished scan to history.
  */
+const listRequest = (repo: RepoScanTarget): RepoRequest => ({ ...repo.request, provider: repo.provider });
+
 export function useRepoScans({
   target,
+  userId,
   isLimitReached,
   reviewedItems,
   setReviewedItems,
@@ -52,28 +57,51 @@ export function useRepoScans({
   // The repository whose list is wanted now; answers for any other one are dropped.
   const currentKeyRef = useRef<string | null>(null);
 
-  const load = useCallback(async (repo: RepoScanTarget) => {
+  // Whether the open repository's list is on screen: a failed refresh then keeps it.
+  const shownForRef = useRef<string | null>(null);
+
+  const load = useCallback(async (repo: RepoScanTarget, options: { force?: boolean } = {}) => {
     currentKeyRef.current = repo.key;
     setIsLoading(true);
     setListError(null);
     try {
-      const next = await fetchPullRequestList({ ...repo.request, provider: repo.provider });
-      if (currentKeyRef.current === repo.key) setList(next);
+      const next = await loadPullRequestList(userId, listRequest(repo), options);
+      if (currentKeyRef.current === repo.key) {
+        setList(next);
+        shownForRef.current = repo.key;
+      }
     } catch (err: any) {
-      if (currentKeyRef.current === repo.key) setListError(err.message || 'Could not load the list.');
+      if (currentKeyRef.current !== repo.key) return;
+      if (shownForRef.current === repo.key) console.warn('Could not refresh the list:', err?.message || err);
+      else setListError(err.message || 'Could not load the list.');
     } finally {
       if (currentKeyRef.current === repo.key) setIsLoading(false);
     }
-  }, []);
+  }, [userId]);
 
-  // Load the list whenever a repository is opened; clear it when one is closed.
+  /** Starts loading a repository's list before it is opened (the pointer is resting on its card). */
+  const prefetch = useCallback((repo: RepoScanTarget): boolean => {
+    if (cachedPullRequestList(userId, listRequest(repo))) return false;
+    loadPullRequestList(userId, listRequest(repo)).catch(() => {});
+    return true;
+  }, [userId]);
+
+  // Load the list whenever a repository is opened; clear it when one is closed. A list loaded
+  // before shows at once, and the fresh one replaces it when it arrives.
   const targetKey = target?.key ?? null;
   useEffect(() => {
-    setList(null);
+    const kept = target ? cachedPullRequestList(userId, listRequest(target)) : null;
+    setList(kept);
+    shownForRef.current = kept && target ? target.key : null;
     setListError(null);
     setScanError('');
     if (target) {
-      load(target);
+      if (cachedPullRequestList(userId, listRequest(target), { freshOnly: true })) {
+        currentKeyRef.current = target.key;
+        setIsLoading(false);
+      } else {
+        load(target);
+      }
     } else {
       currentKeyRef.current = null;
       setIsLoading(false);
@@ -82,7 +110,7 @@ export function useRepoScans({
   }, [targetKey, load]);
 
   const reload = useCallback(() => {
-    if (target) load(target);
+    if (target) load(target, { force: true });
   }, [target, load]);
 
   /**
@@ -156,7 +184,7 @@ export function useRepoScans({
     } finally {
       setScanning(null);
       // The scanned PR moves to "Scanned" (or stays put if the scan failed).
-      if (currentKeyRef.current === repo.key) load(repo);
+      if (currentKeyRef.current === repo.key) load(repo, { force: true });
     }
   }, [target, isLimitReached, load, onScanQuotaChanged, setAnalysisResult, setIsAnalyzing, setReviewedItems]);
 
@@ -169,8 +197,9 @@ export function useRepoScans({
   /** Open an earlier report from history. Uses no scan. */
   const openReport = useCallback(async (reviewId: string) => {
     setScanError('');
-    const saved = reviewedItems.find((item) => item.id === reviewId)?.result;
-    const report = saved && saved.verdict ? saved : await fetchReviewReport(reviewId);
+    const saved = reviewedItems.find((item) => item.id === reviewId);
+    // The history list may hold only a short summary; the whole report is then fetched (and kept).
+    const report = saved?.reportLoaded !== false && saved?.result?.verdict ? saved.result : await loadReviewReport(reviewId);
     if (report) {
       setAnalysisResult(report);
     } else {
@@ -186,6 +215,7 @@ export function useRepoScans({
     scanError,
     clearScanError: () => setScanError(''),
     reload,
+    prefetch,
     scan,
     scanPending,
     openReport,

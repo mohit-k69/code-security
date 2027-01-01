@@ -10,7 +10,8 @@
  * Files are extracted STRICTLY into memory data structures, never to the host filesystem.
  */
 
-import JSZip from 'jszip';
+// Type only: the zip reader itself (about 100 KB) is downloaded when a .zip is uploaded.
+import type JSZip from 'jszip';
 import {
   UPLOAD_LIMITS,
   HAZARDOUS_EXTENSIONS,
@@ -118,9 +119,25 @@ export async function inspectAndExtractZip(
   }
 
   // 2. Load ZIP structure safely
+  let JSZipReader: typeof JSZip;
+  try {
+    JSZipReader = (await import('jszip')).default;
+  } catch {
+    // The reader could not be downloaded (offline): the file itself is not at fault.
+    return {
+      isSafe: false,
+      totalFilesDiscovered: 0,
+      acceptedFiles: [],
+      rejectedFiles: [],
+      warnings: [],
+      totalExtractedBytes: 0,
+      languagesDiscovered: new Set(),
+      error: 'Could not open the ZIP file right now. Check your connection and try again.',
+    };
+  }
   let zip: JSZip;
   try {
-    zip = await JSZip.loadAsync(zipBuffer, { checkCRC32: true });
+    zip = await JSZipReader.loadAsync(zipBuffer, { checkCRC32: true });
   } catch (err: any) {
     return {
       isSafe: false,

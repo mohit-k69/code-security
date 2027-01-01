@@ -58,7 +58,7 @@ async function runAllTests() {
     assert(useAuthCode.includes("isGithubLinked: Boolean(linked.isGithubLinked"), 'authoritative sync sets isGithubLinked via helper');
     // F: GitHub workflow loads repositories
     assert(useGithubCode.includes("const isGithubConnected = githubConnectionStatus === 'connected'"), 'useGithub derives isGithubConnected from githubConnectionStatus');
-    assert(useGithubCode.includes("if (activeWorkflow === 'github' && githubConnectionStatus === 'connected')"), 'useGithub triggers repository fetching when githubConnectionStatus is connected');
+    assert(useGithubCode.includes("(activeWorkflow === 'github' || activeWorkflow === 'sync') && githubConnectionStatus === 'connected'"), 'useGithub triggers repository fetching when githubConnectionStatus is connected (from Sync Code too, so the list is ready)');
     assert(githubWorkflowCode.includes("!isGithubConnected ?"), 'GithubWorkflow renders ConnectionError only when isGithubConnected is false');
   });
 

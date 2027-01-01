@@ -14,11 +14,17 @@ export default defineConfig(() => {
     build: {
       rollupOptions: {
         output: {
-          manualChunks: {
-            'vendor-react': ['react', 'react-dom'],
-            'vendor-supabase': ['@supabase/supabase-js'],
-            'vendor-motion': ['motion'],
-            'vendor-icons': ['lucide-react'],
+          // Libraries change far less often than the app, so each sits in its own file that the
+          // browser keeps between releases. Matched by path: a list of package names missed
+          // react-dom/client and framer-motion, which then landed in the app's own file.
+          // Libraries not named here (PostHog, JSZip) load only when needed.
+          manualChunks(id: string) {
+            if (!id.includes('/node_modules/')) return undefined;
+            if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'vendor-react';
+            if (id.includes('/node_modules/@supabase/')) return 'vendor-supabase';
+            if (/\/node_modules\/(motion|framer-motion|motion-dom|motion-utils)\//.test(id)) return 'vendor-motion';
+            if (id.includes('/node_modules/lucide-react/')) return 'vendor-icons';
+            return undefined;
           },
         },
       },

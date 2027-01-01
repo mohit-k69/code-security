@@ -2,7 +2,10 @@ import React, { useState, useEffect, useRef, useCallback, Suspense } from 'react
 import { useIsPhone } from './hooks/useIsPhone';
 import { motion, useReducedMotion } from 'motion/react';
 import { ChevronLeft } from 'lucide-react';
-import { supabase } from './lib/supabase';
+import { supabase, hasSavedSession } from './lib/supabase';
+import { lazyWithPreload, preloadWhenIdle } from './lib/lazyWithPreload';
+import { clearSessionCache } from './lib/sessionCache';
+import { forgetReviewReports } from './lib/reviewsService';
 import { identifyUser, resetUser, trackPageView, trackEvent } from './lib/posthog';
 
 // Hooks
@@ -22,18 +25,29 @@ import { DesktopScanLimit, PhoneScanLimit } from './components/layout/ScanLimit'
 import { WorkflowSelector } from './components/workflows/WorkflowSelector';
 import { ErrorBoundary, ReportCrashFallback } from './components/common/ErrorBoundary';
 
-// Lazily Loaded Feature Workflows & Modals for Fast Initial Render
-const Onboarding = React.lazy(() => import('./Onboarding'));
-const AccountSwitcherModal = React.lazy(() => import('./components/auth/AccountSwitcherModal').then(m => ({ default: m.AccountSwitcherModal })));
-const UploadWorkflow = React.lazy(() => import('./components/workflows/UploadWorkflow').then(m => ({ default: m.UploadWorkflow })));
-const PasteWorkflow = React.lazy(() => import('./components/workflows/PasteWorkflow').then(m => ({ default: m.PasteWorkflow })));
-const SecurityReportPanel = React.lazy(() => import('./components/workflows/SecurityReportPanel').then(m => ({ default: m.SecurityReportPanel })));
-const GithubWorkflow = React.lazy(() => import('./components/workflows/GithubWorkflow').then(m => ({ default: m.GithubWorkflow })));
-const GitlabWorkflow = React.lazy(() => import('./components/workflows/GitlabWorkflow').then(m => ({ default: m.GitlabWorkflow })));
-const BitbucketWorkflow = React.lazy(() => import('./components/workflows/BitbucketWorkflow').then(m => ({ default: m.BitbucketWorkflow })));
-const SyncCodeWorkflow = React.lazy(() => import('./components/workflows/SyncCodeWorkflow').then(m => ({ default: m.SyncCodeWorkflow })));
-const HistoryView = React.lazy(() => import('./components/analysis/HistoryView').then(m => ({ default: m.HistoryView })));
-const ProfileModal = React.lazy(() => import('./components/auth/ProfileModal').then(m => ({ default: m.ProfileModal })));
+// Screens and dialogs download separately from the start-up code; once home is showing, they
+// download in the background (see preloadWhenIdle below) so the first tap on each opens it at once.
+const Onboarding = lazyWithPreload(() => import('./Onboarding'));
+const AccountSwitcherModal = lazyWithPreload(() => import('./components/auth/AccountSwitcherModal').then(m => ({ default: m.AccountSwitcherModal })));
+const UploadWorkflow = lazyWithPreload(() => import('./components/workflows/UploadWorkflow').then(m => ({ default: m.UploadWorkflow })));
+const PasteWorkflow = lazyWithPreload(() => import('./components/workflows/PasteWorkflow').then(m => ({ default: m.PasteWorkflow })));
+const SecurityReportPanel = lazyWithPreload(() => import('./components/workflows/SecurityReportPanel').then(m => ({ default: m.SecurityReportPanel })));
+const GithubWorkflow = lazyWithPreload(() => import('./components/workflows/GithubWorkflow').then(m => ({ default: m.GithubWorkflow })));
+const GitlabWorkflow = lazyWithPreload(() => import('./components/workflows/GitlabWorkflow').then(m => ({ default: m.GitlabWorkflow })));
+const BitbucketWorkflow = lazyWithPreload(() => import('./components/workflows/BitbucketWorkflow').then(m => ({ default: m.BitbucketWorkflow })));
+const SyncCodeWorkflow = lazyWithPreload(() => import('./components/workflows/SyncCodeWorkflow').then(m => ({ default: m.SyncCodeWorkflow })));
+const HistoryView = lazyWithPreload(() => import('./components/analysis/HistoryView').then(m => ({ default: m.HistoryView })));
+const ProfileModal = lazyWithPreload(() => import('./components/auth/ProfileModal').then(m => ({ default: m.ProfileModal })));
+
+// In the order people usually open them.
+const SIGNED_IN_SCREENS = [SyncCodeWorkflow, PasteWorkflow, UploadWorkflow, SecurityReportPanel, HistoryView, GithubWorkflow, GitlabWorkflow, BitbucketWorkflow, ProfileModal];
+
+// No saved sign-in: the sign-in screen is what shows first, so download it alongside the app
+// rather than after the app has started. (A wrong guess only downloads it a little early.)
+if (typeof window !== 'undefined' && !hasSavedSession()) {
+  Onboarding.preload().catch(() => {});
+}
+
 import { saveRememberedAccount } from './lib/accountSwitcher';
 
 const FallbackSpinner = () => (
@@ -101,13 +115,13 @@ export default function App() {
   const {
     gitlabConnectionStatus,
     clearGitlabCache
-  } = useGitlab('sync', user);
+  } = useGitlab(activeWorkflow === 'sync' ? 'sync' : 'none', user);
 
   const {
     bitbucketConnectionStatus,
     isBitbucketConnected,
     clearBitbucketCache
-  } = useBitbucket('sync', user);
+  } = useBitbucket(activeWorkflow === 'sync' ? 'sync' : 'none', user);
 
 
   // Automatically switch to the correct workflow if redirected back from OAuth Linking
@@ -371,6 +385,20 @@ export default function App() {
       setSwitchAccountError('Could not switch accounts. Please try again.');
     }
   };
+
+  // Signed in and home showing: fetch the other screens' code while the person looks around.
+  const isSignedIn = Boolean(user);
+  useEffect(() => {
+    if (!isSignedIn || isInitializing) return;
+    return preloadWhenIdle(SIGNED_IN_SCREENS);
+  }, [isSignedIn, isInitializing]);
+
+  // Signed out (here or in another tab): forget the lists kept in memory for the last account.
+  useEffect(() => {
+    if (isSignedIn) return;
+    clearSessionCache();
+    forgetReviewReports();
+  }, [isSignedIn]);
 
   const handleOpenProfileModal = () => {
     setIsProfileOpen(false);

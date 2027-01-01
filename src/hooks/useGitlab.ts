@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { type User } from './useAuth';
 import { trackEvent } from '../lib/posthog';
+import { readCache, writeCache, dropCache, loadShared } from '../lib/sessionCache';
 
 export interface GitlabProject {
   id: number;
@@ -48,10 +49,19 @@ export interface GitlabMergeRequest {
 
 export type GitlabConnectionStatus = 'checking' | 'disconnected' | 'connected' | 'expired';
 
+// Kept for the signed-in person (src/lib/sessionCache.ts). The app checks the connection at
+// sign-in; the GitLab screen reuses that answer instead of checking again before it can show.
+const CONNECTION_KEY = 'gitlab:connection';
+const PROJECTS_KEY = 'gitlab:projects';
+// An answer this recent is used as it is; an older one is shown while a fresh one loads.
+const FRESH_MS = 60_000;
+type ConnectionAnswer = { status: GitlabConnectionStatus; username: string | null };
+
 export function useGitlab(activeWorkflow: string, user?: User | null) {
-  const [gitlabProjects, setGitlabProjects] = useState<GitlabProject[]>([]);
+  const [gitlabProjects, setGitlabProjects] = useState<GitlabProject[]>(() => readCache<GitlabProject[]>(user?.id, PROJECTS_KEY) ?? []);
   const [isFetchingProjects, setIsFetchingProjects] = useState(false);
-  const [hasFetchedRepos, setHasFetchedRepos] = useState(false);
+  // A list loaded in the last minute is not loaded again when the screen opens.
+  const [hasFetchedRepos, setHasFetchedRepos] = useState(() => readCache(user?.id, PROJECTS_KEY, FRESH_MS) !== undefined);
   const [gitlabProjectsError, setGitlabProjectsError] = useState('');
   const [gitlabSearchQuery, setGitlabSearchQuery] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
@@ -61,9 +71,15 @@ export function useGitlab(activeWorkflow: string, user?: User | null) {
   const [gitlabMRsError, setGitlabMRsError] = useState('');
   const [selectedMR, setSelectedMR] = useState<GitlabMergeRequest | null>(null);
 
-  const [gitlabConnectionStatus, setGitlabConnectionStatus] = useState<GitlabConnectionStatus>('checking');
-  const [checkedUserId, setCheckedUserId] = useState<string | null>(null);
-  const [gitlabUsername, setGitlabUsername] = useState<string | null>(null);
+  const [gitlabConnectionStatus, setGitlabConnectionStatus] = useState<GitlabConnectionStatus>(
+    () => readCache<ConnectionAnswer>(user?.id, CONNECTION_KEY)?.status ?? 'checking',
+  );
+  const [checkedUserId, setCheckedUserId] = useState<string | null>(
+    () => (readCache(user?.id, CONNECTION_KEY) !== undefined ? user?.id ?? null : null),
+  );
+  const [gitlabUsername, setGitlabUsername] = useState<string | null>(
+    () => readCache<ConnectionAnswer>(user?.id, CONNECTION_KEY)?.username ?? null,
+  );
   const [isDisconnectingGitlab, setIsDisconnectingGitlab] = useState(false);
   const connectionInstanceRef = useRef(0);
   const checkSeqRef = useRef(0);
@@ -81,36 +97,45 @@ export function useGitlab(activeWorkflow: string, user?: User | null) {
     // answers late would otherwise overwrite the newer answer.
     const seq = ++checkSeqRef.current;
     const isStale = () => connectionInstanceRef.current !== currentInstance || checkSeqRef.current !== seq;
-    setGitlabConnectionStatus('checking');
+    const apply = (answer: ConnectionAnswer) => {
+      setGitlabConnectionStatus(answer.status);
+      if (answer.username) setGitlabUsername(answer.username);
+    };
+    // Checked a moment ago (at sign-in, or by the other screen): use that answer.
+    const recent = readCache<ConnectionAnswer>(user.id, CONNECTION_KEY, FRESH_MS);
+    if (recent) {
+      apply(recent);
+      setCheckedUserId(user.id);
+      return;
+    }
+    // An older answer stays on screen while the new check runs; only a first check shows "checking".
+    if (readCache(user.id, CONNECTION_KEY) === undefined) setGitlabConnectionStatus('checking');
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-         if (!isStale()) {
-           setGitlabConnectionStatus('disconnected');
-           setCheckedUserId(user.id);
-         }
-         return;
-      }
-      
-      const res = await fetch('/api/functions/check-gitlab-connection', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json'
-        }
+      const answer = await loadShared<ConnectionAnswer | null>(user.id, CONNECTION_KEY, async () => {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return null;
+
+        const res = await fetch('/api/functions/check-gitlab-connection', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json'
+          }
+        });
+        if (!res.ok) throw new Error(`HTTP Error: ${res.status}`);
+
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        return { status: data.status || 'disconnected', username: data.username || null };
       });
-      
+
       if (isStale()) return;
-      if (!res.ok) throw new Error(`HTTP Error: ${res.status}`);
-      
-      const data = await res.json();
-      if (isStale()) return;
-      if (data.error) throw new Error(data.error);
-      
-      setGitlabConnectionStatus(data.status || 'disconnected');
-      if (data.username) {
-        setGitlabUsername(data.username);
+      if (!answer) {
+        dropCache(user.id, CONNECTION_KEY);
+        setGitlabConnectionStatus('disconnected');
+        return;
       }
+      apply(answer);
     } catch (err) {
       if (isStale()) return;
       console.warn('Failed to check gitlab connection:', err);
@@ -135,41 +160,41 @@ export function useGitlab(activeWorkflow: string, user?: User | null) {
     setIsFetchingProjects(true);
     setGitlabProjectsError('');
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const headers = session?.access_token
-        ? { Authorization: `Bearer ${session.access_token}` }
-        : undefined;
+      // Shared with the app's early load on the Sync screen, so opening GitLab reuses it.
+      const data = await loadShared<GitlabProject[]>(user?.id, PROJECTS_KEY, async () => {
+        const { data: { session } } = await supabase.auth.getSession();
+        const headers = session?.access_token
+          ? { Authorization: `Bearer ${session.access_token}` }
+          : undefined;
 
-      const { data, error } = await supabase.functions.invoke('fetch-gitlab-projects', {
-        headers
+        const { data, error } = await supabase.functions.invoke('fetch-gitlab-projects', {
+          headers
+        });
+
+        if (error) {
+          let errorMsg = error.message;
+          if (error.context) {
+            try {
+              const body = await error.context.json();
+              if (body?.error) {
+                errorMsg = body.error;
+              }
+            } catch {}
+          }
+          throw new Error(errorMsg);
+        }
+        if (data?.error) throw new Error(data.error);
+        return Array.isArray(data) ? data : [];
       });
 
       if (connectionInstanceRef.current !== currentInstance) return;
-
-      if (error) {
-        let errorMsg = error.message;
-        if (error.context) {
-          try {
-            const body = await error.context.json();
-            if (body?.error) {
-              errorMsg = body.error;
-            }
-          } catch {}
-        }
-        throw new Error(errorMsg);
-      }
-      if (data?.error) {
-         if (data.error.includes('expired')) {
-           setGitlabConnectionStatus('expired');
-         }
-         throw new Error(data.error);
-      }
-      setGitlabProjects(data || []);
+      setGitlabProjects(data);
       setGitlabProjectsError('');
       window.dispatchEvent(new CustomEvent('codevibe_gitlab_projects_loaded'));
     } catch (err: any) {
       if (connectionInstanceRef.current !== currentInstance) return;
       const msg = err.message || 'Failed to fetch GitLab projects.';
+      if (msg.includes('expired')) dropCache(user?.id, 'gitlab:');
       setGitlabProjectsError(msg);
       if (msg.includes('expired')) {
          setGitlabConnectionStatus('expired');
@@ -180,7 +205,7 @@ export function useGitlab(activeWorkflow: string, user?: User | null) {
         setIsFetchingProjects(false);
       }
     }
-  }, [gitlabConnectionStatus]);
+  }, [gitlabConnectionStatus, user?.id]);
 
   const fetchGitlabMergeRequests = useCallback(async (projectId: number) => {
     setIsFetchingMRs(true);
@@ -231,7 +256,8 @@ export function useGitlab(activeWorkflow: string, user?: User | null) {
   }, []);
 
   useEffect(() => {
-    if (activeWorkflow === 'gitlab' && gitlabConnectionStatus === 'connected') {
+    // On the Sync screen the list loads early, so it is ready when GitLab is opened.
+    if ((activeWorkflow === 'gitlab' || activeWorkflow === 'sync') && gitlabConnectionStatus === 'connected') {
       if (!hasFetchedRepos && !isFetchingProjects && !gitlabProjectsError) {
         fetchGitlabProjects();
       }
@@ -242,6 +268,7 @@ export function useGitlab(activeWorkflow: string, user?: User | null) {
   useEffect(() => {
     const handleConnected = () => {
       trackEvent('gitlab_connected');
+      dropCache(user?.id, 'gitlab:');
       setGitlabProjects([]);
       setHasFetchedRepos(false);
       setSelectedProjectId(null);
@@ -253,6 +280,7 @@ export function useGitlab(activeWorkflow: string, user?: User | null) {
     
     const handleDisconnected = () => {
       connectionInstanceRef.current += 1;
+      dropCache(user?.id, 'gitlab:');
       setGitlabConnectionStatus('disconnected');
       setGitlabUsername(null);
       setGitlabProjects([]);

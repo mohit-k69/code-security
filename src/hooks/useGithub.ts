@@ -197,7 +197,8 @@ export function useGithub(activeWorkflow: string, user?: User | null) {
   }, [githubConnectionStatus]);
 
   useEffect(() => {
-    if (activeWorkflow === 'github' && githubConnectionStatus === 'connected') {
+    // On the Sync screen the list loads early, so it is ready when GitHub is opened.
+    if ((activeWorkflow === 'github' || activeWorkflow === 'sync') && githubConnectionStatus === 'connected') {
       if (!hasFetchedRepos && !isFetchingRepos && !githubReposError) {
         fetchGithubRepositories();
       }

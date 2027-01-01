@@ -21,6 +21,23 @@ const getAuthStorage = () => {
   return window.localStorage;
 };
 
+/**
+ * True when this browser holds a saved sign-in (it may still need refreshing). Read synchronously
+ * at start-up to guess which screen comes first, before the auth client has checked it.
+ */
+export function hasSavedSession(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    for (const store of [window.localStorage, window.sessionStorage]) {
+      for (let i = 0; i < store.length; i++) {
+        const key = store.key(i);
+        if (key && key.startsWith('sb-') && key.endsWith('-auth-token') && store.getItem(key)) return true;
+      }
+    }
+  } catch {}
+  return false;
+}
+
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     storage: getAuthStorage(),

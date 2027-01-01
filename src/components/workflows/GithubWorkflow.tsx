@@ -3,8 +3,8 @@ import { motion } from 'motion/react';
 import { Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { GithubRepo, GithubConnectionStatus } from '../../hooks/useGithub';
-import { type ReviewedItem, reviewedItemFromServerScan, fetchReviewReport } from '../../lib/reviewsService';
-import { fetchPullRequestList, type PullRequestList, type PullRequestListItem } from '../../lib/pullRequestList';
+import { type ReviewedItem, reviewedItemFromServerScan, loadReviewReport } from '../../lib/reviewsService';
+import { cachedPullRequestList, loadPullRequestList, type PullRequestList, type PullRequestListItem } from '../../lib/pullRequestList';
 import { DAILY_LIMIT_REACHED_MESSAGE, readFunctionError, isDailyLimitError } from '../../lib/scanQuota';
 import { type User } from '../../hooks/useAuth';
 import { trackEvent } from '../../lib/posthog';
@@ -16,6 +16,9 @@ import { SetupIncompleteError, ConnectionError, GenericError } from './github/Gi
 import { GithubRepoList } from './github/GithubRepoList';
 import { GithubAnalysisModals, AnalysisState } from './github/GithubAnalysisModals';
 import { PullRequestPicker } from './shared/PullRequestPicker';
+
+/** A GitHub repository as the server identifies it, for its pull request list. */
+const prListRequest = (repo: GithubRepo) => ({ provider: 'github', owner: repo.owner.login, repo: repo.name });
 
 interface GithubWorkflowProps {
   user?: User | null;
@@ -91,27 +94,51 @@ export function GithubWorkflow({
 
   const selectedRepo = selectedRepoId !== null ? githubRepos.find(r => r.id === selectedRepoId) || null : null;
 
-  const loadPrList = useCallback(async (repo: GithubRepo) => {
+  // Whether the open repository's list is on screen: a failed refresh then keeps it.
+  const listShownForRef = useRef<number | null>(null);
+  const userId = user?.id;
+
+  const loadPrList = useCallback(async (repo: GithubRepo, options: { force?: boolean } = {}) => {
     listRepoIdRef.current = repo.id;
     setIsLoadingPrs(true);
     setPrListError(null);
     try {
-      const list = await fetchPullRequestList({ provider: 'github', owner: repo.owner.login, repo: repo.name });
-      if (listRepoIdRef.current === repo.id) setPrList(list);
+      const list = await loadPullRequestList(userId, prListRequest(repo), options);
+      if (listRepoIdRef.current === repo.id) {
+        setPrList(list);
+        listShownForRef.current = repo.id;
+      }
     } catch (err: any) {
-      if (listRepoIdRef.current === repo.id) setPrListError(err.message || 'Could not load pull requests.');
+      if (listRepoIdRef.current !== repo.id) return;
+      if (listShownForRef.current === repo.id) console.warn('Could not refresh pull requests:', err?.message || err);
+      else setPrListError(err.message || 'Could not load pull requests.');
     } finally {
       if (listRepoIdRef.current === repo.id) setIsLoadingPrs(false);
     }
-  }, []);
+  }, [userId]);
 
-  // Load the PR list whenever a repository is opened.
+  /** Starts loading a repository's pull requests before it is opened (the pointer rests on its card). */
+  const prefetchPrList = useCallback((repo: GithubRepo): boolean => {
+    if (cachedPullRequestList(userId, prListRequest(repo))) return false;
+    loadPullRequestList(userId, prListRequest(repo)).catch(() => {});
+    return true;
+  }, [userId]);
+
+  // Load the PR list whenever a repository is opened. A list loaded before shows at once, and
+  // the fresh one replaces it when it arrives.
   const selectedRepoKey = selectedRepo?.id ?? null;
   useEffect(() => {
-    setPrList(null);
+    const kept = selectedRepo ? cachedPullRequestList(userId, prListRequest(selectedRepo)) : null;
+    setPrList(kept);
+    listShownForRef.current = kept && selectedRepo ? selectedRepo.id : null;
     setPrListError(null);
     if (selectedRepo) {
-      loadPrList(selectedRepo);
+      if (cachedPullRequestList(userId, prListRequest(selectedRepo), { freshOnly: true })) {
+        listRepoIdRef.current = selectedRepo.id;
+        setIsLoadingPrs(false);
+      } else {
+        loadPrList(selectedRepo);
+      }
     } else {
       listRepoIdRef.current = null;
       setIsLoadingPrs(false);
@@ -132,8 +159,9 @@ export function GithubWorkflow({
   };
 
   const openReport = async (reviewId: string) => {
-    const saved = reviewedItems.find(item => item.id === reviewId)?.result;
-    const report = saved && saved.verdict ? saved : await fetchReviewReport(reviewId);
+    const saved = reviewedItems.find(item => item.id === reviewId);
+    // The history list may hold only a short summary; the whole report is then fetched (and kept).
+    const report = saved?.reportLoaded !== false && saved?.result?.verdict ? saved.result : await loadReviewReport(reviewId);
     if (report) {
       setAnalysisState({ status: 'success', report });
       setAnalysisResult(report);
@@ -282,7 +310,7 @@ export function GithubWorkflow({
       setScanning(null);
       // The scanned PR moves to "Scanned" and the project card to "Up to date" (or they
       // stay as they were if the scan failed).
-      if (listRepoIdRef.current === repo.id) loadPrList(repo);
+      if (listRepoIdRef.current === repo.id) loadPrList(repo, { force: true });
     }
   };
 
@@ -322,7 +350,7 @@ export function GithubWorkflow({
         list={prList}
         isLoading={isLoadingPrs}
         error={prListError}
-        onRetry={() => loadPrList(selectedRepo)}
+        onRetry={() => loadPrList(selectedRepo, { force: true })}
         onBack={closeRepo}
         onScan={handleScanPr}
         onScanProject={handleScanProject}
@@ -339,6 +367,7 @@ export function GithubWorkflow({
       githubSearchQuery={githubSearchQuery}
       selectedRepoId={selectedRepoId}
       handleAnalyze={openRepo}
+      onPrefetchRepo={prefetchPrList}
       viewStyle={viewStyle}
     />
   );
@@ -357,6 +386,7 @@ export function GithubWorkflow({
         viewStyle={viewStyle}
         setViewStyle={setViewStyle}
         onRefresh={fetchGithubRepositories}
+        isRefreshingRepos={isFetchingRepos}
         isAnalysisMode={selectedRepoId !== null || isAnalyzing || Boolean(analysisResult?.verdict)}
         githubUsername={githubUsername}
         isConnectingGithub={isConnectingGithub}
@@ -366,7 +396,7 @@ export function GithubWorkflow({
           name: selectedRepo.full_name || `${selectedRepo.owner.login}/${selectedRepo.name}`,
           subtitle: 'Scan the whole project or one pull request. Each scan uses 1 of your daily scans.',
           onBack: closeRepo,
-          onRefresh: () => loadPrList(selectedRepo),
+          onRefresh: () => loadPrList(selectedRepo, { force: true }),
           isRefreshing: isLoadingPrs,
         } : null}
       />
@@ -385,7 +415,8 @@ export function GithubWorkflow({
             isConnecting={isConnectingGithub}
             githubUsername={githubUsername}
           />
-        ) : isFetchingRepos ? (
+        ) : isFetchingRepos && githubRepos.length === 0 ? (
+          // First load only: a refresh keeps the list on screen (the header's icon spins).
           <div className="flex-1 flex flex-col items-center justify-center text-gray-400">
             <Loader2 className="w-8 h-8 animate-spin mb-4 text-emerald-500" />
             <p className="text-[14px]">Fetching your repositories...</p>

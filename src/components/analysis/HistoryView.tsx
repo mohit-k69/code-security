@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, ChevronDown, FileText, ChevronRight, AlertTriangle, ArrowLeft, X, ExternalLink } from 'lucide-react';
-import { safePrUrl, type ReviewedItem } from '../../lib/reviewsService';
+import { Search, ChevronDown, FileText, ChevronRight, AlertTriangle, ArrowLeft, X, ExternalLink, Loader2 } from 'lucide-react';
+import { safePrUrl, type ReviewedItem, peekReviewReport, preloadReviewReport, withFullReport } from '../../lib/reviewsService';
+import { prefetchIntent } from '../../lib/prefetchIntent';
 import { formatTimeAgo } from '../../lib/timeAgo';
 import { HistoricalReportView } from './HistoricalReportView';
 import { ErrorBoundary, ReviewCrashFallback } from '../common/ErrorBoundary';
@@ -32,6 +33,80 @@ function formatReviewDate(date: Date): string {
   const time = valid ? TIME_FORMAT.format(date) : date.toLocaleString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
   return `${month} ${day} at ${time}`;
 }
+
+/** The review with its whole report if that is already here; undefined while it must be fetched. */
+function readyReview(review: ReviewedItem): ReviewedItem | undefined {
+  if (review.reportLoaded !== false) return review;
+  const report = review.id ? peekReviewReport(review.id) : null;
+  return report ? { ...review, result: report, reportLoaded: true } : undefined;
+}
+
+/**
+ * A saved review, opened. The Reviews list holds only what its rows show, so a report that has
+ * not been loaded yet (rows load theirs when the pointer rests on them) is fetched here first.
+ */
+function SavedReview({ review, onBack }: { key?: React.Key; review: ReviewedItem; onBack: () => void }) {
+  const [full, setFull] = useState<ReviewedItem | null | undefined>(() => readyReview(review));
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (full !== undefined) return;
+    let live = true;
+    withFullReport(review).then((item) => {
+      if (live) setFull(item);
+    });
+    return () => {
+      live = false;
+    };
+  }, [review, full, attempt]);
+
+  if (full === undefined) {
+    return (
+      <div className="flex-1 flex items-center justify-center bg-white" role="status" aria-live="polite">
+        <Loader2 className="w-5 h-5 text-gray-400 animate-spin" aria-hidden="true" />
+        <span className="sr-only">Opening this review</span>
+      </div>
+    );
+  }
+
+  if (full === null) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-white">
+        <div className="w-12 h-12 rounded-full bg-red-100 flex items-center justify-center mb-4">
+          <AlertTriangle className="w-6 h-6 text-red-600" />
+        </div>
+        <h3 className="text-xl font-bold text-gray-900 mb-2">Unable to load this review.</h3>
+        <p className="text-gray-500 text-sm max-w-md mb-6">
+          Check your connection and try again.
+        </p>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={onBack}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to Reviews
+          </button>
+          <button
+            onClick={() => {
+              setFull(undefined);
+              setAttempt((n) => n + 1);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-gray-900 text-white rounded-lg text-sm font-medium hover:bg-gray-800 transition-colors cursor-pointer"
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return <HistoricalReportView review={full} onBack={onBack} />;
+}
+
+// How many of the newest reviews get their reports loaded while the Reviews list is open, so
+// the ones most likely to be opened next open at once.
+const PRELOAD_NEWEST = 3;
 
 export function HistoryView({
   reviewedItems,
@@ -86,6 +161,22 @@ export function HistoryView({
   useEffect(() => {
     onReviewOpenChange?.(selectedReviewId !== null);
   }, [selectedReviewId, onReviewOpenChange]);
+
+  // Load the newest reviews' reports in a quiet moment, one after another.
+  const newestIds = reviewedItems.slice(0, PRELOAD_NEWEST).map((item) => `${item.id}:${item.reportLoaded}`).join(',');
+  useEffect(() => {
+    const newest = reviewedItems.slice(0, PRELOAD_NEWEST).filter((item) => item.reportLoaded === false);
+    if (newest.length === 0) return;
+    const start = () => newest.forEach((item) => preloadReviewReport(item));
+    const idle = (window as any).requestIdleCallback as ((cb: () => void, opts?: { timeout: number }) => number) | undefined;
+    if (idle) {
+      const handle = idle(start, { timeout: 3000 });
+      return () => (window as any).cancelIdleCallback?.(handle);
+    }
+    const timer = window.setTimeout(start, 500);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the newest reviews' ids
+  }, [newestIds]);
   useEffect(() => () => onReviewOpenChange?.(false), [onReviewOpenChange]);
 
   // Synchronize browser history / popstate
@@ -138,7 +229,7 @@ export function HistoryView({
           resetKey={activeReview.id || activeReview.name}
           fallback={<ReviewCrashFallback onBack={() => handleSelectReview(null)} />}
         >
-          <HistoricalReportView
+          <SavedReview
             key={activeReview.id || activeReview.name}
             review={activeReview}
             onBack={() => handleSelectReview(null)}
@@ -331,6 +422,9 @@ export function HistoryView({
               : verdictCode === 'NOTHING' ? 'bg-gray-100 text-gray-600'
               : 'bg-emerald-100 text-emerald-700';
 
+            // The report loads while the pointer rests on the row (or as it is pressed).
+            const rowPrefetch = item.reportLoaded === false ? prefetchIntent(() => preloadReviewReport(item)) : {};
+
             const isProjectScan = item.result?.scope === 'project' || item.result?.pullRequest?.scope === 'project';
             const prDisplay = isProjectScan ? 'Whole project' : item.pr ? `PR #${item.pr}` : 'PR —';
             const desktopPrDisplay = isProjectScan ? 'Whole project' : item.pr ? `PR #${item.pr}` : '—';
@@ -368,6 +462,7 @@ export function HistoryView({
                 {/* ─── Mobile Review Item (md:hidden) ─── */}
                 <div 
                   onClick={() => handleSelectReview(item)}
+                  {...rowPrefetch}
                   className="md:hidden flex items-center justify-between px-4 py-3.5 border-b border-gray-100 hover:bg-gray-50 active:bg-gray-100/70 transition-colors group cursor-pointer gap-3 w-full"
                 >
                   {/* Left: Document Icon */}
@@ -416,6 +511,7 @@ export function HistoryView({
                 {/* ─── Desktop Table Row (hidden md:flex) ─── */}
                 <div 
                   onClick={() => handleSelectReview(item)}
+                  {...rowPrefetch}
                   className="hidden md:flex items-center justify-between px-4 py-4 border-b border-gray-100 hover:bg-gray-50 transition-colors group cursor-pointer"
                 >
                   <div className="flex-1 flex items-center gap-3 min-w-0">

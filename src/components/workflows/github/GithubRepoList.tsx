@@ -2,12 +2,15 @@ import React from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { Github, Lock, Globe, CodeXml, Clock, Check } from 'lucide-react';
 import { GithubRepo } from '../../../hooks/useGithub';
+import { prefetchIntent } from '../../../lib/prefetchIntent';
 
 interface GithubRepoListProps {
   githubRepos: GithubRepo[];
   githubSearchQuery: string;
   selectedRepoId: number | null;
   handleAnalyze: (repo: GithubRepo) => void;
+  /** Starts loading a repository's pull requests when it is about to be opened. */
+  onPrefetchRepo?: (repo: GithubRepo) => boolean;
   viewStyle: 'grid' | 'list';
 }
 
@@ -16,6 +19,7 @@ export function GithubRepoList({
   githubSearchQuery,
   selectedRepoId,
   handleAnalyze,
+  onPrefetchRepo,
   viewStyle
 }: GithubRepoListProps) {
   const shouldReduceMotion = useReducedMotion();
@@ -61,6 +65,8 @@ export function GithubRepoList({
       <AnimatePresence mode="popLayout">
         {filteredRepos.map((repo) => {
           const isSelected = selectedRepoId === repo.id;
+          // Analyze opens the repository: its pull requests start loading as the pointer rests on it.
+          const analyzePrefetch = onPrefetchRepo && !isSelected ? prefetchIntent(() => onPrefetchRepo(repo)) : {};
           const isFullCard = viewStyle === 'grid' || isSelected;
 
           return (
@@ -128,6 +134,7 @@ export function GithubRepoList({
                     <div className="flex justify-end gap-2 w-full">
                       <button 
                         onClick={() => handleAnalyze(repo)}
+                        {...analyzePrefetch}
                         className={`px-4 py-1 rounded-full text-[12px] font-medium transition-colors ${
                           isSelected 
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100' 
@@ -156,6 +163,7 @@ export function GithubRepoList({
                   <div className="flex items-center flex-shrink-0 ml-4">
                     <button 
                       onClick={() => handleAnalyze(repo)}
+                      {...analyzePrefetch}
                       className="px-5 py-2 rounded-full text-[13px] font-medium transition-colors whitespace-nowrap bg-gray-100 text-gray-700 hover:bg-gray-200"
                       title="See this repository's pull requests"
                     >

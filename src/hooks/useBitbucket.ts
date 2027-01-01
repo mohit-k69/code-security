@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { type User } from './useAuth';
 import { trackEvent } from '../lib/posthog';
+import { readCache, dropCache, loadShared } from '../lib/sessionCache';
 
 export interface BitbucketRepo {
   id: string;
@@ -39,10 +40,20 @@ export interface BitbucketPullRequest {
 
 export type BitbucketConnectionStatus = 'checking' | 'disconnected' | 'connected' | 'expired';
 
+// Kept for the signed-in person (src/lib/sessionCache.ts). The app checks the connection at
+// sign-in; the Bitbucket screen reuses that answer instead of checking again before it can show.
+const CONNECTION_KEY = 'bitbucket:connection';
+const REPOS_KEY = 'bitbucket:repos';
+// An answer this recent is used as it is; an older one is shown while a fresh one loads.
+const FRESH_MS = 60_000;
+type ConnectionAnswer = { status: 'connected' | 'expired' | 'disconnected'; username: string | null };
+
 export function useBitbucket(activeWorkflow: string, user?: User | null) {
-  const [bitbucketRepos, setBitbucketRepos] = useState<BitbucketRepo[]>([]);
+  const cachedConnection = readCache<ConnectionAnswer>(user?.id, CONNECTION_KEY);
+  const [bitbucketRepos, setBitbucketRepos] = useState<BitbucketRepo[]>(() => readCache<BitbucketRepo[]>(user?.id, REPOS_KEY) ?? []);
   const [isFetchingRepos, setIsFetchingRepos] = useState(false);
-  const [hasFetchedRepos, setHasFetchedRepos] = useState(false);
+  // A list loaded in the last minute is not loaded again when the screen opens.
+  const [hasFetchedRepos, setHasFetchedRepos] = useState(() => readCache(user?.id, REPOS_KEY, FRESH_MS) !== undefined);
   const [bitbucketReposError, setBitbucketReposError] = useState('');
   const [bitbucketSearchQuery, setBitbucketSearchQuery] = useState('');
   const [selectedRepoFullName, setSelectedRepoFullName] = useState<string | null>(null);
@@ -52,11 +63,11 @@ export function useBitbucket(activeWorkflow: string, user?: User | null) {
   const [bitbucketPRsError, setBitbucketPRsError] = useState('');
   const [selectedPR, setSelectedPR] = useState<BitbucketPullRequest | null>(null);
 
-  const [isBitbucketConnected, setIsBitbucketConnected] = useState(false);
-  const [isBitbucketExpired, setIsBitbucketExpired] = useState(false);
-  const [bitbucketUsername, setBitbucketUsername] = useState<string | null>(user?.bitbucketUsername || null);
-  const [isCheckingConnection, setIsCheckingConnection] = useState(true);
-  const [checkedUserId, setCheckedUserId] = useState<string | null>(null);
+  const [isBitbucketConnected, setIsBitbucketConnected] = useState(() => cachedConnection?.status === 'connected');
+  const [isBitbucketExpired, setIsBitbucketExpired] = useState(() => cachedConnection?.status === 'expired');
+  const [bitbucketUsername, setBitbucketUsername] = useState<string | null>(() => cachedConnection?.username || user?.bitbucketUsername || null);
+  const [isCheckingConnection, setIsCheckingConnection] = useState(() => !cachedConnection);
+  const [checkedUserId, setCheckedUserId] = useState<string | null>(() => (cachedConnection ? user?.id ?? null : null));
   const connectionInstanceRef = useRef(0);
   const checkSeqRef = useRef(0);
 
@@ -73,44 +84,47 @@ export function useBitbucket(activeWorkflow: string, user?: User | null) {
     // answers late would otherwise overwrite the newer answer.
     const seq = ++checkSeqRef.current;
     const isStale = () => connectionInstanceRef.current !== currentInstance || checkSeqRef.current !== seq;
-    setIsCheckingConnection(true);
+    const apply = (answer: ConnectionAnswer) => {
+      setIsBitbucketConnected(answer.status === 'connected');
+      setIsBitbucketExpired(answer.status === 'expired');
+      if (answer.status === 'connected' && answer.username) setBitbucketUsername(answer.username);
+    };
+    // Checked a moment ago (at sign-in, or by the other screen): use that answer.
+    const recent = readCache<ConnectionAnswer>(user.id, CONNECTION_KEY, FRESH_MS);
+    if (recent) {
+      apply(recent);
+      setIsCheckingConnection(false);
+      setCheckedUserId(user.id);
+      return;
+    }
+    // An older answer stays on screen while the new check runs; only a first check shows "checking".
+    if (readCache(user.id, CONNECTION_KEY) === undefined) setIsCheckingConnection(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (isStale()) return;
-      if (!session?.access_token) {
-        setIsBitbucketConnected(false);
-        setIsBitbucketExpired(false);
-        return;
-      }
+      const answer = await loadShared<ConnectionAnswer | null>(user.id, CONNECTION_KEY, async () => {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token) return null;
 
-      const res = await fetch('/api/functions/check-bitbucket-connection', {
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`
-        }
+        const res = await fetch('/api/functions/check-bitbucket-connection', {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`
+          }
+        });
+        // Not kept: a failed check is asked again next time.
+        if (!res.ok) throw new Error(`HTTP Error: ${res.status}`);
+
+        const data = await res.json();
+        const status = data.status === 'connected' || data.status === 'expired' ? data.status : 'disconnected';
+        return { status, username: data.username || null };
       });
 
       if (isStale()) return;
-      if (!res.ok) {
+      if (!answer) {
+        dropCache(user.id, CONNECTION_KEY);
         setIsBitbucketConnected(false);
         setIsBitbucketExpired(false);
         return;
       }
-
-      const data = await res.json();
-      if (isStale()) return;
-      if (data.status === 'connected') {
-        setIsBitbucketConnected(true);
-        setIsBitbucketExpired(false);
-        if (data.username) {
-          setBitbucketUsername(data.username);
-        }
-      } else if (data.status === 'expired') {
-        setIsBitbucketConnected(false);
-        setIsBitbucketExpired(true);
-      } else {
-        setIsBitbucketConnected(false);
-        setIsBitbucketExpired(false);
-      }
+      apply(answer);
     } catch (err) {
       if (isStale()) return;
       console.error('Check Bitbucket connection error:', err);
@@ -131,39 +145,48 @@ export function useBitbucket(activeWorkflow: string, user?: User | null) {
   }, [checkConnection, user?.isBitbucketLinked]);
 
   const fetchBitbucketRepos = useCallback(async () => {
+    const currentInstance = connectionInstanceRef.current;
     setIsFetchingRepos(true);
     setBitbucketReposError('');
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const headers = session?.access_token
-        ? { Authorization: `Bearer ${session.access_token}` }
-        : undefined;
+      // Shared with the app's early load on the Sync screen, so opening Bitbucket reuses it.
+      const data = await loadShared<BitbucketRepo[]>(user?.id, REPOS_KEY, async () => {
+        const { data: { session } } = await supabase.auth.getSession();
+        const headers = session?.access_token
+          ? { Authorization: `Bearer ${session.access_token}` }
+          : undefined;
 
-      const res = await fetch('/api/functions/fetch-bitbucket-repos', {
-        headers
+        const res = await fetch('/api/functions/fetch-bitbucket-repos', {
+          headers
+        });
+
+        let data;
+        try {
+          data = await res.json();
+        } catch (e) {
+          throw new Error('Failed to parse response from server');
+        }
+
+        if (!res.ok) {
+          throw new Error(data?.error || 'Failed to fetch Bitbucket repositories');
+        }
+        return Array.isArray(data) ? data : [];
       });
 
-      let data;
-      try {
-        data = await res.json();
-      } catch (e) {
-        throw new Error('Failed to parse response from server');
-      }
-
-      if (!res.ok) {
-        throw new Error(data?.error || 'Failed to fetch Bitbucket repositories');
-      }
-
-      setBitbucketRepos(data || []);
+      if (connectionInstanceRef.current !== currentInstance) return;
+      setBitbucketRepos(data);
       setBitbucketReposError('');
     } catch (err: any) {
+      if (connectionInstanceRef.current !== currentInstance) return;
       console.error('Fetch Bitbucket Repos Error:', err);
       setBitbucketReposError(err.message || 'Failed to fetch Bitbucket repositories.');
     } finally {
-      setHasFetchedRepos(true);
-      setIsFetchingRepos(false);
+      if (connectionInstanceRef.current === currentInstance) {
+        setHasFetchedRepos(true);
+        setIsFetchingRepos(false);
+      }
     }
-  }, []);
+  }, [user?.id]);
 
   const fetchBitbucketPRs = useCallback(async (repoFullName: string) => {
     setIsFetchingPRs(true);
@@ -218,7 +241,8 @@ export function useBitbucket(activeWorkflow: string, user?: User | null) {
   const [isDisconnecting, setIsDisconnecting] = useState(false);
 
   useEffect(() => {
-    if (activeWorkflow === 'bitbucket' && isBitbucketConnected) {
+    // On the Sync screen the list loads early, so it is ready when Bitbucket is opened.
+    if ((activeWorkflow === 'bitbucket' || activeWorkflow === 'sync') && isBitbucketConnected) {
       if (!hasFetchedRepos && !isFetchingRepos && !bitbucketReposError) {
         fetchBitbucketRepos();
       }
@@ -229,6 +253,7 @@ export function useBitbucket(activeWorkflow: string, user?: User | null) {
   useEffect(() => {
     const handleConnected = () => {
       trackEvent('bitbucket_connected');
+      dropCache(user?.id, 'bitbucket:');
       setBitbucketRepos([]);
       setHasFetchedRepos(false);
       setSelectedRepoFullName(null);
@@ -240,6 +265,7 @@ export function useBitbucket(activeWorkflow: string, user?: User | null) {
     
     const handleDisconnected = () => {
       connectionInstanceRef.current += 1;
+      dropCache(user?.id, 'bitbucket:');
       setIsBitbucketConnected(false);
       setIsBitbucketExpired(false);
       setIsCheckingConnection(false);

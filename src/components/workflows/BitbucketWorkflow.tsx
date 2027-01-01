@@ -9,6 +9,22 @@ import { BitbucketConnectCard } from './bitbucket/BitbucketConnectCard';
 import { BitbucketRepoList } from './bitbucket/BitbucketRepoList';
 import { PullRequestPicker } from './shared/PullRequestPicker';
 import { ReviewedItem } from '../../lib/reviewsService';
+import type { BitbucketRepo } from '../../hooks/useBitbucket';
+
+/** A Bitbucket repository as the server identifies it ("workspace/slug"), for its PR list and scans. */
+function bitbucketScanTarget(repoInfo: BitbucketRepo): RepoScanTarget {
+  const [workspace, slug] = repoInfo.full_name.split('/');
+  const owner = workspace || repoInfo.owner || repoInfo.workspace;
+  const repo = slug || repoInfo.name;
+  return {
+    key: `bitbucket:${repoInfo.full_name}`,
+    provider: 'bitbucket',
+    request: { owner, repo },
+    name: repoInfo.full_name,
+    repoOwner: owner,
+    repoName: repo,
+  };
+}
 
 interface BitbucketWorkflowProps {
   user?: User | null;
@@ -63,23 +79,14 @@ export function BitbucketWorkflow({
 
   // The open repository, as the server identifies it ("workspace/slug"). Scans and
   // the list use the same owner/repo, so each PR's "Scanned" status matches its scans.
-  const scanTarget = useMemo<RepoScanTarget | null>(() => {
-    if (!selectedRepo) return null;
-    const [workspace, slug] = selectedRepo.full_name.split('/');
-    const owner = workspace || selectedRepo.owner || selectedRepo.workspace;
-    const repo = slug || selectedRepo.name;
-    return {
-      key: `bitbucket:${selectedRepo.full_name}`,
-      provider: 'bitbucket',
-      request: { owner, repo },
-      name: selectedRepo.full_name,
-      repoOwner: owner,
-      repoName: repo,
-    };
-  }, [selectedRepo]);
+  const scanTarget = useMemo<RepoScanTarget | null>(
+    () => (selectedRepo ? bitbucketScanTarget(selectedRepo) : null),
+    [selectedRepo],
+  );
 
   const scans = useRepoScans({
     target: scanTarget,
+    userId: user?.id,
     isLimitReached,
     reviewedItems,
     setReviewedItems,
@@ -200,6 +207,7 @@ export function BitbucketWorkflow({
           searchQuery={bitbucketSearchQuery}
           viewStyle={viewStyle}
           onSelectRepo={selectRepo}
+          onPrefetchRepo={(repoInfo) => scans.prefetch(bitbucketScanTarget(repoInfo))}
           selectedRepoFullName={selectedRepoFullName}
         />
       )}

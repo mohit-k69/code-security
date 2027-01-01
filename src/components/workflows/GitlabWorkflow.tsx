@@ -9,6 +9,20 @@ import { GitlabConnectCard } from './gitlab/GitlabConnectCard';
 import { GitlabProjectList } from './gitlab/GitlabProjectList';
 import { PullRequestPicker } from './shared/PullRequestPicker';
 import { ReviewedItem } from '../../lib/reviewsService';
+import type { GitlabProject } from '../../hooks/useGitlab';
+
+/** A GitLab project as the server identifies it, for its merge request list and scans. */
+function gitlabScanTarget(project: GitlabProject): RepoScanTarget {
+  const repo = project.path_with_namespace || project.name;
+  return {
+    key: `gitlab:${project.id}`,
+    provider: 'gitlab',
+    request: { projectId: project.id, owner: project.namespace?.path || '', repo },
+    name: repo,
+    repoOwner: project.namespace?.path || '',
+    repoName: project.name,
+  };
+}
 
 interface GitlabWorkflowProps {
   user?: User | null;
@@ -63,21 +77,14 @@ export function GitlabWorkflow({
 
   // The open project, as the server identifies it. Scans and the list use the same
   // owner/repo, so each merge request's "Scanned" status matches its saved scans.
-  const scanTarget = useMemo<RepoScanTarget | null>(() => {
-    if (!selectedProject) return null;
-    const repo = selectedProject.path_with_namespace || selectedProject.name;
-    return {
-      key: `gitlab:${selectedProject.id}`,
-      provider: 'gitlab',
-      request: { projectId: selectedProject.id, owner: selectedProject.namespace?.path || '', repo },
-      name: repo,
-      repoOwner: selectedProject.namespace?.path || '',
-      repoName: selectedProject.name,
-    };
-  }, [selectedProject]);
+  const scanTarget = useMemo<RepoScanTarget | null>(
+    () => (selectedProject ? gitlabScanTarget(selectedProject) : null),
+    [selectedProject],
+  );
 
   const scans = useRepoScans({
     target: scanTarget,
+    userId: user?.id,
     isLimitReached,
     reviewedItems,
     setReviewedItems,
@@ -200,6 +207,7 @@ export function GitlabWorkflow({
           searchQuery={gitlabSearchQuery}
           viewStyle={viewStyle}
           onSelectProject={selectProject}
+          onPrefetchProject={(project) => scans.prefetch(gitlabScanTarget(project))}
           selectedProjectId={selectedProjectId}
         />
       )}

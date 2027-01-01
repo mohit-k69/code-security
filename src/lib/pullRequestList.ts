@@ -2,6 +2,7 @@ import { supabase } from './supabase';
 import { readProjectProgress, type ProjectScanProgress } from './projectScan';
 import { readFunctionError } from './scanQuota';
 import { formatTimeAgo } from './timeAgo';
+import { readCache, loadShared } from './sessionCache';
 
 /**
  * Open pull requests of one repository, with where each stands for the signed-in
@@ -116,6 +117,41 @@ export async function fetchPullRequestList(repoRequest: RepoRequest): Promise<Pu
   const list = parsePullRequestList(data);
   if (!list) throw new Error('Could not load pull requests. Please try again.');
   return list;
+}
+
+/**
+ * Each repository's list is kept for the signed-in person (src/lib/sessionCache.ts): reopening a
+ * repository shows its list at once while a fresh one loads. Keyed "<provider>:prs:…" so a
+ * provider's disconnect (which drops "<provider>:") forgets its lists too.
+ */
+function listKey(repoRequest: RepoRequest): string {
+  const fields = Object.keys(repoRequest).sort().map((key) => [key, repoRequest[key]]);
+  return `${String(repoRequest.provider ?? 'repo')}:prs:${JSON.stringify(fields)}`;
+}
+
+// A list loaded this recently (say, while the pointer rested on the repository) is shown on
+// open without asking the server again.
+const FRESH_MS = 15_000;
+
+/** The list last loaded for this repository, if any; with `freshOnly`, only one from the last 15 s. */
+export function cachedPullRequestList(
+  userId: string | null | undefined,
+  repoRequest: RepoRequest,
+  { freshOnly = false }: { freshOnly?: boolean } = {},
+): PullRequestList | null {
+  return readCache<PullRequestList>(userId, listKey(repoRequest), freshOnly ? FRESH_MS : Infinity) ?? null;
+}
+
+/**
+ * Loads the list and keeps it. A load already running for the same repository is shared (opening
+ * a repository right after it was loaded ahead of time); `force` starts a new one (after a scan).
+ */
+export function loadPullRequestList(
+  userId: string | null | undefined,
+  repoRequest: RepoRequest,
+  options: { force?: boolean } = {},
+): Promise<PullRequestList> {
+  return loadShared(userId, listKey(repoRequest), () => fetchPullRequestList(repoRequest), options);
 }
 
 /** When a PR was last updated, e.g. "2h ago". */

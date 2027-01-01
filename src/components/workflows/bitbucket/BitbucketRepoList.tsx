@@ -2,6 +2,7 @@ import React from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { Lock, Globe, Clock, Check, GitBranch, FolderGit, Loader2 } from 'lucide-react';
 import { BitbucketRepo } from '../../../hooks/useBitbucket';
+import { prefetchIntent } from '../../../lib/prefetchIntent';
 
 interface BitbucketRepoListProps {
   repos: BitbucketRepo[];
@@ -9,6 +10,8 @@ interface BitbucketRepoListProps {
   searchQuery: string;
   viewStyle: 'grid' | 'list';
   onSelectRepo: (repo: BitbucketRepo) => void;
+  /** Starts loading a repository's pull requests when it is about to be opened. */
+  onPrefetchRepo?: (repo: BitbucketRepo) => boolean;
   selectedRepoFullName: string | null;
 }
 
@@ -18,6 +21,7 @@ export function BitbucketRepoList({
   searchQuery,
   viewStyle,
   onSelectRepo,
+  onPrefetchRepo,
   selectedRepoFullName,
 }: BitbucketRepoListProps) {
   const shouldReduceMotion = useReducedMotion();
@@ -88,6 +92,7 @@ export function BitbucketRepoList({
               }}
               transition={transitionConfig}
               onClick={() => onSelectRepo(repo)}
+              {...(onPrefetchRepo ? prefetchIntent(() => onPrefetchRepo(repo)) : {})}
               className={`relative bg-white border rounded-xl hover:shadow-md cursor-pointer ${
                 isSelected ? 'border-emerald-500 ring-1 ring-emerald-500 shadow-sm' : 'border-gray-200'
               } ${isFullCard ? 'p-5 flex flex-col gap-4' : 'p-4 flex items-center gap-4'}`}

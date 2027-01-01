@@ -2,6 +2,7 @@ import React from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { Lock, Globe, Clock, Check, GitBranch, FolderGit, Loader2 } from 'lucide-react';
 import { GitlabProject } from '../../../hooks/useGitlab';
+import { prefetchIntent } from '../../../lib/prefetchIntent';
 
 interface GitlabProjectListProps {
   projects: GitlabProject[];
@@ -9,6 +10,8 @@ interface GitlabProjectListProps {
   searchQuery: string;
   viewStyle: 'grid' | 'list';
   onSelectProject: (project: GitlabProject) => void;
+  /** Starts loading a project's merge requests when it is about to be opened. */
+  onPrefetchProject?: (project: GitlabProject) => boolean;
   selectedProjectId: number | null;
 }
 
@@ -18,6 +21,7 @@ export function GitlabProjectList({
   searchQuery,
   viewStyle,
   onSelectProject,
+  onPrefetchProject,
   selectedProjectId,
 }: GitlabProjectListProps) {
   const shouldReduceMotion = useReducedMotion();
@@ -89,6 +93,7 @@ export function GitlabProjectList({
               }}
               transition={transitionConfig}
               onClick={() => onSelectProject(project)}
+              {...(onPrefetchProject ? prefetchIntent(() => onPrefetchProject(project)) : {})}
               className={`relative bg-white border rounded-xl hover:shadow-md cursor-pointer ${
                 isSelected ? 'border-emerald-500 ring-1 ring-emerald-500 shadow-sm' : 'border-gray-200'
               } ${isFullCard ? 'p-5 flex flex-col gap-4' : 'p-4 flex items-center gap-4'}`}

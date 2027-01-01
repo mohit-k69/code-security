@@ -11,6 +11,8 @@ interface GithubHeaderProps {
   viewStyle: 'grid' | 'list';
   setViewStyle: (style: 'grid' | 'list') => void;
   onRefresh: () => void;
+  /** The repository list is reloading (its refresh icon spins; the list stays on screen). */
+  isRefreshingRepos?: boolean;
   isAnalysisMode?: boolean;
   githubUsername?: string;
   isConnectingGithub?: boolean;
@@ -32,6 +34,7 @@ export function GithubHeader({
   viewStyle,
   setViewStyle,
   onRefresh,
+  isRefreshingRepos = false,
   isAnalysisMode = false,
   githubUsername,
   isConnectingGithub = false,
@@ -105,12 +108,12 @@ export function GithubHeader({
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
               onClick={openRepo ? openRepo.onRefresh : onRefresh}
-              disabled={openRepo?.isRefreshing}
+              disabled={openRepo ? openRepo.isRefreshing : isRefreshingRepos}
               className="p-2 rounded-full hover:bg-gray-100 text-gray-500 transition-colors h-10 w-10 flex items-center justify-center disabled:opacity-50"
               title={openRepo ? 'Refresh' : 'Refresh repositories'}
               aria-label={openRepo ? 'Refresh' : 'Refresh repositories'}
             >
-              <RefreshCw className={`w-5 h-5 ${openRepo?.isRefreshing ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-5 h-5 ${(openRepo ? openRepo.isRefreshing : isRefreshingRepos) ? 'animate-spin' : ''}`} />
             </motion.button>
           </div>
         ) : (
