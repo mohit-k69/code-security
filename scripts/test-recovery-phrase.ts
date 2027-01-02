@@ -19,6 +19,7 @@ import {
 } from '../api/_lib/recoveryPhrase';
 import recoveryPhraseHandler from '../api/auth/recovery-phrase';
 import { __setSupabaseAdminForTests } from '../api/_lib/supabaseAdmin';
+import { __resetRateLimitsForTests } from '../api/_lib/rateLimit';
 import type { ApiRequest } from '../api/_lib/http';
 import {
   clearMemoryRateLimits,
@@ -36,6 +37,8 @@ function assert(condition: unknown, msg: string): asserts condition {
 async function test(name: string, fn: () => void | Promise<void>) {
   try {
     clearMemoryRateLimits();
+    // Every test request comes from the same (absent) address: start each test with fresh request limits.
+    __resetRateLimitsForTests();
     resetDatabase();
     await fn();
     passed++;

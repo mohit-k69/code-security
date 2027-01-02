@@ -9,6 +9,7 @@ import { User } from '../../hooks/useAuth';
 import { ProfileNameSettings } from './profile/ProfileNameSettings';
 import { ProfileSecuritySettings } from './profile/ProfileSecuritySettings';
 import { ProfileDeleteAccount } from './profile/ProfileDeleteAccount';
+import { getBotCheckToken } from '../../lib/botCheck';
 
 interface ProfileModalProps {
   user: User;
@@ -72,6 +73,7 @@ export function ProfileModal({ user, setUser, isOpen, setIsOpen }: ProfileModalP
       const { error } = await supabase.auth.signInWithPassword({
         email: user.email,
         password: promptPassword,
+        options: { captchaToken: await getBotCheckToken() },
       });
       if (error) throw error;
       setIsNameEditable(true);
@@ -92,6 +94,7 @@ export function ProfileModal({ user, setUser, isOpen, setIsOpen }: ProfileModalP
       const { error } = await supabase.auth.signInWithPassword({
         email: user.email,
         password: profileCurrentPassword,
+        options: { captchaToken: await getBotCheckToken() },
       });
       if (error) {
         setProfileError('Incorrect current password.');

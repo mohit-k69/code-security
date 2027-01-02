@@ -72,6 +72,8 @@ export interface FunctionErrorDetails {
   status?: number;
   code?: string;
   quota?: ScanQuota | null;
+  /** For a "too many requests" answer: how long to wait before trying again. */
+  retryAfterSeconds?: number;
 }
 
 /**
@@ -88,6 +90,7 @@ export async function readFunctionError(error: any): Promise<FunctionErrorDetail
       if (body?.error) details.message = body.error;
       if (body?.code) details.code = body.code;
       if (body?.quota) details.quota = parseScanQuota(body.quota);
+      if (typeof body?.retryAfterSeconds === 'number') details.retryAfterSeconds = body.retryAfterSeconds;
     } catch {
       // Not a JSON body; keep the generic message.
     }
@@ -95,7 +98,15 @@ export async function readFunctionError(error: any): Promise<FunctionErrorDetail
   return details;
 }
 
+/** Server code for "too many requests right now": a short wait, not the daily limit. */
+export const RATE_LIMITED_ERROR_CODE = 'RATE_LIMITED';
+
+export function isRateLimitedError(details: FunctionErrorDetails): boolean {
+  return details.code === RATE_LIMITED_ERROR_CODE;
+}
+
 export function isDailyLimitError(details: FunctionErrorDetails): boolean {
+  if (isRateLimitedError(details)) return false;
   return details.code === DAILY_LIMIT_ERROR_CODE || details.status === 429;
 }
 

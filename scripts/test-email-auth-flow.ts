@@ -166,7 +166,7 @@ async function main() {
   // 10. Rate limit error handling
   await runTest('10. Rate limit errors handled gracefully', () => {
     assert(
-      onboardingContent.includes('Too many attempts. Please try again later.'),
+      onboardingContent.includes('Too many attempts from your network. Please wait a minute and try again.'),
       'Must handle 429 / rate limits with user-friendly message'
     );
   });

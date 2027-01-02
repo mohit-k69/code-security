@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { invokeWaitingInLine } from './scanLine';
 
 export const supabaseUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || 'https://placeholder.supabase.co';
 export const supabaseAnonKey = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) || 'placeholder-anon-key';
@@ -68,16 +69,29 @@ const PROXY_FUNCTIONS = new Set([
   'disconnect-bitbucket',
 ]);
 
+// Scans may be asked to wait in line when many are running: the wait and the asking again
+// happen here, so every screen that starts a scan gets it without changes.
+// `supabase.functions` makes a new client on every read, so a method set on it is lost:
+// the getter itself is wrapped.
+const functionsGetter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(supabase), 'functions')?.get;
+if (functionsGetter) {
+  Object.defineProperty(supabase, 'functions', {
+    configurable: true,
+    get() {
+      const client = functionsGetter.call(supabase);
+      const invoke = client.invoke.bind(client);
+      client.invoke = ((functionName: string, options?: any) =>
+        PROXY_FUNCTIONS.has(functionName)
+          ? invoke(functionName, options)
+          : invokeWaitingInLine(() => invoke(functionName, options))) as typeof client.invoke;
+      return client;
+    },
+  });
+}
+
 // Resilient Edge Function invoker with server-side proxy fallback
 const originalInvoke = supabase.functions.invoke.bind(supabase.functions);
 supabase.functions.invoke = async function (functionName: string, options?: any) {
-  if (!PROXY_FUNCTIONS.has(functionName)) {
-    try {
-      return await originalInvoke(functionName, options);
-    } catch (err: any) {
-      return { data: null, error: err };
-    }
-  }
   try {
     const result = await originalInvoke(functionName, options);
     // If the remote function returned an error:

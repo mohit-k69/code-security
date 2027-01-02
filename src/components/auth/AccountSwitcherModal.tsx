@@ -32,6 +32,7 @@ import {
   OnboardingEmailConfirmation,
 } from './onboarding/OnboardingSteps';
 import { identifyUser, trackEvent } from '../../lib/posthog';
+import { BOT_CHECK_FAILED_MESSAGE, getBotCheckToken, isBotCheckError, prepareBotCheck } from '../../lib/botCheck';
 
 interface AccountSwitcherModalProps {
   onAuthenticated?: (user: any) => void;
@@ -114,6 +115,8 @@ export function AccountSwitcherModal({
     if (list.length === 0) {
       setView('use-another');
     }
+    // The bot check (when switched on) gets a token ready while the person picks an account.
+    prepareBotCheck();
   }, []);
 
   const handleRemove = (e: React.MouseEvent, email: string) => {
@@ -222,6 +225,7 @@ export function AccountSwitcherModal({
       const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
         email: normalizedEmail,
         password,
+        options: { captchaToken: await getBotCheckToken() },
       });
 
       // 2. If authentication succeeds: sign existing user in and continue
@@ -265,7 +269,14 @@ export function AccountSwitcherModal({
 
         if (signInMsg.includes('rate limit') || (signInError as any).status === 429) {
           setIsSubmitting(false);
-          setAuthError('Too many attempts. Please try again later.');
+          setAuthError('Too many attempts from your network. Please wait a minute and try again.');
+          return;
+        }
+
+        // The bot check failed: never go on to create an account with these details.
+        if (isBotCheckError(signInError)) {
+          setIsSubmitting(false);
+          setAuthError(BOT_CHECK_FAILED_MESSAGE);
           return;
         }
       }
@@ -275,6 +286,7 @@ export function AccountSwitcherModal({
       const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
         email: normalizedEmail,
         password,
+        options: { captchaToken: await getBotCheckToken() },
       });
 
       if (signUpError) {
@@ -307,7 +319,12 @@ export function AccountSwitcherModal({
         }
 
         if (signUpMsg.includes('rate limit') || (signUpError as any).status === 429) {
-          setAuthError('Too many attempts. Please try again later.');
+          setAuthError('Too many attempts from your network. Please wait a minute and try again.');
+          return;
+        }
+
+        if (isBotCheckError(signUpError)) {
+          setAuthError(BOT_CHECK_FAILED_MESSAGE);
           return;
         }
 
@@ -387,10 +404,17 @@ export function AccountSwitcherModal({
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
         redirectTo: window.location.origin,
+        captchaToken: await getBotCheckToken(),
       });
 
       if (error) {
-        setForgotError(error.message || 'Failed to send password reset email.');
+        setForgotError(
+          isBotCheckError(error)
+            ? BOT_CHECK_FAILED_MESSAGE
+            : (error as any).status === 429
+              ? 'Too many attempts from your network. Please wait a minute and try again.'
+              : error.message || 'Failed to send password reset email.'
+        );
       } else {
         setForgotSuccess(true);
       }

@@ -18,6 +18,7 @@ import {
   type ApiResponse,
 } from "../_lib/http.js";
 import { authenticateRequest, getSupabaseAdmin } from "../_lib/supabaseAdmin.js";
+import { LIMITS, networkKey, sendTooManyRequests, takeMemoryToken, takeSharedToken } from "../_lib/rateLimit.js";
 import { resolveTrustedOrigin } from "../_lib/origins.js";
 import { createOAuthState } from "../_lib/oauth.js";
 import {
@@ -407,9 +408,21 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     return sendJson(res, 405, { error: "Method not allowed" });
   }
 
-  // Every operation, OCR included, requires a signed-in Cody user.
-  const auth = await authenticateRequest(req, res, admin);
+  // Request floods: this server's own count first (free, no database call), then the shared
+  // count across every server copy, asked at the same time as the sign-in check so it adds
+  // no wait. Every operation requires a signed-in Cody user.
+  const network = networkKey(req);
+  const quick = takeMemoryToken(LIMITS.functionsPerNetwork, network);
+  if (!quick.allowed) return sendTooManyRequests(res, quick);
+  const [shared, auth] = await Promise.all([
+    takeSharedToken(admin, LIMITS.functionsPerNetwork, network),
+    authenticateRequest(req, res, admin),
+  ]);
   if (!auth) return;
+  if (!shared.allowed) return sendTooManyRequests(res, shared);
+  // Per account on this server copy (the shared per-network count above is the firm one).
+  const perAccount = takeMemoryToken(LIMITS.functionsPerAccount, auth.user.id);
+  if (!perAccount.allowed) return sendTooManyRequests(res, perAccount);
 
   try {
     await operation({ req, res, admin: auth.admin, user: auth.user, body: parseBody(req) });

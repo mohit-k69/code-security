@@ -4,6 +4,7 @@ import { supabase } from './lib/supabase';
 import { isValidEmailFormat, isValidEmailDomain, normalizeEmail } from './components/auth/onboarding/emailUtils';
 import { trackEvent, identifyUser, trackPageView } from './lib/posthog';
 import { saveRememberedAccount } from './lib/accountSwitcher';
+import { BOT_CHECK_FAILED_MESSAGE, getBotCheckToken, isBotCheckError, prepareBotCheck } from './lib/botCheck';
 
 import {
   OnboardingEmailStep,
@@ -55,6 +56,9 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
   // Track onboarding view & handle OAuth URL errors
   useEffect(() => {
     trackPageView('/onboarding', 'Cody - Welcome');
+    // The bot check (when switched on) loads now, after the screen shows, so a token is
+    // ready by the time "Continue" is pressed.
+    prepareBotCheck();
 
     if (loadError) {
       clearSignInError();
@@ -116,6 +120,7 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
       const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
         email: normalizedEmail,
         password,
+        options: { captchaToken: await getBotCheckToken() },
       });
 
       // 2. If authentication succeeds: sign existing user in and continue into Cody normally
@@ -151,7 +156,13 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
         }
 
         if (signInMsg.includes('rate limit') || (signInError as any).status === 429) {
-          setEmailError('Too many attempts. Please try again later.');
+          setEmailError('Too many attempts from your network. Please wait a minute and try again.');
+          return;
+        }
+
+        // The bot check failed: never go on to create an account with these details.
+        if (isBotCheckError(signInError)) {
+          setEmailError(BOT_CHECK_FAILED_MESSAGE);
           return;
         }
       }
@@ -161,6 +172,7 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
       const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
         email: normalizedEmail,
         password,
+        options: { captchaToken: await getBotCheckToken() },
       });
 
       if (signUpError) {
@@ -189,7 +201,12 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
         }
 
         if (signUpMsg.includes('rate limit') || (signUpError as any).status === 429) {
-          setEmailError('Too many attempts. Please try again later.');
+          setEmailError('Too many attempts from your network. Please wait a minute and try again.');
+          return;
+        }
+
+        if (isBotCheckError(signUpError)) {
+          setEmailError(BOT_CHECK_FAILED_MESSAGE);
           return;
         }
 
@@ -332,9 +349,20 @@ export default function Onboarding({ onLogin, initialEmail = '' }: OnboardingPro
     }
     setForgotLoading(true);
     setForgotError('');
+    let captchaToken: string | undefined;
     try {
+      captchaToken = await getBotCheckToken();
+    } catch (err: any) {
+      // Nothing about the account: the security check itself couldn't run.
+      setForgotError(err.message);
+      setForgotLoading(false);
+      return;
+    }
+    try {
+      // The same "sent" answer whether or not the email has an account (no account lookup).
       await supabase.auth.resetPasswordForEmail(forgotEmail.trim(), {
         redirectTo: window.location.origin,
+        captchaToken,
       });
       setForgotSuccess(true);
     } catch (err: any) {

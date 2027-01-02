@@ -15,6 +15,7 @@
 
 import { supabase } from './supabase';
 import { saveRememberedAccount } from './accountSwitcher';
+import { BOT_CHECK_FAILED_MESSAGE, getBotCheckToken, isBotCheckError } from './botCheck';
 
 export interface DirectAuthResult {
   success: boolean;
@@ -183,6 +184,7 @@ export async function authenticateEmailDirect(
     const { data, error } = await supabase.auth.signInWithPassword({
       email: normalizedEmail,
       password,
+      options: { captchaToken: await getBotCheckToken() },
     });
 
     if (error || !data.user || !data.session) {
@@ -191,8 +193,11 @@ export async function authenticateEmailDirect(
         if (msg.includes('email not confirmed') || msg.includes('email_not_confirmed')) {
           return { success: false, error: 'Please confirm your email address before signing in.' };
         }
-        if (msg.includes('too many requests') || msg.includes('rate limit')) {
-          return { success: false, error: 'Too many attempts. Please wait a moment and try again.' };
+        if (msg.includes('too many requests') || msg.includes('rate limit') || (error as any).status === 429) {
+          return { success: false, error: 'Too many attempts from your network. Please wait a minute and try again.' };
+        }
+        if (isBotCheckError(error)) {
+          return { success: false, error: BOT_CHECK_FAILED_MESSAGE };
         }
       }
       return {

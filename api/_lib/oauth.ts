@@ -22,6 +22,7 @@ import {
   type TokenGrant,
 } from "./providers.js";
 import { authenticateRequest, getSupabaseAdmin } from "./supabaseAdmin.js";
+import { allowNetwork, checkLimit, LIMITS, networkKey } from "./rateLimit.js";
 
 /** OAuth states are single-use and live for five minutes. */
 const STATE_TTL_MS = 5 * 60 * 1000;
@@ -139,6 +140,11 @@ export function createOAuthCallbackHandler(config: OAuthCallbackConfig) {
       return;
     }
 
+    // A page the browser lands on: too many attempts come back as a message on the Sync
+    // screen, like every other failure here, not as raw JSON.
+    const limit = await checkLimit(getSupabaseAdmin(), LIMITS.oauthPerNetwork, networkKey(req));
+    if (!limit.allowed) return fail("Too many connection attempts. Please wait a minute and try again.");
+
     const code = firstQueryValue(req, "code");
     const state = firstQueryValue(req, "state");
     const providerError = firstQueryValue(req, "error");
@@ -235,6 +241,7 @@ export function createOAuthInitHandler(config: OAuthInitConfig) {
     if (handlePreflight(req, res)) return;
     if (req.method !== "POST") return sendJson(res, 405, { error: "Method not allowed" });
 
+    if (!(await allowNetwork(req, res, getSupabaseAdmin(), LIMITS.oauthPerNetwork))) return;
     const auth = await authenticateRequest(req, res, getSupabaseAdmin());
     if (!auth) return;
 

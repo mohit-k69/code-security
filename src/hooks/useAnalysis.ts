@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { analyzeCode, type AnalysisResult } from '../analyzer';
 import { supabase } from '../lib/supabase';
 import { type ReviewedItem, fetchUserReviews, saveUserReview, getCachedUserReviews } from '../lib/reviewsService';
-import { type ScanQuota, fetchScanQuota, readFunctionError, isDailyLimitError, dailyLimitMessage } from '../lib/scanQuota';
+import { type ScanQuota, fetchScanQuota, readFunctionError, isDailyLimitError, isRateLimitedError, dailyLimitMessage } from '../lib/scanQuota';
 import { type User } from './useAuth';
 import { trackEvent } from '../lib/posthog';
 import { PreflightResult } from '../lib/upload/types';
@@ -184,6 +184,12 @@ export function useAnalysis(user?: User | null) {
           if (details.quota) setScanQuota(details.quota);
           else refreshScanQuota();
           trackEvent('free_limit_reached', { review_type: reviewType });
+          setAnalysisError(details.message);
+          setIsAnalyzing(false);
+          return;
+        }
+        if (isRateLimitedError(details)) {
+          // "Too many requests, wait N seconds": say so, rather than a quick local check.
           setAnalysisError(details.message);
           setIsAnalyzing(false);
           return;

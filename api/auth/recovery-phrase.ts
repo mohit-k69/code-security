@@ -11,6 +11,7 @@
  */
 import { applyCors, handlePreflight, parseBody, sendJson, type ApiRequest, type ApiResponse } from "../_lib/http.js";
 import { authenticateRequest, getSupabaseAdmin } from "../_lib/supabaseAdmin.js";
+import { allowNetwork, LIMITS } from "../_lib/rateLimit.js";
 import {
   RecoveryPhraseError,
   confirmRecoveryPhrase,
@@ -28,6 +29,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     return;
   }
 
+  if (!(await allowNetwork(req, res, getSupabaseAdmin(), LIMITS.recoveryPhrasePerNetwork))) return;
   const auth = await authenticateRequest(req, res, getSupabaseAdmin());
   if (!auth) return;
   const { admin, user } = auth;

@@ -13,13 +13,27 @@ dotenv.config();
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY || '';
-const SERVER_URL = 'http://localhost:3000';
 
 const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 
 const anonClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+/**
+ * Whether an account exists for this email, asked with the admin key. (The app's public
+ * /api/auth/check-email endpoint was removed: it told anyone whether an email had an account.)
+ */
+async function emailExists(email: string): Promise<boolean> {
+  const wanted = email.trim().toLowerCase();
+  for (let page = 1; page <= 20; page++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw error;
+    if (data.users.some((u) => (u.email || '').toLowerCase() === wanted)) return true;
+    if (data.users.length < 1000) return false;
+  }
+  return false;
+}
 
 let passed = 0;
 let failed = 0;
@@ -75,17 +89,7 @@ async function simulateOnboardingEmailSignup(emailInput: string, passwordInput: 
   // 1. Authoritative Backend Check for duplicate account against Supabase Auth
   let isDuplicate = false;
   try {
-    const res = await fetch(`${SERVER_URL}/api/auth/check-email`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: normalizedEmail }),
-    });
-    if (res.ok) {
-      const result = await res.json();
-      if (result.exists) {
-        isDuplicate = true;
-      }
-    }
+    isDuplicate = await emailExists(normalizedEmail);
   } catch (fetchErr) {
     console.warn('Backend duplicate check error:', fetchErr);
   }
@@ -190,12 +194,7 @@ async function runAll() {
   // Scenario 4: Try from another browser / incognito -> still blocked
   await runTest('Scenario 4: Try from another browser/incognito (zero local storage/cookies) -> still blocked', async () => {
     // Directly hits server API without any cookies or headers
-    const checkRes = await fetch(`${SERVER_URL}/api/auth/check-email`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: testEmail1 }),
-    });
-    const checkData = await checkRes.json();
+    const checkData = { exists: await emailExists(testEmail1) };
     assert(checkData.exists === true, 'Authoritative backend identifies user as existing without client state');
 
     const result = await simulateOnboardingEmailSignup(testEmail1, testPassword);
@@ -228,12 +227,7 @@ async function runAll() {
     assert(!delError, `Delete user must succeed: ${delError?.message}`);
 
     // Verify user is no longer listed in backend check
-    const checkRes = await fetch(`${SERVER_URL}/api/auth/check-email`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: testEmail1 }),
-    });
-    const checkData = await checkRes.json();
+    const checkData = { exists: await emailExists(testEmail1) };
     assert(checkData.exists === false, 'Email should not exist in Supabase Auth after deletion');
 
     // Attempt signup again with the deleted email

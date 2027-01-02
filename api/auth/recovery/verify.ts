@@ -12,6 +12,7 @@
  */
 import crypto from "crypto";
 import { createClient } from "@supabase/supabase-js";
+import { allowNetwork, LIMITS } from "../../_lib/rateLimit.js";
 import { normalizeRecoveryPhrase, readRecoveryPhrase, verifyRecoveryPhrase } from "../../_lib/recoveryPhrase.js";
 
 const RECOVERY_TICKET_EXPIRY_MS = 15 * 60 * 1000;
@@ -340,6 +341,9 @@ export default async function handler(req: any, res: any) {
       error: "ADMIN_SERVICE_UNAVAILABLE",
     });
   }
+
+  // Request floods from one network, on top of the per-email attempt limit below.
+  if (!(await allowNetwork(req, res, admin, LIMITS.recoveryPerNetwork))) return;
 
   const body = parseBody(req);
 

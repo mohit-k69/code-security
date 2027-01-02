@@ -59,8 +59,24 @@ export function dailyLimitMessage(quota: ScanQuota | null): string {
   return `You've used all ${limit} scans for the last 24 hours. Your next scan is available in ${describeWait(quota?.resetsAt ?? null)}.`;
 }
 
-export async function reserveScan(admin: SupabaseClient, input: ReserveScanInput): Promise<ReserveScanResult> {
-  const baseArgs = {
+export interface ReserveScanOptions {
+  /** A hash of the caller's network (RequestLimits.networkKey), for the per-network scan cap. */
+  network?: string | null;
+}
+
+/** How long a person in the waiting line waits before asking again: longer further back. */
+export function lineRetryAfterSeconds(position: number): number {
+  return Math.min(10, 4 + Math.floor(Math.max(0, position - 1) / 2));
+}
+
+export async function reserveScan(
+  admin: SupabaseClient,
+  input: ReserveScanInput,
+  options: ReserveScanOptions = {},
+): Promise<ReserveScanResult> {
+  // The waiting line (migration 20270102100000): at most a set number of scans run at once
+  // across all accounts; past that, the caller gets a place in line and asks again.
+  const lineArgs = {
     p_user_id: input.userId,
     p_name: input.name,
     p_review_type: input.reviewType,
@@ -68,25 +84,50 @@ export async function reserveScan(admin: SupabaseClient, input: ReserveScanInput
     p_repository_name: input.repositoryName ?? null,
     p_pr_number: input.prNumber ?? null,
     p_commit_sha: input.commitSha ?? null,
-    // Ignored by the current database function (the limit lives in daily_scan_limit()).
-    // Sent so this code still works against the previous function, which requires it,
-    // if the edge functions are deployed before the migration.
-    p_limit: LEGACY_LIMIT_HINT,
-  };
-  let { data, error } = await admin.rpc("reserve_review_slot", {
-    ...baseArgs,
     p_pr_title: input.prTitle ?? null,
     p_pr_branch: input.prBranch ?? null,
     p_pr_url: input.prUrl ?? null,
-  });
-  // PGRST202: no function with these parameters, i.e. the PR-details migration is
-  // not applied yet. Reserve without the details rather than failing the scan.
-  if (error && (error as { code?: string }).code === "PGRST202") {
-    ({ data, error } = await admin.rpc("reserve_review_slot", baseArgs));
+    p_network: options.network ?? null,
+  };
+  let { data, error } = await admin.rpc("reserve_review_slot_in_line", lineArgs);
+
+  if (!error && data && typeof data === "object") {
+    const answer = data as { reservation_id?: string; queued?: boolean; position?: number; limited?: string; retry_after_ms?: number };
+    if (answer.reservation_id) return { ok: true, reservationId: answer.reservation_id };
+    if (answer.queued) {
+      const position = Number(answer.position) || 1;
+      // 202: not an error. The app waits and asks again; nothing was charged.
+      return {
+        ok: false,
+        status: 202,
+        body: {
+          status: "queued",
+          queued: true,
+          position,
+          retryAfterSeconds: lineRetryAfterSeconds(position),
+          message: `Lots of people are scanning right now. You're number ${position} in line, and your scan will start by itself.`,
+        },
+      };
+    }
+    if (answer.limited) {
+      const seconds = Math.max(1, Math.ceil((Number(answer.retry_after_ms) || 60_000) / 1000));
+      return {
+        ok: false,
+        status: 429,
+        body: {
+          error: `Too many scans have been started from your network. Please try again in ${describeWait(new Date(Date.now() + seconds * 1000).toISOString())}.`,
+          code: "RATE_LIMITED",
+          retryAfterSeconds: seconds,
+        },
+      };
+    }
   }
 
-  if (!error && data) {
-    return { ok: true, reservationId: data as string };
+  // PGRST202: no such function, i.e. the waiting-line migration is not applied yet.
+  // Reserve the way it worked before (no line) rather than failing the scan.
+  if (error && (error as { code?: string }).code === "PGRST202") {
+    ({ data, error } = await reserveWithoutLine(admin, input));
+    if (!error && data) return { ok: true, reservationId: data as string };
   }
 
   const message = error?.message || "";
@@ -111,6 +152,33 @@ export async function reserveScan(admin: SupabaseClient, input: ReserveScanInput
   }
   console.error("Reservation error:", error);
   return { ok: false, status: 500, body: { error: "Failed to reserve scan slot." } };
+}
+
+/** The reservation before the waiting line existed (reserve_review_slot). */
+async function reserveWithoutLine(admin: SupabaseClient, input: ReserveScanInput) {
+  const baseArgs = {
+    p_user_id: input.userId,
+    p_name: input.name,
+    p_review_type: input.reviewType,
+    p_repository_owner: input.repositoryOwner ?? null,
+    p_repository_name: input.repositoryName ?? null,
+    p_pr_number: input.prNumber ?? null,
+    p_commit_sha: input.commitSha ?? null,
+    // Ignored by the current database function (the limit lives in daily_scan_limit()).
+    // Sent so this code still works against the previous function, which requires it.
+    p_limit: LEGACY_LIMIT_HINT,
+  };
+  let result = await admin.rpc("reserve_review_slot", {
+    ...baseArgs,
+    p_pr_title: input.prTitle ?? null,
+    p_pr_branch: input.prBranch ?? null,
+    p_pr_url: input.prUrl ?? null,
+  });
+  // PGRST202 again: the PR-details migration is not applied either.
+  if (result.error && (result.error as { code?: string }).code === "PGRST202") {
+    result = await admin.rpc("reserve_review_slot", baseArgs);
+  }
+  return result;
 }
 
 /**

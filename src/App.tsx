@@ -49,6 +49,7 @@ if (typeof window !== 'undefined' && !hasSavedSession()) {
 }
 
 import { saveRememberedAccount } from './lib/accountSwitcher';
+import { ScanLineNotice } from './components/ScanLineNotice';
 
 const FallbackSpinner = () => (
   <div className="w-full h-full min-h-[300px] flex items-center justify-center">
@@ -484,6 +485,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen bg-white font-sans overflow-hidden relative">
+      <ScanLineNotice />
       <div className="flex flex-col flex-1 bg-gray-50 min-w-0 w-full">
         <Header 
           user={user}

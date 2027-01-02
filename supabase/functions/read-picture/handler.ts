@@ -20,6 +20,17 @@ export interface PictureRequestDeps {
   useSlot(userId: string): Promise<{ data: unknown; error: { message: string } | null }>;
   /** Null when the AI key is not set. */
   callModel: PictureModelCall | null;
+  /**
+   * Request floods: whether this account may send another picture now (a short burst, then a
+   * steady pace), and if not, how long until it may. Left out in tests that don't need it.
+   */
+  checkLimit?(userId: string): Promise<{ allowed: boolean; retryAfterMs: number }>;
+}
+
+function describeWait(seconds: number): string {
+  if (seconds < 60) return `${seconds} second${seconds === 1 ? "" : "s"}`;
+  const minutes = Math.ceil(seconds / 60);
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
 }
 
 function json(body: Record<string, unknown>, status = 200): Response {
@@ -38,6 +49,18 @@ export async function handlePictureRequest(req: Request, deps: PictureRequestDep
     const authHeader = req.headers.get("Authorization");
     const userId = authHeader ? await deps.authenticate(authHeader) : null;
     if (!userId) return json({ error: "Please sign in again." }, 401);
+
+    const limit = deps.checkLimit ? await deps.checkLimit(userId) : { allowed: true, retryAfterMs: 0 };
+    if (!limit.allowed) {
+      const seconds = Math.max(1, Math.ceil(limit.retryAfterMs / 1000));
+      return json({
+        isReadable: false,
+        confidence: 0,
+        error: `Too many pictures at once. Please wait ${describeWait(seconds)} and try again.`,
+        code: "RATE_LIMITED",
+        retryAfterSeconds: seconds,
+      }, 429);
+    }
 
     // A declared size over the limit is refused before the body is read.
     if (Number(req.headers.get("Content-Length") || 0) > MAX_BODY_LENGTH) {

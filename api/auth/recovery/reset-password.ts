@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { createClient } from "@supabase/supabase-js";
+import { allowNetwork, LIMITS } from "../../_lib/rateLimit.js";
 
 const PASSWORD_RESET_RATE_LIMIT_MAX = 5;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
@@ -599,16 +600,20 @@ function isDefinitePreUpdateFailure(err: any): boolean {
   return false;
 }
 
-/** A short-lived client for the sign-in probe, separate from the cached admin client. */
+/**
+ * A short-lived client for the sign-in probe, separate from the cached admin client. The
+ * service key comes first: Supabase Auth exempts it from the bot check (CAPTCHA), which a
+ * server-side probe can't pass, so the probe keeps working once that check is switched on.
+ */
 function createProbeClient() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const key =
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_ANON_KEY ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SERVICE_KEY ||
     process.env.SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_ADMIN_KEY;
+    process.env.SUPABASE_ADMIN_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY;
 
   if (!url || !key || url.includes("placeholder")) return null;
 
@@ -1222,6 +1227,9 @@ export default async function handler(
         error: "ADMIN_SERVICE_UNAVAILABLE",
       });
   }
+
+  // Request floods from one network, on top of the per-ticket checks below.
+  if (!(await allowNetwork(req, res, admin, LIMITS.recoveryPerNetwork))) return;
 
   const ticket = getCookieValue(
     req.headers?.cookie,

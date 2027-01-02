@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.111.0";
 import { PipelineRunner, type PipelineResult } from "./orchestrator/PipelineRunner.ts";
 import { reserveScan, finalizeScan, releaseScan, startHeartbeat, countFindings } from "./services/ScanQuota.ts";
+import { checkAccountLimit, EDGE_LIMITS, networkKey, tooManyRequestsBody } from "./services/RequestLimits.ts";
 import { GithubService } from "./services/GithubService.ts";
 import { GitlabService } from "./services/GitlabService.ts";
 import { BitbucketService } from "./services/BitbucketService.ts";
@@ -45,6 +46,17 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Unauthorized' }, 401);
     }
 
+    const supabaseAdmin = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+    );
+
+    // Request floods: each account gets a short burst, then a steady pace.
+    const limit = await checkAccountLimit(supabaseAdmin, EDGE_LIMITS.scanCallsPerAccount, user.id);
+    if (!limit.allowed) {
+      return jsonResponse(tooManyRequestsBody(limit), 429);
+    }
+
     const reqBody = await req.json();
     const provider = reqBody.provider || 'github';
     const owner = reqBody.owner || '';
@@ -54,11 +66,6 @@ Deno.serve(async (req) => {
     if (!repo) {
       return jsonResponse({ error: 'Missing repository/project parameters.' }, 400);
     }
-
-    const supabaseAdmin = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    );
 
     const { data: connection, error: dbError } = await supabaseAdmin
       .from('oauth_connections')
@@ -187,6 +194,7 @@ Deno.serve(async (req) => {
         };
 
     // Reserve a scan against the daily limit (also blocks re-scanning the same commit).
+    // When too many scans are running, this answers with a place in the waiting line instead.
     const scanInput = {
       userId: user.id,
       name: `${owner}/${repo}`,
@@ -199,7 +207,7 @@ Deno.serve(async (req) => {
       prBranch: prInfo.branch,
       prUrl: prInfo.url,
     };
-    const reservation = await reserveScan(supabaseAdmin, scanInput);
+    const reservation = await reserveScan(supabaseAdmin, scanInput, { network: await networkKey(req) });
     if (!reservation.ok) {
       return jsonResponse(reservation.body, reservation.status);
     }

@@ -6,6 +6,7 @@ import { SensitiveDataSanitizer } from "../analyze-repository/services/Sensitive
 import { OpenRouterProvider } from "../analyze-repository/orchestrator/providers/OpenRouterProvider.ts";
 import { ReviewOrchestrator, type ReviewExecutionResult } from "../analyze-repository/orchestrator/ReviewOrchestrator.ts";
 import { reserveScan, finalizeScan, releaseScan, startHeartbeat, countFindings } from "../analyze-repository/services/ScanQuota.ts";
+import { checkAccountLimit, EDGE_LIMITS, networkKey, tooManyRequestsBody } from "../analyze-repository/services/RequestLimits.ts";
 import { ContextPackage, ContextFile } from "../analyze-repository/services/types.ts";
 import { isConfigFile, isEnvFile, isSupportedCode, UnreadCodeCounter, withinConfigSizeLimit } from "../analyze-repository/services/ReviewFiles.ts";
 import { ReportGenerator } from "../analyze-repository/orchestrator/report/ReportGenerator.ts";
@@ -83,6 +84,12 @@ export async function handleRequest(req: Request): Promise<Response> {
       owner = user.email ? user.email.split('@')[0] : 'local_user';
       userId = user.id;
       admin = createClient(supabaseUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '');
+
+      // Request floods: each account gets a short burst, then a steady pace.
+      const limit = await checkAccountLimit(admin, EDGE_LIMITS.scanCallsPerAccount, user.id);
+      if (!limit.allowed) {
+        return jsonResponse(tooManyRequestsBody(limit), 429);
+      }
     }
 
     const body = await req.json();
@@ -177,11 +184,12 @@ export async function handleRequest(req: Request): Promise<Response> {
       }
     });
 
-    // Reserve a scan against the daily limit before any AI call.
+    // Reserve a scan against the daily limit before any AI call. When too many scans are
+    // running, this answers with a place in the waiting line instead (nothing is charged).
     const scanInput = userId ? { userId, name: displayName, reviewType } : null;
     let reservationId: string | null = null;
     if (admin && userId) {
-      const reservation = await reserveScan(admin, scanInput!);
+      const reservation = await reserveScan(admin, scanInput!, { network: await networkKey(req) });
       if (!reservation.ok) {
         return jsonResponse(reservation.body, reservation.status);
       }
